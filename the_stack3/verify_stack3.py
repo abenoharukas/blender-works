@@ -11,6 +11,7 @@ Numbers are the model's own spec (108 x 36 m plan, 350 m to the crown), not a
 survey of the real proposal.
 """
 
+import os
 import sys
 
 import bmesh
@@ -54,7 +55,8 @@ def envelope_objects():
 
 def main():
     args = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
-    blend = args[0] if args else "out/the_stack3.blend"
+    blend = args[0] if args else os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), "out", "the_stack3.blend")
     bpy.ops.wm.open_mainfile(filepath=blend)
     scene = bpy.context.scene
     env = envelope_objects()

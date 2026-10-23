@@ -1,26 +1,39 @@
-"""Build an editable, image-led approximation of MVRDV's The Stack proposal.
+"""Build Stack 2: a second-generation study of MVRDV's The Stack proposal.
+
+The first-generation generator is kept alongside it in build_the_stack.py. This
+generation reworks the envelope into one continuous curtain wall (a fine-mullion
+apartment skin, a 270 Park Avenue-style dense office band), glazes the reveals of
+the two ventilation voids, carries four more apartment storeys above the upper
+void, and sets the wide face at six 16 m groups between 1.2 m frames, so each
+core takes one group. The public escalator route and the identity are otherwise
+shared.
 
 The competition entry has no as-built drawings. The massing follows the
 orthographic elevation sheet in the MVRDV gallery: measured 321 px wide, 94 px
 deep and 992 px tall against the published 356.8 m height, giving a slender
-slab of about 115 x 34 m. The depth is deliberately widened to 40 m: the
-drawing's 34 m slab is implausibly thin for a 298.8 m tower's gravity and wind
-loads, and the client asked for a 40 m short side. The storey program sets the
-height: 10 mall floors at 5 m, 22 office floors at 5 m and 32 apartment floors
-at 4 m make a top plate at 288 m, with the glass running on to the 298.8 m top
-over 64 floors. The four refuge plazas are two storeys each — a planted garden
-deck with a chunky Abeno-style chevron belt truss spanning both storeys above it.
+slab of about 115 x 34 m. The wide face is 104.4 m — six clear 16 m groups
+between seven 1.2 m frames — so it reads as six bays and each core takes one
+group. The short face is 40.8 m — 16 + 4 + 16 with four frames — so the slab
+does not read too thin while both faces keep the 16 m clear group module
+(client direction). The storey program sets the
+height: every zone uses the same 4 m storey, so 12 mall floors, 24 office floors
+and 36 apartment floors put the top plate at 288 m; the glass tops out at
+298.8 m and the 1.2 m frame cap brings the tower to 300.0 m over 72 floors. The
+refuge truss bands separate the glazed floor groups and carry no facade frame,
+so every storey keeps its full 4 m. The shared 4 m storey gives all four refuge plazas
+the same two-storey = 8 m volume — a planted garden deck with a chunky
+Abeno-style chevron belt truss spanning both storeys above it.
 
 The identity of the building is the public route up its middle: two service
 cores run along the long axis and, between them, one continuous chain of
 escalators climbs the full height from the ground hall to the planted roof,
 stopping at four two-storey sky-garden plazas. The envelope is one continuous
-glass skin wrapped in a chunky square-section frame cage: prongs about 20 m
-apart, rungs 40 m apart so every rung lands on a floor line, flush with the
-glass, so at distance the tower reads as a stack of big frames. The only breaks
-in the glass are the two ventilation holes, one long-face bay wide with their
-edges on floor lines, so the interior reads as a vertical mall wrapped in a
-vertical forest rather than a tower-and-podium.
+glass skin wrapped in a chunky square-section frame cage: prongs about 16 m
+apart, rungs on the refuge truss lines so every rung lands on a floor line,
+flush with the glass, so at distance the tower reads as a stack of big frames.
+The only breaks in the glass are the two ventilation holes, one long-face bay
+wide with their edges on floor lines, so the interior reads as a vertical mall
+wrapped in a vertical forest rather than a tower-and-podium.
 """
 
 import argparse
@@ -34,46 +47,55 @@ import bpy
 from mathutils import Matrix, Vector
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "shared"))
 import materials
 
 
 OUT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "out")
-BLEND_PATH = os.path.join(OUT_DIR, "the_stack.blend")
+BLEND_PATH = os.path.join(OUT_DIR, "the_stack2.blend")
 
 # Image-scaled envelope (see module docstring). The elevation sheet gives a
 # front width of 321 px and a side width of 94 px against a 992 px = 356.8 m
-# height, i.e. 115.5 x 33.8 m, so the width is 115 m; the depth is widened from
-# that reading to 40 m for load plausibility (client direction).
-WIDTH, DEPTH = 115.0, 40.0
+# height, i.e. 115.5 x 33.8 m. Each 16 m group is a clear bay between 1.2 m
+# square frames, so the wide face carries six groups and seven frames (104.4 m)
+# and the short face 16 + 4 + 16 with four frames (40.8 m, client direction).
+FRAME_SPAN, SHORT_SLOT, FRAME_SQUARE = 16.0, 4.0, 1.2
+WIDE_GROUPS = 6
+SHORT_GROUPS = (FRAME_SPAN, SHORT_SLOT, FRAME_SPAN)
+WIDTH = (WIDE_GROUPS * FRAME_SPAN
+         + (WIDE_GROUPS + 1) * FRAME_SQUARE)            # 104.4
+DEPTH = (sum(SHORT_GROUPS)
+         + (len(SHORT_GROUPS) + 1) * FRAME_SQUARE)      # 40.8
 
 # Program and storey heights. Retail/mall at the base, offices through the
-# middle, apartments at the top; the brief sets 5 m for mall and offices and
-# 4 m as the apartment minimum. The floor counts alone set every zone boundary
-# and the total height, so changing a count moves the whole stack with it.
-# The counts are the rentable storeys: each refuge is two storeys carved out of
-# a zone (a planted garden deck and the chevron truss spanning both storeys
-# above it), so removing its former open storey drops the stack by one storey
-# per refuge.
-MALL_H, OFFICE_H, APARTMENT_H = 5.0, 5.0, 4.0
-MALL_FLOORS, OFFICE_FLOORS, APARTMENT_FLOORS = 10, 22, 32
+# middle, apartments at the top. Every zone uses the same 4 m storey so every
+# refuge is the same two storeys = 8 m (client direction: the mall and office
+# belt trusses must match the apartment ones). The floor counts alone set every
+# zone boundary and the total height, so changing a count moves the whole stack
+# with it. The counts are the rentable storeys: each refuge is two storeys carved
+# out of a zone (a planted garden deck and the chevron truss spanning both
+# storeys above it), so removing its former open storey drops the stack by one
+# storey per refuge.
+MALL_H, OFFICE_H, APARTMENT_H = 4.0, 4.0, 4.0
+# The apartment zone runs in two 15-storey (60 m) groups above the office line,
+# then a six-storey crown zone to the top plate (client direction: trim each
+# group by three storeys from the earlier 18-storey scheme).
+MALL_FLOORS, OFFICE_FLOORS, APARTMENT_FLOORS = 12, 24, 36
 LEVEL_BASE = MALL_FLOORS * MALL_H
 LEVEL_APARTMENT = LEVEL_BASE + OFFICE_FLOORS * OFFICE_H
 LEVEL_ROOF = LEVEL_APARTMENT + APARTMENT_FLOORS * APARTMENT_H
 # The glazed crown runs on above the top plate; it is the one height that is not
 # a storey count, so the deck sits two-and-a-bit apartment storeys below the top.
+# The 1.2 m frame cap is extra height on top of the glass (client direction).
 CROWN_H = 2.7 * APARTMENT_H
-HEIGHT = LEVEL_ROOF + CROWN_H
+GLASS_TOP = LEVEL_ROOF + CROWN_H
+HEIGHT = GLASS_TOP + FRAME_SQUARE
 
-# The facade cage module: chunky square members flush with the glass. Across
-# every face the prongs sit about FRAME_SPAN (~20 m) apart. Vertically the rungs
-# sit on the refuge truss lines, so each cell spans the three ~20 m squares
-# between two trusses: merging the original three-square groups into one tall
-# cell keeps the trusses on the rungs. Every rung is a whole number of storeys
-# (a whole 60 m group, or 40 m at the base), so it lands on a floor line. Rungs
-# and prongs share the same chunky section; the frame is an independent overlay
-# and takes no floor height.
-FRAME_SPAN = 20.0
-FRAME_SQUARE = 1.5
+# The facade cage module: chunky square members flush with the glass, framing
+# every 16 m clear group. The horizontal frame exists only at the base and the
+# top cap; the refuge truss bands are their own horizontal separators and carry
+# no facade frame (client direction: the truss layer is the truss). The interior
+# columns run through the glazed floor groups only.
 FRAME_GAP = 0.05
 # Columns end a hair further off the top/bottom than the beams, so the two
 # families' end faces never share a plane at the building's ground or roof.
@@ -81,65 +103,48 @@ FRAME_COL_GAP = FRAME_GAP + 0.03
 
 
 def facade_column_us(face):
-    """u positions of the facade cage columns on a face: one every ~FRAME_SPAN,
-    the end columns pulled in by half a section so no member overhangs the
-    envelope."""
-    span = WIDTH if face in ("N", "S") else DEPTH
+    """u positions of the facade cage columns on a face. Every group is a clear
+    bay between two 1.2 m frames, so the columns stand FRAME_SPAN + FRAME_SQUARE
+    apart on the long faces and follow the short face's 16 + 4 + 16 groups. The
+    end frames sit flush with the envelope, so no member overhangs it."""
+    groups = SHORT_GROUPS if face in ("E", "W") else (FRAME_SPAN,) * WIDE_GROUPS
     half = FRAME_SQUARE / 2
-    bays = max(1, round(span / FRAME_SPAN))
-    u0, u1 = -span / 2 + half, span / 2 - half
-    step = (u1 - u0) / bays
-    return [u0 + k * step for k in range(bays + 1)]
-
-
-def facades_x_lines():
-    """X positions of the long-face (N/S) facade columns."""
-    return facade_column_us("N")
+    span = sum(groups) + (len(groups) + 1) * FRAME_SQUARE
+    us = [-span / 2 + half]
+    for group in groups:
+        us.append(us[-1] + group + FRAME_SQUARE)
+    return us
 
 
 def facades_z_lines():
-    """Z positions of the facade beams: the ground line, a rung on each refuge's
-    truss line, and one more 60 m group above the top truss. Each cell therefore
-    spans the three ~20 m squares between two trusses, so the belt trusses sit
-    exactly on the rungs and every rung falls on a floor line."""
+    """Z positions of the vertical cell grid: the ground, the four refuge decks
+    and the crown base. These are the truss/group lines; they are not facade
+    frame beams."""
     lines = [0.0]
     lines.extend(float(deck) for deck in REFUGE_DECK_LEVELS)
-    lines.append(lines[-1] + 3 * FRAME_SPAN)
+    lines.append(float(LEVEL_APARTMENT + 30 * APARTMENT_H))
     return lines
 
 
-# The fine vertical mullion module shared by the apartment band and the two
-# apartment voids, so every frame line in the upper band lines up.
-APARTMENT_MULLION_SPACING = 1.25
-
-# The apartment band's vertical mullion grid; each void snaps to it. The bay is
-# a whole number of mullion modules, so the void edges land on mullions and the
-# windows beside each opening stay whole rather than being cut in half.
-BAND_BAY = 12 * APARTMENT_MULLION_SPACING                    # 15.0 m
-
-# The two service cores run along the long axis. Each core keeps its outer face
-# where it is; only the two adjacent (inner) faces are thickened inward, stopped
-# a clear margin back from the apartment voids so the public route keeps its
-# full width.
-CORE_VOID_CLEAR = 5.0
-CORE_INNER = BAND_BAY + CORE_VOID_CLEAR
-CORE_OUTER = 43.5
+# Each core is one 16 m clear group, set one void group off the centreline:
+# half the centre frame + the void group + one frame bring its inner face to
+# 17.8 m, and its outer face lands on the next frame at 33.8 m.
+CORE_INNER = 1.5 * FRAME_SQUARE + FRAME_SPAN      # 17.8
+CORE_OUTER = CORE_INNER + FRAME_SPAN              # 33.8
 CORE_X = (CORE_INNER + CORE_OUTER) / 2
 CORE_WIDTH = CORE_OUTER - CORE_INNER
 CORE_DEPTH, CORE_Y = 16.0, 0.0
 CORE_BRACE_W, CORE_BRACE_D = 3.0, 3.0              # chunky square steel members
 
-# Every X is identical and its height equals the gap to the next X, including
-# the gaps at the very bottom and top, so the points where the braces meet the
-# cores are evenly spaced down the core: five braces and six gaps make eleven
-# equal bands from the ground to the roof.
+# Every X is identical. Their height is the even band, but they are not spread
+# evenly: one sits on the vertical middle of each of the tower's five zones — the
+# mall, the two office zones and the two apartment zones — so the giant X reads
+# inside each belt-truss group instead of straddling the trusses. The zones are
+# the facade-cage cells, so CORE_BRACE_BAYS is built from the cage rungs below,
+# once the refuge constants are known.
 CORE_BRACE_COUNT = 5
 CORE_BRACE_BAND = LEVEL_ROOF / (2 * CORE_BRACE_COUNT + 1)
 CORE_BRACE_H = CORE_BRACE_BAND
-CORE_BRACE_BAYS = tuple(
-    (round((2 * i + 1) * CORE_BRACE_BAND, 3),
-     round((2 * i + 2) * CORE_BRACE_BAND, 3))
-    for i in range(CORE_BRACE_COUNT))
 
 # The public route climbs a central shaft between the cores. The shaft runs from
 # the top of the retail atrium to the roof, and every office and apartment plate
@@ -149,29 +154,33 @@ CORE_BRACE_BAYS = tuple(
 # lobby atria in the reference. Above the apartment line it reverts to a plain
 # one-plane switchback, so the artistry belongs to the public lower shaft.
 SPINE_HALF_X, SPINE_HALF_Y = 10.0, 6.0
-SPINE_CROSS_X, SPINE_CROSS_Y = 8.0, 3.4   # crisscross rectangle half-extents
+SPINE_CROSS_X, SPINE_CROSS_Y = 6.0, 3.4   # crisscross rectangle half-extents
 
 # The tower reads as one prism punctured by two ventilation openings — one on
 # the west half, one on the east — rather than two towers joined by a bridge.
-# Each is (x0, x1, z0, z1). Each vent runs one long-face bay wide, from the
-# apartment refuge deck to the mid refuge and on up toward the crown, with its
-# edges on floor lines. The lower vent brackets the apartment refuge, the upper
-# rises over the mid refuge.
+# Each is (x0, x1, z0, z1). Each vent is one clear 16 m group wide, between the
+# centre frame and the next frame, from the apartment refuge deck to the mid
+# refuge and on up toward the crown, with its edges on floor lines. The frames
+# themselves stay as jambs. The lower vent brackets the apartment refuge, the
+# upper rises over the mid refuge.
 REFUGE_MID_OPEN = (LEVEL_APARTMENT + 15 * APARTMENT_H,
-                   LEVEL_APARTMENT + 17 * APARTMENT_H)          # 220-228
+                   LEVEL_APARTMENT + 17 * APARTMENT_H)          # 204-212
 
-_GRID_X = facades_x_lines()
+_VOID_IN = FRAME_SQUARE / 2
+_VOID_OUT = FRAME_SQUARE / 2 + FRAME_SPAN
 VOIDS = (
-    (_GRID_X[2], _GRID_X[3], LEVEL_APARTMENT, REFUGE_MID_OPEN[0]),
-    (_GRID_X[3], _GRID_X[4], REFUGE_MID_OPEN[0],
-     LEVEL_APARTMENT + 30 * APARTMENT_H),                       # 160-220-280
+    (-_VOID_OUT, -_VOID_IN, LEVEL_APARTMENT,
+     REFUGE_MID_OPEN[0]),
+    (_VOID_IN, _VOID_OUT, REFUGE_MID_OPEN[0],
+     LEVEL_APARTMENT + 30 * APARTMENT_H),                       # 144-204-264
 )
 
 # Abeno Harukas-style perimeter chevron trusses, used for the belt band of every
 # refuge: complete upward chevrons with both feet on the lower chord, boundary
-# posts and top/bottom chords, at a fixed ~12 m group spacing. The truss spans
-# the refuge's full two storeys, so each face reads as one tall claw.
-CHEVRON_SPACING = 12.0
+# posts and top/bottom chords, one chevron per facade-cage bay so the truss
+# posts line up with the facade prongs and the six wide-face groups read
+# one-to-one. The truss spans the refuge's full two storeys, so each face reads
+# as one tall claw.
 CHEVRON_POST_W = 2.20           # chunky, like the Abeno reference
 CHEVRON_DIAG_W = 1.20
 CHEVRON_CHORD_W = 1.10
@@ -203,13 +212,13 @@ LEVEL_MALL_FIRST = MALL_GROUND_STOREYS * MALL_H
 
 # Escalator entries from the ground hall up to the suspended first mall plate:
 # each is a switchback of two one-storey flights at the real ~30-degree pitch
-# (each run about 9 m, one storey's worth), placed in the end halls so the hall
-# is reached from both sides without any run spanning the space.
+# (each run about 9 m, one storey's worth), placed in the end halls beyond the
+# cores so the hall is reached from both sides without any run spanning the space.
 ESCALATOR_ENTRIES = (
-    ((46.0, -9.0), (0.0, 1.0)),
-    ((50.0, 9.0), (0.0, -1.0)),
-    ((-46.0, 9.0), (0.0, -1.0)),
-    ((-50.0, -9.0), (0.0, 1.0)),
+    ((CORE_OUTER + 2.5, -9.0), (0.0, 1.0)),
+    ((CORE_OUTER + 6.5, 9.0), (0.0, -1.0)),
+    ((-CORE_OUTER - 2.5, 9.0), (0.0, -1.0)),
+    ((-CORE_OUTER - 6.5, -9.0), (0.0, 1.0)),
 )
 
 # Office and apartment ceiling lighting, following the house reference: a grid
@@ -261,19 +270,17 @@ def storey_levels():
 # Every sky-garden plaza is now one two-storey volume: a planted garden deck at
 # the bottom, with the chunky chevron belt truss spanning both storeys above it.
 # The plate between the two storeys is dropped, so the garden opens straight up
-# into the truss. The apartment zone carries a fourth refuge in the middle of its
-# height, between the two vents.
+# into the truss. The apartment zone carries a fourth refuge between the two
+# vents.
 #
 # Each refuge is two storeys tall; the deck is its bottom plate and the ceiling
 # its top plate, both of which stay, so the truss and the garden read through the
-# continuous glass as one tall planted room. Every refuge deck starts on a
-# facade-cage beam so the garden and truss frame the grid instead of straddling
-# a beam: the office refuge on the ~100 m beam, the apartment refuge just above
-# the ~159.3 m beam, and the mid-apartment refuge just above the ~218.5 m beam.
-REFUGE_MALL = (LEVEL_BASE - 2 * MALL_H, LEVEL_BASE)                      # 40-50
-REFUGE_OFFICE = (LEVEL_BASE + 10 * OFFICE_H, LEVEL_BASE + 12 * OFFICE_H)  # 100-110
-REFUGE_APARTMENT = (LEVEL_APARTMENT, LEVEL_APARTMENT + 2 * APARTMENT_H)  # 160-168
-REFUGE_APARTMENT_MID = REFUGE_MID_OPEN                                   # 220-228
+# continuous glass as one tall planted room. The refuge truss band is the
+# horizontal separator of the facade; it carries no facade frame.
+REFUGE_MALL = (LEVEL_BASE - 2 * MALL_H, LEVEL_BASE)                      # 40-48
+REFUGE_OFFICE = (LEVEL_BASE + 11 * OFFICE_H, LEVEL_BASE + 13 * OFFICE_H)  # 92-100
+REFUGE_APARTMENT = (LEVEL_APARTMENT, LEVEL_APARTMENT + 2 * APARTMENT_H)  # 144-152
+REFUGE_APARTMENT_MID = REFUGE_MID_OPEN                                   # 204-212
 REFUGES = (REFUGE_MALL, REFUGE_OFFICE, REFUGE_APARTMENT,
            REFUGE_APARTMENT_MID)
 # One storey height per refuge, and two storeys per refuge.
@@ -291,11 +298,16 @@ REFUGE_DROP_LEVELS = tuple(z0 + h
                            for (z0, _), h in zip(REFUGES, REFUGE_HEIGHTS))
 REFUGE_COMPONENT_SPANS = tuple(zip(REFUGE_DECK_LEVELS, REFUGE_CEILING_LEVELS))
 
+# Zones left completely open — no glass and no curtain-wall frame: every
+# two-storey refuge truss band (the belt trusses stand exposed in open air) and
+# the mall's bottom two storeys (the open entrance podium).
+OPEN_ZONES = ((0.0, 2 * MALL_H),) + REFUGE_COMPONENT_SPANS
+
 # The envelope is one continuous glass skin from the ground hall to the top of
 # the crown, wrapped in the square-frame cage (built separately by
 # facade_grid_columns / facade_grid_beams).
 BANDS = (
-    (0.0, HEIGHT, "glass"),
+    (0.0, GLASS_TOP, "glass"),
 )
 
 FACES = ("N", "S", "E", "W")
@@ -307,6 +319,14 @@ VIEW_NAMES = ("preview", "facade", "garden", "void", "base")
 FACADE_X_CELLS = tuple(
     (z0, z1) for z0, z1 in zip(facades_z_lines(), facades_z_lines()[1:])
     if LEVEL_BASE <= (z0 + z1) / 2 <= LEVEL_APARTMENT)
+
+# One giant core X per tower zone, each centred on its zone's vertical middle
+# (the zone is the height between two belt-truss rungs). The brace keeps the
+# even band height, so it reads inside the group rather than touching its edges.
+CORE_BRACE_BAYS = tuple(
+    (round((z0 + z1) / 2 - CORE_BRACE_H / 2, 3),
+     round((z0 + z1) / 2 + CORE_BRACE_H / 2, 3))
+    for z0, z1 in zip(facades_z_lines(), facades_z_lines()[1:]))
 
 
 # ---------------------------------------------------------------------------
@@ -466,16 +486,23 @@ GLASS_D = 0.10
 # kept back keep the overlapping faces from ever landing exactly coplanar.
 CORNER_EXT = FACADE - 0.03
 
-# The apartment band's exterior stays transparent glass, read floor by floor: a
-# slim white transom at every apartment storey and vertical mullions on a ~4 m
-# module, over the shared glass skin, so each floor shows as one glazed band
-# (the curtain wall the office and mall bands already are). The members are
-# clipped around the two vents.
-APARTMENT_GLASS_MULLION = 3.8   # vertical mullion module
+# The apartment band's exterior stays transparent glass, but each floor reads
+# like the Abeno curtain wall: a light spandrel across the lower quarter of the
+# storey (the blank at the floor line) with clear vision glass above it, split
+# by a thin transom, and fine vertical mullions on a ~2 m module so every pane
+# is a tall vertical rather than a square. The members sit just proud of the
+# shared glass and are clipped around the two vents.
+APARTMENT_SHORT_FRACTION = 0.25  # spandrel blank per storey, split top/bottom
+APARTMENT_GLASS_MULLION = 1.9    # vertical mullion module
 APARTMENT_MEMBER_W = 0.14       # member width in the facade plane
-APARTMENT_MEMBER_T = 0.10       # member depth
+APARTMENT_MEMBER_T = 0.10       # panel depth (spandrels and sills)
+APARTMENT_FRAME_D = 0.60        # frame members (mullions, transoms) run the same
+                                # width on the face but bite this deep into the
+                                # room, so from the side they read as long bars
+APARTMENT_SPANDREL_OUT = FACADE - 0.005  # spandrels: proudest of the members
 APARTMENT_GLASS_OUT = FACADE - 0.01    # transoms: just proud of the glass
 APARTMENT_MULLION_OUT = FACADE - 0.014  # mullions: a hair further in
+APARTMENT_SILL_OUT = FACADE - 0.02     # dark floor sill: a hair further in again
 APARTMENT_GLASS_PAD = 0.08      # transom inset from the face ends
 APARTMENT_HOLE_PAD = 0.06       # transom clip margin around a vent
 APARTMENT_MULLION_PAD = 0.12    # mullion clip margin, so no member edge meets
@@ -845,63 +872,114 @@ def band_glass(face, z0, z1, mats, holes=()):
               mats["glass_cool"], shift_z=face_pad(face, 0.0, 0.006))
 
 
-def apartment_glazing(mats):
-    """The apartment band read floor by floor: a slim white transom at every
-    apartment storey and vertical mullions on a ~4 m module, sitting just proud
-    of the shared transparent glass, so each floor shows as one glazed band. The
-    members are clipped around the two vents; the two refuge gardens keep their
-    own open glazing."""
-    levels = [z for z in storey_levels()
-              if LEVEL_APARTMENT <= z <= LEVEL_ROOF
-              and z not in REFUGE_DROP_LEVELS]
+def storey_curtain(mats, z_start, z_end, band, column_slots,
+                   mullion=APARTMENT_GLASS_MULLION, spandrel=True,
+                   low_bar=None):
+    """One band of the envelope read floor by floor like the Abeno curtain
+    wall: the light spandrel blank is split symmetrically between the top and
+    bottom of every storey (their heights add up to the same single blank), with
+    the clear vision glass between them, a transom at each spandrel edge and at
+    the storey line, and fine vertical mullions on a ~2 m module so every pane is
+    a tall vertical of the same width. With `column_slots` the panes keep clear
+    of the cage columns; without them the band is split in one even run. All of
+    it sits just proud of the shared glass and is clipped around the two vents;
+    the refuge gardens keep their own open glazing."""
+    levels = [z_start] + [z for z in storey_levels()
+                          if z_start < z <= z_end]
+    zones = [span for span in OPEN_ZONES
+             if span[0] >= z_start and span[1] <= z_end]
+    glazed = [(z_start, z_end)]
+    for c, d in sorted(zones):
+        nxt = []
+        for a, b in glazed:
+            if d <= a or c >= b:
+                nxt.append((a, b))
+                continue
+            if a < c:
+                nxt.append((a, c))
+            if d < b:
+                nxt.append((d, b))
+        glazed = nxt
     for face in FACES:
         holes = void_holes(face)
         u0, u1 = (-glass_span(face) + APARTMENT_GLASS_PAD,
                   glass_span(face) - APARTMENT_GLASS_PAD)
-        # Transoms: one slim line per apartment storey.
         clip = [(a - APARTMENT_HOLE_PAD, b + APARTMENT_HOLE_PAD,
                  c - APARTMENT_HOLE_PAD, d + APARTMENT_HOLE_PAD)
                 for a, b, c, d in holes]
-        for z in levels:
-            for a, b, c, d in rects_outside(u0, u1, z - 0.07, z + 0.07, clip):
-                panel(f"{face}_Apt_Transom", face, a, b, c, d,
-                      APARTMENT_GLASS_OUT, APARTMENT_MEMBER_T, mats["frame"])
-        # Mullions: subdivide each cage bay evenly on the ~4 m module, so every
-        # bay of glass splits into equal panes and the members line up with the
-        # cage columns rather than drifting across the face.
+        # The spandrel blank is split evenly between the ceiling and the floor,
+        # so the two halves together are exactly the old single blank. Open
+        # zones are left bare.
+        for a, b in zip(levels, levels[1:]):
+            if any(a >= d and b <= c for d, c in zones):
+                continue
+            parts = []
+            if spandrel:
+                half = (b - a) * APARTMENT_SHORT_FRACTION / 2.0
+                parts.append(
+                    (b - half, b - 0.02, APARTMENT_SPANDREL_OUT,
+                     APARTMENT_MEMBER_T, mats["spandrel"], "Spandrel", 0.02))
+                parts.append(
+                    (a + 0.02, a + half, APARTMENT_SPANDREL_OUT,
+                     APARTMENT_MEMBER_T, mats["spandrel"], "Spandrel", 0.02))
+                parts.append(
+                    (b - half - 0.05, b - half + 0.05, APARTMENT_GLASS_OUT,
+                     APARTMENT_FRAME_D, mats["frame"], "Transom", 0.0))
+                parts.append(
+                    (a + half - 0.05, a + half + 0.05, APARTMENT_GLASS_OUT,
+                     APARTMENT_FRAME_D, mats["frame"], "Transom", 0.0))
+            parts.append((b - 0.05, b + 0.05, APARTMENT_GLASS_OUT,
+                          APARTMENT_FRAME_D, mats["frame"], "Transom", 0.0))
+            if low_bar is not None:
+                parts.append((a + low_bar - 0.05, a + low_bar + 0.05,
+                              APARTMENT_GLASS_OUT, APARTMENT_FRAME_D,
+                              mats["frame"], "Transom", 0.0))
+            if not spandrel:
+                parts.append((a + 0.02, a + 0.14, APARTMENT_SILL_OUT,
+                              APARTMENT_MEMBER_T, mats["dark"], "Sill", 0.02))
+            for z0, z1, outer, thick, mat, tag, pad in parts:
+                for x0, x1, c, d in rects_outside(u0, u1, z0, z1, clip):
+                    panel(f"{face}_{band}_{tag}", face, x0, x1, c, d,
+                          outer, thick, mat, pad_u=pad, shift_z=face_pad(face))
+        # Mullions: split each glazed run into equal panes. With columns the run
+        # is the clear opening between two, so no pane is squeezed against one.
         clip = [(a - APARTMENT_MULLION_PAD, b + APARTMENT_MULLION_PAD,
                  c - APARTMENT_MULLION_PAD, d + APARTMENT_MULLION_PAD)
                 for a, b, c, d in holes]
         cols = facade_column_us(face)
-        for lo, hi in zip(cols, cols[1:]):
-            n = max(1, round((hi - lo) / APARTMENT_GLASS_MULLION))
-            for k in range(1, n):
-                u = lo + k * (hi - lo) / n
-                for a, b, c, d in rects_outside(
-                        u - APARTMENT_MEMBER_W / 2,
-                        u + APARTMENT_MEMBER_W / 2,
-                        LEVEL_APARTMENT + 0.1, LEVEL_ROOF - 0.1, clip):
-                    panel(f"{face}_Apt_Mullion", face, a, b, c, d,
-                          APARTMENT_MULLION_OUT, APARTMENT_MEMBER_T,
-                          mats["frame"])
+        runs = ([(lo + FRAME_SQUARE / 2, hi - FRAME_SQUARE / 2)
+                 for lo, hi in zip(cols, cols[1:])] if column_slots
+                else [(cols[0], cols[-1])])
+        for za, zb in glazed:
+            za, zb = za + 0.1, zb - 0.1
+            for lo, hi in runs:
+                n = max(1, round((hi - lo) / mullion))
+                for k in range(1, n):
+                    u = lo + k * (hi - lo) / n
+                    for a, b, c, d in rects_outside(
+                            u - APARTMENT_MEMBER_W / 2,
+                            u + APARTMENT_MEMBER_W / 2, za, zb, clip):
+                        panel(f"{face}_{band}_Mullion", face, a, b, c, d,
+                              APARTMENT_MULLION_OUT, APARTMENT_FRAME_D,
+                          mats["frame"], shift_z=face_pad(face))
 
 
 # The two apartment voids are open notches cut between each core and the public
 # shaft: their outer edge is the core's concrete face and their inner edge opens
-# straight into the shaft, so no lining wall is built. The core's X-braces read
-# on the exposed face inside each void, and the escalator chain passes through.
+# straight into the shaft. The two long N/S faces stay fully open as the
+# ventilation openings, but the reveal is dressed as a finished curtain wall so
+# the exterior surface reads unbroken. The core's X-braces read on the exposed
+# face inside each void, and the escalator chain passes through.
 
 
 def chevron_face(face, u0, u1, z0, z1, mats, prefix, outer, corner_start=False):
     """Abeno Harukas-style perimeter chevrons: complete upward chevrons with both
     feet on the lower chord and the apex on the upper chord, one boundary post
-    per group, and a top and bottom chord. Group count follows the span at the
-    fixed ~12 m spacing, so it changes with the face width. The first post is
-    skipped when the band wraps a corner, where the previous face's last post
-    already stands."""
-    width = u1 - u0
-    groups = max(1, int(width / CHEVRON_SPACING + 0.5))
-    step = width / groups
+    per group, and a top and bottom chord. Group boundaries are the facade-cage
+    columns, so every 16 m bay carries one chevron and the truss posts line up
+    with the facade prongs; the short faces' 4 m glazed slot carries no chevron.
+    The first post is skipped when the band wraps a corner, where the previous
+    face's last post already stands."""
     post_r, diag_r, chord_r = (CHEVRON_POST_W / 2, CHEVRON_DIAG_W / 2,
                                CHEVRON_CHORD_W / 2)
 
@@ -921,24 +999,20 @@ def chevron_face(face, u0, u1, z0, z1, mats, prefix, outer, corner_start=False):
     # share a cap plane.
     inset = 0.10 if face in ("E", "W") else 0.05
     pz0, pz1 = z0 + inset, z1 - inset
-    for k in range(0 if corner_start else 1, groups + 1):
-        # Keep the boundary posts inside the face end: a round post overhangs
-        # its centre by post_r, so an end post left on the building corner would
-        # stick out past the envelope. Pull the two end posts in by their own
-        # radius; the interior posts are unaffected (the step is far wider).
-        u = min(u0 + k * step, u1 - post_r)
-        u = max(u, u0 + post_r)
+    # The end posts are pulled inside the face end by their own radius, so no
+    # round post overhangs the envelope; the bay lines still sit on the columns.
+    cuts = [min(max(u, u0 + post_r), u1 - post_r)
+            for u in facade_column_us(face)]
+    for k, u in enumerate(cuts):
+        if k == 0 and not corner_start:
+            continue
         member("Post", u, pz0, u, pz1, post_r)
-    for k in range(groups):
-        f0 = u0 + k * step
-        f1 = f0 + step / 2
-        f2 = f0 + step
-        # Pull the two outer feet in by their own radius too: the round cap at a
-        # foot left on the face end overhangs the corner just like a post does.
-        a = max(f0, u0 + diag_r) if k == 0 else f0
-        b = min(f2, u1 - diag_r) if k == groups - 1 else f2
-        member("Diag", a, z0, f1, z1, diag_r)
-        member("Diag", f1, z1, b, z0, diag_r)
+    for a, b in zip(cuts, cuts[1:]):
+        if b - a < FRAME_SPAN / 2:      # the short face's 4 m glazed slot
+            continue
+        apex = (a + b) / 2
+        member("Diag", a, z0, apex, z1, diag_r)
+        member("Diag", apex, z1, b, z0, diag_r)
     for z in (z0, z1):
         member("Chord", u0, z, u1, z, chord_r)
 
@@ -947,7 +1021,8 @@ def refuge_belt_trusses(mats):
     """An Abeno Harukas-style chevron belt truss spanning a refuge's full two
     storeys, its feet on the garden deck and its apex on the ceiling, so each
     face reads as one chunky claw. Wrapped on all four faces and recessed behind
-    the glass, so the truss reads through it."""
+    the glass, so the truss reads through it. Every refuge is the same two 4 m
+    storeys, so the mall and office bands match the apartment ones exactly."""
     for deck, top in zip(REFUGE_DECK_LEVELS, REFUGE_CEILING_LEVELS):
         for face in FACES:
             span = WIDTH if face in ("N", "S") else DEPTH
@@ -1119,50 +1194,97 @@ def facade_beam(face, z, u0, u1, side, mat, out=FRAME_BEAM_OUT):
 def facade_grid_columns(mats):
     """The vertical prongs of the facade cage: chunky square columns on all four
     faces, flush with the glass, one every ~FRAME_SPAN. The end columns are
-    pulled in by half a section so no member overhangs the envelope. The office
-    cells carry diagonals instead, so their columns are left out; the mall below
-    and the apartment band above keep their full verticals (the apartments need
-    clear glass for the views)."""
+    pulled in by half a section so no member overhangs the envelope. The long
+    faces' office cells carry diagonals instead, so their interior columns are
+    left out; the apartment band above keeps its verticals only over the glazed
+    floor groups, stopping at the open refuge/truss bands so the white cage never
+    runs through the truss or garden. The short faces are the exception: their
+    two middle prongs flank the 4 m glazed slot and run unbroken from ground to
+    crown, so each 16 m office diamond stays in its own bay."""
     office_z0 = FACADE_X_CELLS[0][0]
     office_z1 = FACADE_X_CELLS[-1][1]
     # The cut ends sit a hair inside the cell lines, so the caps hide inside the
     # rungs instead of landing on the glass void edge at z1 (a coplanar plane).
     gap = 0.05
+    # The apartment/crown columns exist only between the open refuge bands.
+    upper_open = [(z0, z1) for z0, z1 in sorted(OPEN_ZONES)
+                  if z1 > office_z1 + FRAME_SQUARE]
+    upper_segments = []
+    start = None
+    for z0, z1 in upper_open:
+        if start is not None:
+            upper_segments.append((start, z0 - gap))
+        start = z1 + gap
+    if start is not None:
+        upper_segments.append((start, HEIGHT - FRAME_COL_GAP))
     for face in FACES:
         cols = facade_column_us(face)
         for u in cols:
-            if u in (cols[0], cols[-1]):
+            if face in ("E", "W") or u in (cols[0], cols[-1]):
                 facade_column(face, u, FRAME_COL_GAP,
                               HEIGHT - FRAME_COL_GAP, FRAME_SQUARE,
                               mats["steel"])
                 continue
-            for a, b in ((FRAME_COL_GAP, office_z0 - gap),
-                         (office_z1 + gap, HEIGHT - FRAME_COL_GAP)):
+            segments = [(FRAME_COL_GAP, office_z0 - gap)]
+            segments.extend(upper_segments)
+            for a, b in segments:
                 facade_column(face, u, a, b, FRAME_SQUARE, mats["steel"])
 
 
 def facade_grid_beams(mats):
-    """The horizontal rungs of the facade cage: on the 40 m module
-    (facades_z_lines), the same chunky section as the columns, so the cells
-    read as tall rectangles."""
+    """The only horizontal facade rung is the ground-line beam. The refuge truss
+    bands are their own horizontal separators and carry no facade beam; the top
+    ring closes the cage above the glass."""
     for face in FACES:
         span = WIDTH if face in ("N", "S") else DEPTH
-        for z in facades_z_lines():
-            facade_beam(face, z, -span / 2 + FRAME_GAP,
-                        span / 2 - FRAME_GAP, FRAME_SQUARE, mats["steel"])
+        facade_beam(face, FRAME_SQUARE / 2, -span / 2 + FRAME_GAP,
+                    span / 2 - FRAME_GAP, FRAME_SQUARE, mats["steel"])
+
+
+def facade_top_ring(mats):
+    """A beam tying the tops of the crown posts: adjacent columns linked across
+    every face (the long faces run east-west, the short faces north-south), so
+    the crown closes as a grid instead of a ring of bare prongs."""
+    z = HEIGHT - FRAME_COL_GAP - FRAME_SQUARE / 2 - 0.02
+    for face in FACES:
+        span = WIDTH if face in ("N", "S") else DEPTH
+        facade_beam(face, z, -span / 2 + FRAME_GAP, span / 2 - FRAME_GAP,
+                    FRAME_SQUARE, mats["steel"])
 
 
 def facade_x_braces(mats):
     """A tall steel diamond filling each office cell: three across on the long
-    faces (one on the short), each spanning two ~20 m bays wide and its cell's
-    full height so the top and bottom vertices land on the refuge trusses. The
-    two cells stack into one two-diamond band with no gaps. Adjacent diamonds
-    share their side vertices at the columns."""
+    faces, each spanning its cell's full height so the top and bottom vertices
+    land on the refuge trusses. The two cells stack into one two-diamond band
+    with no gaps. Adjacent diamonds share their side vertices at the columns.
+    On a short face the diamond reads as one full-face diamond cut open by the
+    two unbroken middle prongs: the 4 m glazed slot between them keeps no
+    brace, and each 16 m block keeps only its outer half — two diagonals
+    meeting at the end column's mid-height."""
     depth = X_BRACE_OUT - X_BRACE_W / 2
     for face in FACES:
         cols = facade_column_us(face)
         for z0, z1 in FACADE_X_CELLS:
             zc = (z0 + z1) / 2
+            if face in ("E", "W"):
+                # One full-face diamond, cut open by the two unbroken middle
+                # prongs: the 4 m slot keeps no brace, and each 16 m block
+                # keeps half a diamond. Its two diagonals run from the end
+                # column's mid-height to the middle prong at the cell's top
+                # and bottom lines, so the half fills the full cell height and
+                # matches the long-face diamonds' height.
+                left, right = cols[0], cols[-1]
+                cut = SHORT_SLOT / 2 + FRAME_SQUARE / 2
+                for (ua, za), (ub, zb) in (
+                        ((left, zc), (-cut, z1)),
+                        ((left, zc), (-cut, z0)),
+                        ((right, zc), (cut, z1)),
+                        ((right, zc), (cut, z0))):
+                    brace(f"{face}_Facade_X",
+                          face_point(face, ua, za, depth),
+                          face_point(face, ub, zb, depth),
+                          X_BRACE_W, X_BRACE_W, mats["steel"])
+                continue
             for i in range(0, len(cols) - 2, 2):
                 bottom = face_point(face, cols[i + 1], z0, depth)
                 left = face_point(face, cols[i], zc, depth)
@@ -1277,6 +1399,76 @@ def add_interior(mats):
         plate_with_holes("Stack_Floor_Slab", -slab_half, slab_half,
                          -slab_half_y, slab_half_y, zc, plate_holes(zc),
                          mats["slab"])
+
+
+def void_lining(mats):
+    """Dress the reveal of each apartment vent void — both X-facing jamb walls
+    and the soffit over the opening — in the same residential curtain wall as the
+    exterior apartment band: vision glass behind a light spandrel on the shared
+    ~1.9 m mullion module, with a mullion at every module, a transom at each
+    storey line and at the spandrel base, and a dark sill on the floor line. The
+    lining sits just inside the opening, its back edge clear of the plate edges,
+    so no member reaches into the concrete. The long N/S faces stay open as the
+    ventilation openings, and the void floor stays the deck."""
+    hy = DEPTH / 2 + FACADE - GLASS_BACK - GLASS_T
+    module, member_w, glass_t = APARTMENT_GLASS_MULLION, APARTMENT_MEMBER_W, GLASS_D
+    # (back, depth) per member family, measured into the void from the plate
+    # edge. Every family gets its own pair, so crossing members never share a
+    # face plane and the longest one still stays off the concrete.
+    glass, spandrel = (0.065, glass_t), (0.075, APARTMENT_MEMBER_T)
+    mullion = (0.045, 0.16)
+    transom = (0.035, 0.16)
+
+    def put(name, loc, dims, mat):
+        cube(f"Stack_Void_{name}", loc, dims, mat)
+
+    for x0, x1, z0, z1 in VOIDS:
+        jlo, jhi = z0 + 0.02, z1 - 0.15
+        mid, h = (jlo + jhi) / 2, jhi - jlo
+        levels = [z0] + [z for z in storey_levels() if z0 < z < z1] + [z1]
+        for xr, s in ((x0, 1.0), (x1, -1.0)):
+            def face(e):
+                return xr + s * e
+            b, t = glass
+            put("Jamb_Glass", (face(b + t / 2), 0, mid),
+                (t, 2 * hy, h - 0.04), mats["glass_cool"])
+            b, t = mullion
+            n = max(1, round(2 * hy / module))
+            for k in range(1, n):
+                u = -hy + k * 2 * hy / n
+                put("Jamb_Mullion", (face(b + t / 2), u, mid),
+                    (t, member_w, h - 0.08), mats["frame"])
+            for a, b in zip(levels, levels[1:]):
+                half = (b - a) * APARTMENT_SHORT_FRACTION / 2.0
+                sb, st = spandrel
+                for lo, hi in ((b - half, b - 0.02), (a + 0.02, a + half)):
+                    lo, hi = max(lo, jlo), min(hi, jhi)
+                    if lo < hi:
+                        put("Jamb_Spandrel",
+                            (face(sb + st / 2), 0, (lo + hi) / 2),
+                            (st, 2 * hy - 0.06, hi - lo), mats["spandrel"])
+                tb, tt = transom
+                for zb in (b - half, a + half, b):
+                    if jlo <= zb <= jhi and zb not in (z0, z1):
+                        put("Jamb_Transom", (face(tb + tt / 2), 0, zb),
+                            (tt, 2 * hy - 0.03, 0.10), mats["frame"])
+        # Soffit glazing over the opening, on the same ~1.9 m grid. Its members
+        # are inset from the jamb walls and offset half a bay, so no head face
+        # lands on a jamb face plane where the two overlap.
+        bay = x1 - x0 - 0.06
+        cx = (x0 + x1) / 2
+        put("Head_Glass", (cx, 0, z1 - 0.225),
+            (bay, 2 * hy - 0.02, glass_t), mats["glass_cool"])
+        n = max(1, round(bay / module))
+        for k in range(1, n):
+            xx = x0 + 0.03 + k * bay / n
+            put("Head_RibY", (xx, 0, z1 - 0.245),
+                (member_w, 2 * hy - 0.04, 0.16), mats["frame"])
+        m = max(1, round(2 * hy / module))
+        for k in range(m):
+            yy = -hy + (k + 0.5) * 2 * hy / m
+            put("Head_RibX", (cx, yy, z1 - 0.235),
+                (bay - 0.02, member_w, 0.16), mats["frame"])
 
 
 def ground(mats):
@@ -1457,8 +1649,8 @@ def setup_scene(args, mats):
     scene["refuge_open_heights_m"] = ""
     scene["depth_override_m"] = DEPTH
     scene["depth_override_note"] = (
-        "Elevation sheet reads 34 m; depth widened to 40 m for load "
-        "plausibility (client direction).")
+        "Elevation sheet reads 34 m; depth set to 16 + 4 + 16 m clear groups "
+        "with four 1.2 m frames (40.8 m, client direction).")
     scene["voids"] = len(VOIDS)
     scene["void_width_m"] = VOIDS[0][1] - VOIDS[0][0]
     scene["void_heights_m"] = ",".join(
@@ -1500,7 +1692,7 @@ def build_materials(night=False):
             "Stack_Glass_Frost", tint=(0.60, 0.65, 0.68), alpha=0.5),
         "glass_dark": materials.make_glass(
             "Stack_Glass_Dark", engine="BLENDER_EEVEE", tint=(0.20, 0.18, 0.16)),
-        "frame": materials.make_metal("Stack_Frame", color=(0.95, 0.95, 0.94)),
+        "frame": materials.make_metal("Stack_Frame", color=(0.57, 0.58, 0.60)),
         "fin": materials.make_metal("Stack_Fin", color=(0.95, 0.95, 0.94)),
         "dark": materials.make_dark("Stack_Dark_Panel", color=(0.06, 0.06, 0.07)),
         "brick": materials.make_wall("Stack_Masonry", color=(0.55, 0.44, 0.34)),
@@ -1510,7 +1702,7 @@ def build_materials(night=False):
                                                color=(0.95, 0.95, 0.94)),
         "slab": materials.make_concrete("Stack_Slabs", color=(0.36, 0.38, 0.39)),
         "core": materials.make_concrete("Stack_Core", color=(0.20, 0.23, 0.25)),
-        "steel": materials.make_metal("Stack_Core_Steel", color=(0.65, 0.68, 0.66)),
+        "steel": materials.make_metal("Stack_Core_Steel", color=(0.57, 0.58, 0.60)),
         "ground": materials.make_ground("Stack_Ground", color=(0.13, 0.14, 0.13)),
         "light_daylight": materials.make_ceiling_light(
             "Stack_Light_Daylight", materials.CEILING_LIGHT_DAYLIGHT,
@@ -1534,8 +1726,10 @@ def build(args):
     mats = build_materials(args.night)
     ground(mats)
     add_interior(mats)
+    void_lining(mats)
     facade_grid_columns(mats)
     facade_grid_beams(mats)
+    facade_top_ring(mats)
     facade_x_braces(mats)
     outrigger_trusses(mats)
     base_interior(mats)
@@ -1547,8 +1741,14 @@ def build(args):
     for z0, z1, band in BANDS:
         assert band == "glass"
         for face in FACES:
-            band_glass(face, z0, z1, mats, holes=void_holes(face))
-    apartment_glazing(mats)
+            holes = list(void_holes(face))
+            holes += [(-glass_span(face), glass_span(face), c, d)
+                      for c, d in OPEN_ZONES]
+            band_glass(face, z0, z1, mats, holes=holes)
+    storey_curtain(mats, 0.0, LEVEL_BASE, "Mall", True)
+    storey_curtain(mats, LEVEL_BASE, LEVEL_APARTMENT, "Office", False,
+                   mullion=0.95, spandrel=False, low_bar=1.0)
+    storey_curtain(mats, LEVEL_APARTMENT, LEVEL_ROOF, "Apartment", True)
     refuge_belt_trusses(mats)
     refuge_gardens(mats)
     band_roof(mats)
@@ -1560,9 +1760,9 @@ def build(args):
         for view in args.views:
             bpy.context.scene.camera = cameras[view]
             bpy.context.scene.render.filepath = os.path.join(
-                OUT_DIR, f"the_stack_{view}{suffix}.png")
+                OUT_DIR, f"the_stack2_{view}{suffix}.png")
             bpy.ops.render.render(write_still=True)
-    print(f"Built The Stack proposal: {len(bpy.data.objects)} objects")
+    print(f"Built The Stack 2 proposal: {len(bpy.data.objects)} objects")
     print(f"Saved editable model: {BLEND_PATH}")
 
 
