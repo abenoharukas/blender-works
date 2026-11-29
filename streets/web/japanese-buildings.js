@@ -1216,7 +1216,24 @@ function getKeiPlateProtos() {
  * render all vehicles via shared `InstancedMesh`es (WebGL) or shared-mesh glTF nodes (ThreeRT / Cycles)
  * instead of duplicating ~25k vertices per car.
  */
-export function addKeiCar(lot, mats, lx, lz, yaw = 0, bodyBucket = null, isVan = false, withWheels = true, isDriving = false) {
+/**
+ * Hillside masonry / concrete retaining sub-base (基礎・ひな壇擁壁) extending downward from lot y = 0
+ * into sloped terrain so hillside commercial fronts and terraced Ikkodate lots never float.
+ */
+export function addHillsideRetainingBase(lot, mats, {
+  w, d, depthDown = 2.6, style = 'commercial', bz = 0,
+}) {
+  if (depthDown <= 0.05) return;
+  if (style === 'residential') {
+    lot.add(mats.blockWall, box(w - 0.20, depthDown, d - 0.20, 1.8, 0.9), 0, -depthDown * 0.5 + 0.02, bz);
+    lot.addBox(mats.concrete, w - 0.12, 0.07, d - 0.12, 0, 0.015, bz);
+  } else {
+    lot.addBox(mats.plazaBorder ?? mats.concrete, w - 0.10, depthDown, d - 0.10, 0, -depthDown * 0.5 + 0.03, bz);
+    lot.addBox(mats.concrete, w - 0.04, 0.10, d - 0.04, 0, 0.02, bz);
+  }
+}
+
+export function addKeiCar(lot, mats, lx, lz, yaw = 0, bodyBucket = null, isVan = false, withWheels = true, isDriving = false, pitch = 0) {
   const sub = lot.subContext(lx, lz, yaw, 0);
   if (!mats.carPlacements) mats.carPlacements = [];
   mats.carPlacements.push({
@@ -1224,6 +1241,7 @@ export function addKeiCar(lot, mats, lx, lz, yaw = 0, bodyBucket = null, isVan =
     y: sub.baseY,
     z: sub.cz,
     yaw: sub.yaw,
+    pitch,
     bodyBucket: bodyBucket ?? mats.carWhite,
     isVan: Boolean(isVan),
     withWheels: Boolean(withWheels),
@@ -1319,7 +1337,7 @@ export function buildKeiCarInstances(parent, mats, { mode = 'instanced' } = {}) 
       const mesh = new THREE.Mesh(geo, matList);
       mesh.name = `kei_${modelKey}_${i}`;
       mesh.position.set(p.x, p.y, p.z);
-      mesh.rotation.set(0, p.yaw, 0);
+      mesh.rotation.set(p.pitch || 0, p.yaw, 0, 'YXZ');
       mesh.castShadow = true;
       mesh.receiveShadow = true;
       carsGroup.add(mesh);
@@ -1372,7 +1390,7 @@ export function buildKeiCarInstances(parent, mats, { mode = 'instanced' } = {}) 
     inst.receiveShadow = entry.receiveShadow;
     for (let i = 0; i < entry.list.length; i++) {
       const p = entry.list[i];
-      _euler.set(0, p.yaw, 0);
+      _euler.set(p.pitch || 0, p.yaw, 0, 'YXZ');
       _quat.setFromEuler(_euler);
       _pos.set(p.x, p.y, p.z);
       _mat4.compose(_pos, _quat, _one);
@@ -2857,15 +2875,16 @@ export function buildNeighborhoodSuper(lot, mats, rnd, { w = 16.5, d = 13.5, det
  * Fix #1: Concrete utility pole (電柱) with flush curved non-emissive enameled chome plaque +
  * stainless steel straps + yellow/black reflective safety wrap + step bolts + porcelain insulators!
  */
-export function addUtilityPole(mats, x, z, hasTransformer = false, guyDirZ = 0, side = 1, plaqueIdx = 0) {
-  const lot = new LotContext(x, z, 0, 0);
+export function addUtilityPole(mats, x, z, hasTransformer = false, guyDirZ = 0, side = 1, plaqueIdx = 0, baseY = 0, rotY = 0) {
+  const lot = new LotContext(x, z, rotY, baseY);
   const poleH = 9.6;
+  const embed = 0.45;
   const rBase = 0.21;
   const rTop = 0.21 * 0.65;
   const rAt = (y) => rBase + (rTop - rBase) * (y / poleH);
 
-  // Smooth 12-sided tapered spun-concrete pole
-  lot.addProto(mats.poleConcrete, PROTO_TAPER_POLE, 0, poleH * 0.5, 0, rBase, poleH, rBase);
+  // Smooth 12-sided tapered spun-concrete pole (embedded 0.45 m below grade for sloped roads)
+  lot.addProto(mats.poleConcrete, PROTO_TAPER_POLE, 0, (poleH - embed) * 0.5, 0, rBase, poleH + embed, rBase);
 
   // Curved enameled Prussian-blue chome/address plaque at y = 2.62 m (zero emissive, zero clipping!)
   const py = 2.62;
@@ -2931,10 +2950,11 @@ export function addUtilityPole(mats, x, z, hasTransformer = false, guyDirZ = 0, 
  * Fix #2: Suzuran decorative Shotengai streetlamp (すずらん灯) with cast-iron plinth, scroll brackets,
  * bell shades over smooth glowing globes, and non-emissive woven Shotengai association street flag!
  */
-export function addShotengaiLamp(mats, x, z, side = 1, flagBucket = null, breezeAngle = 0) {
-  const lot = new LotContext(x, z, 0, 0);
+export function addShotengaiLamp(mats, x, z, side = 1, flagBucket = null, breezeAngle = 0, baseY = 0, rotY = 0) {
+  const lot = new LotContext(x, z, rotY, baseY);
 
-  // Decorative stepped cast-iron pedestal base + main tapered post
+  // Sub-sidewalk anchor collar + decorative stepped cast-iron pedestal base + main tapered post
+  lot.addProto(mats.concrete, PROTO_CYL8, 0, -0.14, 0, 0.21, 0.32, 0.21);
   lot.addProto(mats.darkMetal, PROTO_CYL8, 0, 0.16, 0, 0.19, 0.32, 0.19);
   lot.addProto(mats.darkMetal, PROTO_CYL8, 0, 0.48, 0, 0.145, 0.38, 0.145);
   lot.addProto(mats.archGoldTrim, PROTO_CYL12, 0, 0.69, 0, 0.155, 0.05, 0.155);
@@ -2976,8 +2996,8 @@ export function addShotengaiLamp(mats, x, z, side = 1, flagBucket = null, breeze
  * - Brushed champagne-gold 3D sign bezel + recessed vermilion plaque + 5 gooseneck floodlights!
  * - Properly stem-mounted Suzuran bell lamps below the lower truss chord (zero floating spheres!)
  */
-export function addShotengaiArch(mats, z, halfSpan = 6.15, bannerBucket = null, cx = 0, rotY = 0) {
-  const lot = new LotContext(cx, z, rotY, 0);
+export function addShotengaiArch(mats, z, halfSpan = 6.15, bannerBucket = null, cx = 0, rotY = 0, baseY = 0) {
+  const lot = new LotContext(cx, z, rotY, baseY);
   const banner = bannerBucket ?? mats.shotengaiBanner;
   const colZ = 0.26;
   const yLow = 6.02;
@@ -2985,11 +3005,11 @@ export function addShotengaiArch(mats, z, halfSpan = 6.15, bannerBucket = null, 
   const pierH = 6.98;
   const totalSpan = halfSpan * 2 + 0.72;
 
-  // 1. Twin Laced Steel Lattice Piers (ラチス柱) on molded concrete & cast-iron bases
+  // 1. Twin Laced Steel Lattice Piers (ラチス柱) on deep-anchored concrete & cast-iron bases
   for (const s of [-1, 1]) {
     const px = s * halfSpan;
-    // Molded concrete pier base + dark-metal anchor collar
-    lot.addBox(mats.concrete, 0.56, 0.62, 0.86, px, 0.31, 0);
+    // Deep-anchored concrete pier base (extends -0.75 m into sloped ground) + dark-metal collar
+    lot.addBox(mats.concrete, 0.58, 1.37, 0.88, px, -0.065, 0);
     lot.addBox(mats.darkMetal, 0.48, 0.12, 0.76, px, 0.66, 0);
     for (const sz of [-1, 1]) {
       lot.addProto(mats.accentRed, PROTO_CYL12, px, pierH * 0.5 + 0.3, sz * colZ, 0.135, pierH - 0.6, 0.135);
@@ -3441,40 +3461,59 @@ export function addRooftopBillboard(lot, mats, crownIdx, {
  * Runs rhythmically along both sidewalk curbs of the flagship promenade inside the Shotengai gates,
  * proportioned at `railY = 2.96 m` so 1F flagship signboards sit completely unobstructed above!
  */
-export function addDotonboriLanternGarland(mats, { x, z0, z1, side = 1 }) {
+export function addDotonboriLanternGarland(mats, { x = 0, z0, z1, side = 1, samplePoint = null }) {
   const span = z1 - z0;
   if (span < 6.0 || !mats.festivalLanterns?.length) return;
-  const lot = new LotContext(x, (z0 + z1) * 0.5, 0, 0);
-  const halfLen = span * 0.5;
+  const ptAt = samplePoint ?? ((z) => ({ x, y: 0, z, yaw: 0 }));
+  const worldOrigin = new LotContext(0, 0, 0, 0);
   const railY = 2.96;
   const lanternY = 2.62;
 
-  // Sleek dark-bronze overhead lintel rail + champagne-gold trim molding + compact rain hood
-  lot.addBox(mats.darkMetal, 0.075, 0.075, span + 0.20, 0, railY, 0);
-  lot.addBox(mats.archGoldTrim, 0.095, 0.028, span + 0.24, 0, railY + 0.048, 0);
-  lot.addBox(mats.darkMetal, 0.38, 0.036, span + 0.26, 0, railY + 0.082, 0);
-
-  // Slender fluted dark-bronze support posts + granite plinth collars every ~11.5 m
-  const postIntervals = Math.max(2, Math.round(span / 11.5));
-  for (let pi = 0; pi <= postIntervals; pi++) {
-    const pz = -halfLen + (span * pi) / postIntervals;
-    lot.addProto(mats.concrete, PROTO_CYL12, 0, 0.25, pz, 0.11, 0.12, 0.11);
-    lot.addProto(mats.archGoldTrim, PROTO_CYL12, 0, 0.33, pz, 0.082, 0.045, 0.082);
-    lot.addProto(mats.darkMetal, PROTO_CYL12, 0, (railY + 0.20) * 0.5, pz, 0.048, railY - 0.16, 0.048);
+  // Segmented 3D curved & sloped dark-bronze lintel rail + champagne-gold trim + rain hood
+  const railSegs = Math.max(8, Math.ceil(span / 3.2));
+  for (let si = 0; si < railSegs; si++) {
+    const za = z0 - 0.10 + ((span + 0.20) * si) / railSegs;
+    const zb = z0 - 0.10 + ((span + 0.20) * (si + 1)) / railSegs;
+    const a = ptAt(za);
+    const b = ptAt(zb);
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const dz = b.z - a.z;
+    const segLen = Math.hypot(dx, dy, dz) + 0.04;
+    const mx = (a.x + b.x) * 0.5;
+    const my = (a.y + b.y) * 0.5;
+    const mz = (a.z + b.z) * 0.5;
+    const yaw = Math.atan2(dx, dz);
+    const pitch = -Math.atan2(dy, Math.hypot(dx, dz) || 1);
+    const segLot = new LotContext(mx, mz, yaw, my);
+    segLot.addBox(mats.darkMetal, 0.078, 0.078, segLen, 0, railY, 0, pitch, 0, 0);
+    segLot.addBox(mats.archGoldTrim, 0.098, 0.028, segLen + 0.02, 0, railY + 0.048, 0, pitch, 0, 0);
+    segLot.addBox(mats.darkMetal, 0.38, 0.036, segLen + 0.03, 0, railY + 0.082, 0, pitch, 0, 0);
   }
 
-  // Closely spaced glowing golden festival lanterns (1.32 m pitch -> continuous Dotonbori ribbon of light!)
+  // Slender fluted dark-bronze support posts + deep-anchored granite plinth collars every ~11 m
+  const postIntervals = Math.max(2, Math.round(span / 11.0));
+  for (let pi = 0; pi <= postIntervals; pi++) {
+    const pz = z0 + (span * pi) / postIntervals;
+    const p = ptAt(pz);
+    worldOrigin.addProto(mats.concrete, PROTO_CYL12, p.x, p.y + 0.12, p.z, 0.115, 0.38, 0.115);
+    worldOrigin.addProto(mats.archGoldTrim, PROTO_CYL12, p.x, p.y + 0.33, p.z, 0.082, 0.045, 0.082);
+    worldOrigin.addProto(mats.darkMetal, PROTO_CYL12, p.x, p.y + (railY + 0.20) * 0.5, p.z, 0.048, railY - 0.16, 0.048);
+  }
+
+  // Closely spaced glowing golden festival lanterns hanging plumb along the curved hillside colonnade!
   const lCount = Math.max(4, Math.floor((span - 1.0) / 1.32));
   for (let li = 0; li < lCount; li++) {
-    const lz = -halfLen + 0.68 + ((span - 1.36) * li) / Math.max(1, lCount - 1);
+    const lz = z0 + 0.68 + ((span - 1.36) * li) / Math.max(1, lCount - 1);
+    const p = ptAt(lz);
     const lMat = mats.festivalLanterns[(li + (side > 0 ? 0 : 1)) % mats.festivalLanterns.length];
-    lot.addProto(mats.darkMetal, PROTO_CYL6, 0, railY - 0.08, lz, 0.010, 0.14, 0.010);
+    worldOrigin.addProto(mats.darkMetal, PROTO_CYL6, p.x, p.y + railY - 0.08, p.z, 0.010, 0.14, 0.010);
     if (mats.chochinCore) {
-      lot.addProto(mats.chochinCore, PROTO_BULB_CORE, 0, lanternY, lz, 0.048, 0.075, 0.048);
+      worldOrigin.addProto(mats.chochinCore, PROTO_BULB_CORE, p.x, p.y + lanternY, p.z, 0.048, 0.075, 0.048);
     }
-    lot.addProto(lMat, PROTO_CHOCHIN_LITE, 0, lanternY, lz, 0.155, 0.225, 0.155, 0, Math.PI * 0.5, 0);
-    lot.addProto(mats.darkMetal, PROTO_CYL12, 0, lanternY + 0.23, lz, 0.084, 0.032, 0.084);
-    lot.addProto(mats.darkMetal, PROTO_CYL12, 0, lanternY - 0.23, lz, 0.080, 0.032, 0.080);
+    worldOrigin.addProto(lMat, PROTO_CHOCHIN_LITE, p.x, p.y + lanternY, p.z, 0.155, 0.225, 0.155, 0, p.yaw + Math.PI * 0.5, 0);
+    worldOrigin.addProto(mats.darkMetal, PROTO_CYL12, p.x, p.y + lanternY + 0.23, p.z, 0.084, 0.032, 0.084);
+    worldOrigin.addProto(mats.darkMetal, PROTO_CYL12, p.x, p.y + lanternY - 0.23, p.z, 0.080, 0.032, 0.080);
   }
 }
 

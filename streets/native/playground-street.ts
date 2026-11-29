@@ -54,10 +54,10 @@ const WEATHERS: { id: WeatherId; label: string; cloud: number; rain: number; fog
 ];
 
 const VIEWS: Record<ViewId, { label: string; pos: [number, number, number]; target: [number, number, number] }> = {
-  street: { label: "街道 Street", pos: [4.9, 1.7, 438], target: [0, 120, 90] },
-  shotengai: { label: "商店街 Shotengai", pos: [3.8, 6.2, 398], target: [-9.5, 7.2, 304] },
-  ikkodate: { label: "住宅区 Ikkodate", pos: [36, 3.2, 380.0], target: [106, 2.8, 379.2] },
-  overview: { label: "俯瞰 Overview", pos: [560, 410, 790], target: [0, 95, -210] },
+  street: { label: "街道 Street", pos: [14.2, 51.15, 556], target: [0, 72, 60] },
+  shotengai: { label: "商店街 Shotengai", pos: [15.4, 38.6, 448], target: [-3.2, 26.5, 340] },
+  ikkodate: { label: "住宅区 Ikkodate", pos: [38.0, 26.6, 380.0], target: [108.0, 24.8, 372.0] },
+  overview: { label: "俯瞰 Overview", pos: [580, 425, 820], target: [0, 92, -140] },
 };
 
 const VIEW_ORDER: ViewId[] = ["street", "shotengai", "ikkodate", "overview"];

@@ -5,8 +5,8 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
-import { buildStreet } from './street.js?v=20261128d';
-import { MODELS, PLOTS, groundHeightAt } from './models.js?v=20261128b';
+import { buildStreet } from './street.js?v=20261128f';
+import { MODELS, PLOTS, groundHeightAt } from './models.js?v=20261128f';
 import { createWalkController } from './walk.js?v=20261127e';
 import {
   createAtmosphereSystem,
@@ -14,7 +14,7 @@ import {
   WEATHER_MODES,
   formatHour,
   phaseLabel,
-} from './atmosphere.js?v=20261128b';
+} from './atmosphere.js?v=20261128f';
 
 const viewer = document.querySelector('#viewer');
 const status = document.querySelector('#status');
@@ -127,20 +127,20 @@ renderer.shadowMap.autoUpdate = false;
 // ------------------------------------------------------------------ views
 const VIEWS = {
   street: {
-    position: new THREE.Vector3(0.9, 1.75, 412),
-    target: new THREE.Vector3(-4, 118, 0),
+    position: new THREE.Vector3(14.2, 51.15, 556),
+    target: new THREE.Vector3(0, 112, 60),
   },
   shotengai: {
-    position: new THREE.Vector3(3.8, 6.2, 398),
-    target: new THREE.Vector3(-9.5, 7.2, 304),
+    position: new THREE.Vector3(15.4, 38.6, 448),
+    target: new THREE.Vector3(-3.2, 26.5, 340),
   },
   ikkodate: {
-    position: new THREE.Vector3(36, 3.2, 380.0),
-    target: new THREE.Vector3(106, 2.8, 379.2),
+    position: new THREE.Vector3(38.0, 26.6, 380.0),
+    target: new THREE.Vector3(108.0, 24.8, 372.0),
   },
   overview: {
-    position: new THREE.Vector3(560, 410, 790),
-    target: new THREE.Vector3(0, 95, -210),
+    position: new THREE.Vector3(580, 425, 820),
+    target: new THREE.Vector3(0, 92, -140),
   },
 };
 
@@ -539,7 +539,8 @@ renderer.setAnimationLoop((now) => {
   }
   // A tall target puts the orbit above the horizon on purpose; keep the eye
   // itself off the ground.
-  if (!walk.active && camera.position.y < 0.8) camera.position.y = 0.8;
+  const minOrbitY = groundHeightAt(camera.position.x, camera.position.z) + 0.8;
+  if (!walk.active && camera.position.y < minOrbitY) camera.position.y = minOrbitY;
   renderer.render(scene, camera);
 });
 

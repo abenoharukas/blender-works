@@ -62,13 +62,13 @@ STREET_GLB = _resolve_glb(LOCAL_STREET_GLB, "playground_street_rt.glb")
 SCENE_JSON = os.path.join(HERE, "playground-scene.json")
 
 VIEWS = {
-    # Same eye-level street preset as the ThreeRT scene.
-    "street": {"pos": (4.9, 1.7, 560.0), "target": (0.0, 55.0, 90.0), "fov": 52.0},
-    # Full-height upward street view framing the entire 301.8 m Stack at 50 mm (portrait).
-    "stack_full": {"pos": (4.2, 1.7, 580.0), "target": (0.0, 146.0, 80.0), "fov": 52.0},
-    "shotengai": {"pos": (3.8, 6.2, 398.0), "target": (-9.5, 7.2, 304.0), "fov": 52.0},
-    "shotengai_walk": {"pos": (-3.5, 1.75, 416.5), "target": (4.5, 6.45, 350.0), "fov": 52.0},
-    "ikkodate": {"pos": (36.0, 3.2, 380.0), "target": (106.0, 2.8, 379.2), "fov": 52.0},
+    # Hilltop street preset looking down the winding ~50 m Shotengai toward The Stack at the foot of the hill.
+    "street": {"pos": (14.2, 51.15, 556.0), "target": (0.0, 72.0, 60.0), "fov": 52.0},
+    # Full-height hilltop portrait view framing the entire 301.8 m Stack at 50 mm.
+    "stack_full": {"pos": (12.4, 52.85, 576.0), "target": (0.0, 152.0, 60.0), "fov": 52.0},
+    "shotengai": {"pos": (15.4, 38.6, 448.0), "target": (-3.2, 26.5, 340.0), "fov": 52.0},
+    "shotengai_walk": {"pos": (5.2, 30.3, 422.0), "target": (-2.2, 23.2, 352.0), "fov": 52.0},
+    "ikkodate": {"pos": (38.0, 26.6, 380.0), "target": (108.0, 24.8, 372.0), "fov": 52.0},
 }
 
 
@@ -445,7 +445,7 @@ def add_street_lights(data, watt, cam_pos=None):
         placed = []
         for poly in me.polygons:
             c = M @ poly.center
-            if c.z < 3.0 or c.z > 6.5:
+            if c.z < 3.0 or c.z > 64.0:
                 continue
             if (c - cam_pos).length > 110.0:
                 continue

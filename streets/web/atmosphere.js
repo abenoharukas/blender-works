@@ -1,6 +1,7 @@
 // 24-hour Time-of-Day lighting, procedural sky/stars/moon, dynamic PMREM reflections,
 // street/tower night illumination, and multi-state Weather Simulation for Playground.
 import * as THREE from 'three';
+import { terrainHeightAt, terrainPitchZAt } from './models.js?v=20261128f';
 
 export const WEATHER_MODES = [
   { id: 'clear', label: 'Clear', zh: '晴朗' },
@@ -518,7 +519,9 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
     lampPoolMesh.visible = false;
     const dummy = new THREE.Object3D();
     allLampSpots.forEach((spot, idx) => {
-      dummy.position.set(spot.x, 0.24, spot.z);
+      const gy = spot.groundY ?? terrainHeightAt(spot.x, spot.z);
+      dummy.position.set(spot.x, gy + 0.28, spot.z);
+      dummy.rotation.set(-terrainPitchZAt(spot.x, spot.z), 0, 0);
       dummy.scale.set((spot.radius ?? 18) * 0.75, 1, (spot.radius ?? 18) * 0.75);
       dummy.updateMatrix();
       lampPoolMesh.setMatrixAt(idx, dummy.matrix);

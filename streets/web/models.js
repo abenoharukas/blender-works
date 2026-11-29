@@ -1,7 +1,5 @@
-// The models the street viewer can load. Every asset is the browser copy in
-// `model_viewer/assets/*.optimized.glb`; `assets` in this folder is a symlink
-// to `../../model_viewer/assets`, so the page works from the repository root
-// or from `streets/web/`.
+// The models the street viewer can load, plus the shared 3D hillside topography
+// and winding Shotengai centerline used by `street.js`, `main.js`, and `walk.js`.
 export const MODELS = [
   {
     id: 'stack',
@@ -41,8 +39,8 @@ export const MODELS = [
 ];
 
 // Where a loaded model stands, in scene metres, front row first so the first
-// pick is the one seen down the street. Three rows of three plots, spaced far
-// enough apart that 300 m towers read as separate buildings.
+// pick is the one seen at the foot of the hill down the Shotengai.
+// All nine plots sit on the flat lowland plain (z <= 60, y = 0).
 export const PLOTS = [
   { x: 0, z: 60 },
   { x: -330, z: 60 },
@@ -56,10 +54,135 @@ export const PLOTS = [
 ];
 export const PLOT_CLEAR = 158;
 
+// Hillside parameters: flat basin around The Stack (z <= 136), rising gently
+// southward (~50 m hill) across the commercial & residential districts.
+export const HILL = {
+  toeZ: 136,
+  crestZ: 588,
+  peakY: 54.0,
+};
+
+function clamp01(v) {
+  return v < 0 ? 0 : (v > 1 ? 1 : v);
+}
+
+function smoothstep(edge0, edge1, x) {
+  const t = clamp01((x - edge0) / (edge1 - edge0));
+  return t * t * (3 - 2 * t);
+}
+
+/**
+ * Winding S-curve X centerline (metres) for the main hillside Shotengai boulevard:
+ * - Meets the flat civic plaza squarely at x = 0 (z <= 136) facing The Stack.
+ * - Curves gracefully westward (-14.4 m around z = 255) on the lower slope,
+ *   sweeps diagonally across center (z ~ 374) up to an eastern arc (+15.7 m
+ *   around z = 510), and eases gently near the hilltop crest.
+ */
+export function promenadeCenterX(z) {
+  if (z <= HILL.toeZ) return 0;
+  const u = clamp01((z - HILL.toeZ) / (598 - HILL.toeZ));
+  const env = smoothstep(0.0, 0.14, u) * (1.0 - 0.18 * smoothstep(0.86, 1.0, u));
+  const sCurve = -17.0 * Math.sin(u * Math.PI * 1.84) * (1.0 - 0.22 * u)
+    + 2.4 * Math.sin(u * Math.PI * 0.92);
+  return env * sCurve;
+}
+
+/** Derivative dx/dz of the main hillside Shotengai centerline at z. */
+export function promenadeSlopeDxDz(z) {
+  if (z <= HILL.toeZ + 0.25) return 0;
+  const eps = 0.5;
+  return (promenadeCenterX(z + eps) - promenadeCenterX(z - eps)) / (2 * eps);
+}
+
+/** Second derivative d²x/dz² (approximate curvature) of the Shotengai centerline. */
+export function promenadeCurvature(z) {
+  if (z <= HILL.toeZ + 0.5) return 0;
+  const eps = 1.0;
+  return promenadeCenterX(z + eps) - 2 * promenadeCenterX(z) + promenadeCenterX(z - eps);
+}
+
+/** Heading yaw (radians around Y) of the main Shotengai tangent at z. */
+export function promenadeYaw(z) {
+  return Math.atan2(promenadeSlopeDxDz(z), 1);
+}
+
+/** Gently sympathetic hillside curve for secondary North-South avenues (`baseX` = ±182, ±460, ±600). */
+export function secondaryAvenueX(baseX, z) {
+  if (z <= HILL.toeZ) return baseX;
+  const weight = Math.abs(baseX) < 250 ? 0.44 : (Math.abs(baseX) < 520 ? 0.24 : 0.12);
+  return baseX + promenadeCenterX(z) * weight;
+}
+
+export function secondaryAvenueYaw(baseX, z) {
+  if (z <= HILL.toeZ + 0.25) return 0;
+  const eps = 0.5;
+  const dxDz = (secondaryAvenueX(baseX, z + eps) - secondaryAvenueX(baseX, z - eps)) / (2 * eps);
+  return Math.atan2(dxDz, 1);
+}
+
+/** Longitudinal ~50 m hill elevation profile along Z (0 m in the northern Stack basin). */
+export function hillBaseProfileZ(z) {
+  if (z <= HILL.toeZ) return 0;
+  if (z <= HILL.crestZ) {
+    const u = clamp01((z - HILL.toeZ) / (HILL.crestZ - HILL.toeZ));
+    const s = u * u * (3 - 2 * u);
+    const profile = 0.66 * Math.pow(u, 1.80) + 0.34 * s;
+    const toe = smoothstep(0.0, 0.08, u);
+    return HILL.peakY * profile * (0.20 + 0.80 * toe);
+  }
+  const crest = 2.4 * smoothstep(HILL.crestZ, 760, z);
+  const southFade = 1.0 - smoothstep(1020, 2150, z);
+  return (HILL.peakY + crest) * southFade;
+}
+
+/**
+ * Continuous 3D terrain elevation (metres) across the entire scene:
+ * - Flat lowland (y = 0) across z <= 136 so The Stack and all 9 architectural plots sit on level ground.
+ * - Broad ~50 m hill across the commercial & Ikkodate residential districts (z > 136),
+ *   with a cross-level roadbed bench along the winding Shotengai and natural sculpted flanks.
+ */
+export function terrainHeightAt(x, z) {
+  if (z <= HILL.toeZ) return 0;
+  const hz = hillBaseProfileZ(z);
+  if (hz <= 1e-5) return 0;
+
+  const absX = Math.abs(x);
+  const envX = 1.0 - smoothstep(575, 1380, absX);
+  if (envX <= 1e-5) return 0;
+
+  // Keep a level roadbed bench across the main winding Shotengai corridor (±20 m)
+  // so left/right sidewalks, crosswalks, and entrance arches stand plumb without cross-tilt.
+  const dProm = Math.abs(x - promenadeCenterX(z));
+  const bench = smoothstep(20, 48, dProm);
+  const flankFade = 1.0 - smoothstep(610, 960, absX);
+  const zRamp = smoothstep(HILL.toeZ, 228, z);
+  const undul = bench * flankFade * zRamp * (
+    2.2 * Math.cos(x * 0.0052) + 1.25 * Math.sin(x * 0.0125 + z * 0.0075)
+  );
+
+  return Math.max(0, (hz + undul) * envX);
+}
+
+/** Slope pitch angle (radians) along Z at (x, z) for aligning vehicles and road markings. */
+export function terrainPitchZAt(x, z) {
+  const eps = 0.75;
+  const dy = terrainHeightAt(x, z + eps) - terrainHeightAt(x, z - eps);
+  return Math.atan2(dy, 2 * eps);
+}
+
 // The plaza slab the front row stands on: its top face is 0.12 m above the
-// ground, and a model grounded at 0 would z-fight with it.
+// lowland ground, and a model grounded at 0 would z-fight with it.
 const PLAZA = { x0: -150, x1: 150, z0: -115, z1: 135, top: 0.12 };
+
 export function groundHeightAt(x, z) {
-  const onPlaza = x > PLAZA.x0 && x < PLAZA.x1 && z > PLAZA.z0 && z < PLAZA.z1;
-  return (onPlaza ? PLAZA.top : 0) + 0.02;
+  if (z <= HILL.toeZ) {
+    const onPlaza = x > PLAZA.x0 && x < PLAZA.x1 && z > PLAZA.z0 && z < PLAZA.z1;
+    return (onPlaza ? PLAZA.top : 0) + 0.02;
+  }
+  const base = terrainHeightAt(x, z);
+  const dProm = Math.abs(x - promenadeCenterX(z));
+  if (z <= 602 && dProm < 7.6) {
+    return base + (dProm > 4.8 ? 0.20 : 0.11) + 0.02;
+  }
+  return base + 0.08;
 }

@@ -1,12 +1,21 @@
-// Japanese streetscape & town generator for Playground:
-// Combines a lively station-front Shotengai & neighborhood commercial hubs (小商圈:
-// Konbini, Izakaya, Ramen, Kissaten, Pharmacies, Bookstores, Neighborhood Supermarkets)
-// with dense, subdivided residential blocks of authentic Japanese detached houses
-// (一戸建て: Kirizuma, Katanagare, Yosemune, 3F Kyosho-jutaku, Machiya, Courtyard).
+// Japanese hillside streetscape & town generator for Playground:
+// Pairs a winding ~50 m hillside Shotengai promenade & neighborhood commercial hubs (坂道商店街・小商圈)
+// descending gently toward The Stack on the flat lowland plain with terraced residential blocks of
+// authentic Japanese detached houses (山手の一戸建て住宅街: ひな壇擁壁).
 // All static geometry is merged per material (~65 draw calls total) for fast rendering.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { PLOTS } from './models.js?v=20261127e';
+import {
+  PLOTS,
+  HILL,
+  promenadeCenterX,
+  promenadeYaw,
+  promenadeCurvature,
+  secondaryAvenueX,
+  secondaryAvenueYaw,
+  terrainHeightAt,
+  terrainPitchZAt,
+} from './models.js?v=20261128f';
 import {
   createWallCladdingPBR,
   createBlockWallPBR,
@@ -49,6 +58,7 @@ import {
   buildNeighborhoodSuper,
   buildDotonboriFlagship,
   addDotonboriLanternGarland,
+  addHillsideRetainingBase,
   addSleeveSign,
   addChochinRow,
   addGardenTree,
@@ -57,10 +67,10 @@ import {
   addUtilityPole,
   addShotengaiLamp,
   addShotengaiArch,
-} from './japanese-buildings.js?v=20261128d';
+} from './japanese-buildings.js?v=20261128f';
 import { applyInteriorMapping } from './interior-mapping.js?v=20261127e';
 
-export const STREET = { road: 4.8, walk: 2.3, from: 136, to: 592 };
+export const STREET = { road: 4.8, walk: 2.3, from: 136, to: 596 };
 const FRONT = STREET.road + STREET.walk;
 
 // ------------------------------------------------------------------ deterministic PRNG
@@ -125,7 +135,7 @@ class Bucket {
   }
 }
 
-/** Catenary overhead power/telecom cable between two points. */
+/** Catenary overhead power/telecom cable between two 3D points (supports sloped spans). */
 function wireGeometry(a, b, sag, radius = 0.024) {
   const SEGMENTS = 16;
   const SIDES = 4;
@@ -175,6 +185,211 @@ function wireGeometry(a, b, sag, radius = 0.024) {
   return geometry;
 }
 
+/**
+ * Adaptive 3D terrain mesh covering the flat lowland Stack basin (z <= 136) and the sculpted
+ * ~50 m hillside across the commercial & residential districts (z > 136) out to ±12,000 m.
+ */
+function buildHillsideTerrainGeometry() {
+  const xs = [-12000, -4800, -2100, -1420, -1080, -820];
+  for (let x = -680; x <= 680; x += 8) xs.push(x);
+  xs.push(820, 1080, 1420, 2100, 4800, 12000);
+
+  const zs = [-12000, -4800, -1800, -820, -360, 0, 112, 132];
+  for (let z = 136; z <= 688; z += 6) zs.push(z);
+  zs.push(730, 790, 890, 1040, 1320, 1750, 2300, 5200, 12000);
+
+  const nx = xs.length;
+  const nz = zs.length;
+  const pos = new Float32Array(nx * nz * 3);
+  const uv = new Float32Array(nx * nz * 2);
+
+  let ptr = 0;
+  let uvPtr = 0;
+  for (let iz = 0; iz < nz; iz++) {
+    const z = zs[iz];
+    for (let ix = 0; ix < nx; ix++) {
+      const x = xs[ix];
+      const y = terrainHeightAt(x, z) - 0.05;
+      pos[ptr++] = x;
+      pos[ptr++] = y;
+      pos[ptr++] = z;
+      uv[uvPtr++] = x * 0.05;
+      uv[uvPtr++] = z * 0.05;
+    }
+  }
+
+  const indices = new Uint32Array((nx - 1) * (nz - 1) * 6);
+  let ip = 0;
+  for (let iz = 0; iz < nz - 1; iz++) {
+    for (let ix = 0; ix < nx - 1; ix++) {
+      const a = iz * nx + ix;
+      const b = a + 1;
+      const c = a + nx;
+      const d = c + 1;
+      indices[ip++] = a;
+      indices[ip++] = c;
+      indices[ip++] = b;
+      indices[ip++] = b;
+      indices[ip++] = c;
+      indices[ip++] = d;
+    }
+  }
+
+  const geom = new THREE.BufferGeometry();
+  geom.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geom.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  geom.setIndex(new THREE.BufferAttribute(indices, 1));
+  geom.computeVertexNormals();
+  return geom;
+}
+
+/**
+ * Extrudes a watertight curved & sloped rectangular ribbon (carriageway, sidewalk, curb, stripe)
+ * along `sampleCenter(t) -> { x, y, z, tx, tz }` with seamless arc-length UV tiling.
+ */
+function ribbonBoxGeometry(sampleCenter, t0, t1, stepLen, {
+  offset = 0,
+  width = 1.0,
+  yBottom = -0.15,
+  yTop = 0.10,
+  tileW = 0,
+  tileL = 0,
+  followCrossTerrain = false,
+}) {
+  const span = Math.abs(t1 - t0);
+  if (span < 0.25) return null;
+  const steps = Math.max(2, Math.ceil(span / stepLen));
+  const uL = offset - width * 0.5;
+  const uR = offset + width * 0.5;
+  const h = yTop - yBottom;
+
+  const rings = [];
+  let arc = 0;
+  let prev = null;
+  for (let i = 0; i <= steps; i++) {
+    const t = t0 + ((t1 - t0) * i) / steps;
+    const c = sampleCenter(t);
+    if (prev) {
+      arc += Math.hypot(c.x - prev.x, c.y - prev.y, c.z - prev.z);
+    }
+    prev = c;
+    // Right-hand horizontal normal to tangent (tx, tz) in Y-up coords: (tz, -tx)
+    //Wait: for +Z road (tx=0, tz=1), +X is East -> normal = (tz, -tx) = (1, 0)!
+    //For +X road (tx=1, tz=0), +Z is South -> let's use normal = (tz, -tx) which is (0, -1), or consistent right-hand (tz, -tx).
+    const nx = c.tz;
+    const nz = -c.tx;
+    const xL = c.x + nx * uL;
+    const zL = c.z + nz * uL;
+    const xR = c.x + nx * uR;
+    const zR = c.z + nz * uR;
+    const baseYL = followCrossTerrain ? terrainHeightAt(xL, zL) : c.y;
+    const baseYR = followCrossTerrain ? terrainHeightAt(xR, zR) : c.y;
+    rings.push({
+      xL, zL, yLt: baseYL + yTop, yLb: baseYL + yBottom,
+      xR, zR, yRt: baseYR + yTop, yRb: baseYR + yBottom,
+      arc,
+    });
+  }
+
+  const pos = [];
+  const uv = [];
+  const idx = [];
+  const uScale = tileW > 0 ? width / tileW : 1;
+  const vAt = (a) => (tileL > 0 ? a / tileL : a / Math.max(span, 1));
+  const hScale = tileW > 0 ? h / tileW : 1;
+
+  const pushQuad = (p0, p1, p2, p3, u0, v0, u1, v1) => {
+    const base = pos.length / 3;
+    pos.push(...p0, ...p1, ...p2, ...p3);
+    uv.push(u0, v0, u1, v0, u1, v1, u0, v1);
+    idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+  };
+
+  for (let i = 0; i < steps; i++) {
+    const A = rings[i];
+    const B = rings[i + 1];
+    const v0 = vAt(A.arc);
+    const v1 = vAt(B.arc);
+
+    // Top face (upward normal: A.L -> A.R -> B.R -> B.L? Let's verify winding in right-handed Y-up!)
+    // For +Z road: A=(z=0), B=(z=1), L=(x=-1), R=(x=+1).
+    // Vector1 = A.R - A.L = (+2, 0, 0). Vector2 = B.R - A.L = (+2, 0, +1).
+    // (+2,0,0) x (+2,0,+1) = (0, -2, 0) -> DOWNWARD!
+    // Whereas A.L -> B.L -> B.R -> A.R:
+    // Vector1 = B.L - A.L = (0, 0, +1). Vector2 = B.R - A.L = (+2, 0, +1).
+    // (0,0,1) x (2,0,1) = (0, +2, 0) -> UPWARD (+Y)!!
+    pushQuad(
+      [A.xL, A.yLt, A.zL],
+      [B.xL, B.yLt, B.zL],
+      [B.xR, B.yRt, B.zR],
+      [A.xR, A.yRt, A.zR],
+      0, v0, uScale, v1,
+    );
+
+    // Left outer wall (-normal): A.Lb -> B.Lb -> B.Lt -> A.Lt
+    // (0,0,1) x (0,1,1) = (-1, 0, 0) (-X outward)!
+    pushQuad(
+      [A.xL, A.yLb, A.zL],
+      [B.xL, B.yLb, B.zL],
+      [B.xL, B.yLt, B.zL],
+      [A.xL, A.yLt, A.zL],
+      0, v0, hScale, v1,
+    );
+
+    // Right outer wall (+normal): B.Rb -> A.Rb -> A.Rt -> B.Rt
+    // (0,0,-1) x (0,1,-1) = (+1, 0, 0) (+X outward)!
+    pushQuad(
+      [B.xR, B.yRb, B.zR],
+      [A.xR, A.yRb, A.zR],
+      [A.xR, A.yRt, A.zR],
+      [B.xR, B.yRt, B.zR],
+      0, v1, hScale, v0,
+    );
+  }
+
+  // Start & end end-caps
+  const F = rings[0];
+  pushQuad(
+    [F.xR, F.yRb, F.zR],
+    [F.xL, F.yLb, F.zL],
+    [F.xL, F.yLt, F.zL],
+    [F.xR, F.yRt, F.zR],
+    0, 0, uScale, hScale,
+  );
+  const L = rings[steps];
+  pushQuad(
+    [L.xL, L.yLb, L.zL],
+    [L.xR, L.yRb, L.zR],
+    [L.xR, L.yRt, L.zR],
+    [L.xL, L.yLt, L.zL],
+    0, 0, uScale, hScale,
+  );
+
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}
+
+function subtractSpans(t0, t1, cuts) {
+  let intervals = [[t0, t1]];
+  for (const [c0, c1] of cuts) {
+    const next = [];
+    for (const [a, b] of intervals) {
+      if (c1 <= a || c0 >= b) {
+        next.push([a, b]);
+      } else {
+        if (c0 > a + 0.5) next.push([a, c0]);
+        if (c1 < b - 0.5) next.push([c1, b]);
+      }
+    }
+    intervals = next;
+  }
+  return intervals;
+}
+
 // ------------------------------------------------------------------ plot clearances
 function insideAnyPlotPlaza(x, z, pad = 6) {
   if (Math.abs(x) < 150 + pad && z > -115 - pad && z < 135 + pad) return true;
@@ -198,10 +413,10 @@ function createMaterialLibrary() {
 
   // 1. Pure Residential Claddings (512x512 PBR normalMap + roughnessMap, zero 2D painted fake windows!)
   const lightDefs = [
-    { hex: 0xede8de, style: 'plaster' }, // Shikkui warm white
-    { hex: 0xe3dcd0, style: 'siding' },  // Ivory ceramic siding
-    { hex: 0xd5ccc0, style: 'siding' },  // Greige modern siding
-    { hex: 0xdfd4c3, style: 'plaster' }, // Sand beige troweled stucco
+    { hex: 0xede8de, style: 'plaster' },
+    { hex: 0xe3dcd0, style: 'siding' },
+    { hex: 0xd5ccc0, style: 'siding' },
+    { hex: 0xdfd4c3, style: 'plaster' },
   ];
   const houseLightWalls = lightDefs.map((d, i) =>
     stdPbr(`house_light_${i}`, createWallCladdingPBR({ baseHex: d.hex, style: d.style, seed: 11 + i * 37 })),
@@ -212,12 +427,12 @@ function createMaterialLibrary() {
   );
 
   const darkDefs = [
-    { hex: 0x363a40, style: 'siding' }, // Sumi charcoal ceramic siding
-    { hex: 0x2c3848, style: 'siding' }, // Navy slate modern ikkodate siding
-    { hex: 0x4b4843, style: 'siding' }, // Warm umber-grey siding
+    { hex: 0x363a40, style: 'siding' },
+    { hex: 0x2c3848, style: 'siding' },
+    { hex: 0x4b4843, style: 'siding' },
   ];
   const houseDarkWalls = darkDefs.map((d, i) =>
-    stdPbr(`house_dark_${i}`, createWallCladdingPBR({ baseHex: d.hex, style: d.style, seed: 401 + i * 71 }), { metalness: 0.08 }),
+    stdPbr(`house_dark_${i}`, createWallCladdingPBR({ baseHex: d.hex, style: 'siding', seed: 401 + i * 71 }), { metalness: 0.08 }),
   );
 
   const houseTileWalls = [0xb59b84, 0x9c826e].map((hex, i) =>
@@ -236,11 +451,11 @@ function createMaterialLibrary() {
     createWallCladdingPBR({ baseHex: 0xf1ece1, style: 'plaster', seed: 941 }),
   );
 
-  // 2. Commercial Upper-Storey Porcelain Tile Claddings (pure tile + normalMap, zero corner-sliced painted windows!)
+  // 2. Commercial Upper-Storey Porcelain Tile Claddings
   const commPalette = [
     { baseHex: 0xe4ddd0, accentHex: 0xc5bcb0 },
     { baseHex: 0xc7b198, accentHex: 0x9b8269 },
-    { baseHex: 0xab684f, accentHex: 0x854b36 }, // Classic Japanese terracotta-tile Zakkyo building
+    { baseHex: 0xab684f, accentHex: 0x854b36 },
     { baseHex: 0xbac2c7, accentHex: 0x87929a },
     { baseHex: 0x969088, accentHex: 0x6d6861 },
   ];
@@ -251,7 +466,7 @@ function createMaterialLibrary() {
     ),
   );
 
-  // 3. True 3D Recessed Window Panes (Single-quad 3D Parallax Interior Mapping + glossy PBR glass reflections)
+  // 3. True 3D Recessed Window Panes (Single-quad 3D Parallax Interior Mapping)
   const windowUnlit = std('window_unlit', {
     map: createUnlitWindowTexture({ style: 'curtain' }),
     roughness: 0.06,
@@ -285,8 +500,6 @@ function createMaterialLibrary() {
   const windowLitModern = makeLitWin('window_lit_modern', 'modern_led');
 
   // 4. Shared 3D Ground-Floor Shop Interior Palette + Clear Physical Storefront Glass
-  //    (All 1F commercial storefronts now have real 3D furnished rooms + 3D framing/koushi lattice;
-  //     parallax Interior Mapping is strictly reserved for windows without 3D interior geometry.)
   const shopGlass = new Bucket(new THREE.MeshPhysicalMaterial({
     name: 'shop_glass',
     color: 0xeaf2f7,
@@ -323,7 +536,7 @@ function createMaterialLibrary() {
     color: 0xd7eeff, emissive: 0xbfe7ff, emissiveIntensity: 0, roughness: 0.25,
   });
 
-  // Clamped 3D Shop Fascia Signboards (never repeat or slice mid-kanji!)
+  // Clamped 3D Shop Fascia Signboards
   let fasciaCounter = 0;
   const makeFascia = (cfg) => {
     const set = createShopFasciaSignSet(cfg);
@@ -365,7 +578,6 @@ function createMaterialLibrary() {
     ...fasciasBookstore,
   ];
 
-  // Konbini striped fascias & framed roadside pylon signs
   const makeKonbiniMat = (name, set, roughness = 0.38) => std(name, {
     map: set.map,
     emissive: 0xffffff,
@@ -378,11 +590,10 @@ function createMaterialLibrary() {
   const konbiniPylonLawson = makeKonbiniMat('konbini_pylon_lawson', createKonbiniPylonSet('lawson'));
   const konbiniPylonFamima = makeKonbiniMat('konbini_pylon_famima', createKonbiniPylonSet('famima'));
 
-  // 5. Fix #1: Non-emissive Curved Utility Pole Plaques & Safety Reflector Wrap
   const polePlaqueDefs = [
-    { ward: 'すずらん一丁目', num: '12', sub: '本町地区' },
-    { ward: 'すずらん一丁目', num: '15', sub: '本町地区' },
-    { ward: 'すずらん二丁目', num: '4', sub: '駅前地区' },
+    { ward: 'すずらん坂一丁目', num: '12', sub: '山手地区' },
+    { ward: 'すずらん坂一丁目', num: '15', sub: '山手地区' },
+    { ward: 'すずらん坂二丁目', num: '4', sub: '丘の上地区' },
     { ward: '本町三丁目', num: '9', sub: '中央地区' },
   ];
   const polePlaques = polePlaqueDefs.map((cfg, i) => std(`pole_plaque_${i}`, {
@@ -396,12 +607,11 @@ function createMaterialLibrary() {
     metalness: 0.12,
   });
 
-  // 6. Fix #2: Non-emissive Woven Shotengai Streetlamp Flags + 16 Deduplicated Shop Sleeve Signs
   const flagDefs = [
-    { bg: '#f5f0e3', accent: '#1d5c42', fg: '#183b2c', title: 'すずらん通り', subtitle: 'SUZURAN ST.' },
+    { bg: '#f5f0e3', accent: '#1d5c42', fg: '#183b2c', title: 'すずらん坂', subtitle: 'SUZURAN HILL' },
     { bg: '#f7f2e7', accent: '#a82c24', fg: '#821e18', title: '歓迎・商店街', subtitle: 'WELCOME' },
     { bg: '#1e3554', accent: '#c9a14a', fg: '#f7f2e6', title: 'すずらん街', subtitle: 'SHOPPING AVE' },
-    { bg: '#f6efe0', accent: '#b87624', fg: '#2b2520', title: '歳末大感謝祭', subtitle: '本町振興組合' },
+    { bg: '#f6efe0', accent: '#b87624', fg: '#2b2520', title: '山手大感謝祭', subtitle: '本町振興組合' },
   ];
   const streetFlags = flagDefs.map((cfg, i) => std(`street_flag_${i}`, {
     map: createStreetFlagTexture(cfg),
@@ -437,7 +647,6 @@ function createMaterialLibrary() {
     });
   });
 
-  // 4-panel fluttering Noren sets (暖簾)
   const norenDefs = [
     { bg: '#213254', fg: '#f4f0e6', chars: ['酒', '処', '八', '重'] },
     { bg: '#942820', fg: '#fff6e5', chars: ['中', '華', 'そ', 'ば'] },
@@ -456,7 +665,6 @@ function createMaterialLibrary() {
     }),
   );
 
-  // 7. Fix #3: Shotengai Entrance Archway Plaques (Main Suzuran Arch + 3 Distinct Side Street Arches!)
   const makeArchBanner = (name, cfg) => {
     const set = createArchSignTextureSet(cfg);
     return std(name, {
@@ -472,7 +680,7 @@ function createMaterialLibrary() {
     });
   };
   const shotengaiBanner = makeArchBanner('shotengai_banner', {
-    bg: '#8c1d18', fg: '#fff8e8', text: 'すずらん本通り', sub: 'SUZURAN GRAND PROMENADE', accent: '#e6c167',
+    bg: '#8c1d18', fg: '#fff8e8', text: 'すずらん坂本通り', sub: 'SUZURAN HILLSIDE PROMENADE', accent: '#e6c167',
   });
   const sideArchBanners = [
     makeArchBanner('arch_banner_ichibangai', {
@@ -486,7 +694,6 @@ function createMaterialLibrary() {
     }),
   ];
 
-  // 8. Roof PBR Materials (512x512 normalMap + roughnessMap)
   const kawaraDark = stdPbr('roof_kawara_dark', createRoofPBR({ baseHex: 0x35393e, style: 'kawara' }), { metalness: 0.14 });
   const kawaraBrown = stdPbr('roof_kawara_brown', createRoofPBR({ baseHex: 0x614233, style: 'kawara' }), { metalness: 0.08 });
   const galvaCharcoal = stdPbr('roof_galva_charcoal', createRoofPBR({ baseHex: 0x2b2f35, style: 'galvalume' }), { metalness: 0.42 });
@@ -494,7 +701,6 @@ function createMaterialLibrary() {
   const slateRoof = stdPbr('roof_slate', createRoofPBR({ baseHex: 0x484b50, style: 'slate' }));
   const solarRoof = stdPbr('roof_solar', createRoofPBR({ baseHex: 0x162842, style: 'solar' }), { metalness: 0.52 });
 
-  // Awnings, block walls, AC units, storm drains & Kei-car paint palette
   const awningBurgundy = std('awning_burgundy', { color: 0x7d2622, roughness: 0.86 });
   const awningGreen = std('awning_green', { color: 0x1d4736, roughness: 0.86 });
   const awningNavy = std('awning_navy', { color: 0x213452, roughness: 0.86 });
@@ -505,7 +711,6 @@ function createMaterialLibrary() {
   const acBody = std('ac_body', { map: createAcUnitTexture(), roughness: 0.62, metalness: 0.14 });
   const drainGrate = std('drain_grate', { map: createDrainGrateTexture(), roughness: 0.48, metalness: 0.62 });
 
-  // Botanical bark, clipped boxwood hedge & alpha-cutout branchlet crowns
   const trunk = stdPbr('tree_trunk', createBarkPBR(), { normalScale: new THREE.Vector2(1.0, 1.0) });
   const hedge = stdPbr('hedge_green', createHedgePBR(), { normalScale: new THREE.Vector2(1.15, 1.15) });
   const makeFoliage = (name, variant, roughness = 0.70) => {
@@ -524,7 +729,6 @@ function createMaterialLibrary() {
   const foliagePine = makeFoliage('foliage_pine', 'pine', 0.74);
   const foliageShrub = makeFoliage('foliage_shrub', 'shrub', 0.62);
 
-  // Dual-layer corrugated Washi paper lanterns (inner glowing filament core + outer rough-transmissive ribbed shell!)
   const chochinCore = std('chochin_core', {
     color: 0xfff6de,
     emissive: 0xffe29a,
@@ -555,7 +759,6 @@ function createMaterialLibrary() {
     makeChochin('lantern_warm_1', { style: 'warm', text: '手打蕎麦', sideText: '二八蕎麦' }),
   ];
 
-  // Clearcoat metallic Kei-car paint palette, physical transmissive safety glass & Japanese Kei plates
   const carColors = [0xf2f0eb, 0xd8dde2, 0xe8c448, 0x5c8ab5, 0x282c32, 0xc94a3e, 0x86a68a];
   const carPalette = carColors.map((color, i) => phys(`kei_car_${i}`, {
     color,
@@ -627,7 +830,6 @@ function createMaterialLibrary() {
     metalness: 0.12,
   });
 
-  // 9. Osaka Dotonbori & Shinsaibashi Diverse Promenade Claddings, Unique Landmarks & Signage
   const promenadePaver = stdPbr('promenade_paver', createPromenadePaverPBR());
   const ivoryStone = stdPbr(
     'ivory_stone',
@@ -807,7 +1009,7 @@ function createMaterialLibrary() {
   });
 
   const festivalLanterns = [
-    { text: 'すずらん', sub: '中央本通り' },
+    { text: 'すずらん', sub: '山手本通り' },
     { text: '本町筋', sub: '歓迎・商店街' },
   ].map((cfg, i) => {
     const set = createFestivalLanternSet(cfg);
@@ -990,158 +1192,296 @@ function createMaterialLibrary() {
   };
 }
 
-// ------------------------------------------------------------------ road & crosswalk helpers
+// ------------------------------------------------------------------ curved & sloped road helpers
 
-function addZebraCrosswalk(mats, cx, cz, width, alongX = false) {
+function samplePromenadeCenter(z) {
+  const x = promenadeCenterX(z);
+  const yaw = promenadeYaw(z);
+  return {
+    x,
+    y: terrainHeightAt(x, z),
+    z,
+    yaw,
+    tx: Math.sin(yaw),
+    tz: Math.cos(yaw),
+  };
+}
+
+function sampleSecondaryAvenueCenter(baseX, z) {
+  const x = secondaryAvenueX(baseX, z);
+  const yaw = secondaryAvenueYaw(baseX, z);
+  return {
+    x,
+    y: terrainHeightAt(x, z),
+    z,
+    yaw,
+    tx: Math.sin(yaw),
+    tz: Math.cos(yaw),
+  };
+}
+
+function addZebraCrosswalk(mats, cx, cz, width, alongX = false, yaw = 0) {
   const stripeCount = Math.max(3, Math.floor((width - 1.2) / 0.95));
   const start = -((stripeCount - 1) * 0.95) * 0.5;
+  const cosY = Math.cos(yaw);
+  const sinY = Math.sin(yaw);
+
   for (let i = 0; i < stripeCount; i++) {
     const offset = start + i * 0.95;
     if (alongX) {
-      mats.roadPaint.add(box(3.4, 0.02, 0.45), cx, 0.115, cz + offset);
+      const sx = cx;
+      const sz = cz + offset;
+      const sy = terrainHeightAt(sx, sz) + 0.112;
+      const pitchX = Math.atan2(
+        terrainHeightAt(sx + 0.8, sz) - terrainHeightAt(sx - 0.8, sz),
+        1.6,
+      );
+      mats.roadPaint.add(box(3.4, 0.022, 0.45), sx, sy, sz, 0, 0, pitchX);
     } else {
-      mats.roadPaint.add(box(0.45, 0.02, 3.4), cx + offset, 0.115, cz);
+      const sx = cx + offset * cosY;
+      const sz = cz - offset * sinY;
+      const sy = terrainHeightAt(sx, sz) + 0.118;
+      const pitchZ = -terrainPitchZAt(sx, sz);
+      mats.roadPaint.add(box(0.45, 0.022, 3.4), sx, sy, sz, pitchZ, yaw, 0);
     }
   }
 }
 
-function addNorthSouthAvenue(
-  mats, x, z0, z1, roadHalf = 4.6, walkW = 2.1, tactile = false, withDrainGrates = false, promenade = false,
-) {
-  const len = z1 - z0;
-  if (len <= 2) return;
-  const midZ = (z0 + z1) * 0.5;
+function addCurvedNorthSouthAvenue(mats, sampleFn, z0, z1, {
+  roadHalf = 4.6,
+  walkW = 2.1,
+  tactile = false,
+  withDrainGrates = false,
+  promenade = false,
+  crossZs = [],
+} = {}) {
+  if (z1 - z0 <= 2) return;
+  const stepLen = promenade ? 3.5 : 5.0;
+
+  // Continuous carriageway ribbon (deep-skirted into sloped terrain)
   if (promenade && mats.promenadePaver) {
-    // Honed granite interlocking herringbone stone carriageway & wide pedestrian promenade!
-    mats.promenadePaver.add(box(roadHalf * 2, 0.105, len, 3.4, 3.4), x, 0.052, midZ);
+    const g = ribbonBoxGeometry(sampleFn, z0, z1, stepLen, {
+      offset: 0, width: roadHalf * 2, yBottom: -0.22, yTop: 0.105, tileW: 3.4, tileL: 3.4,
+    });
+    if (g) mats.promenadePaver.add(g);
   } else {
-    mats.road.add(box(roadHalf * 2, 0.1, len), x, 0.05, midZ);
+    const g = ribbonBoxGeometry(sampleFn, z0, z1, stepLen, {
+      offset: 0, width: roadHalf * 2, yBottom: -0.22, yTop: 0.10, followCrossTerrain: !promenade,
+    });
+    if (g) mats.road.add(g);
   }
 
+  // Split sidewalks, curbs & tactile strips cleanly at cross-street intersections!
+  const crossCuts = crossZs.map((cz) => [cz - 4.4, cz + 4.4]);
+  const walkSpans = subtractSpans(z0, z1, crossCuts);
+
   for (const s of [-1, 1]) {
-    if (promenade && mats.promenadePaver) {
-      mats.promenadePaver.add(box(walkW, 0.2, len, 2.6, 2.6), x + s * (roadHalf + walkW * 0.5), 0.1, midZ);
-      mats.archGoldTrim.add(box(0.05, 0.02, len - 2), x + s * (roadHalf + 0.22), 0.205, midZ);
-    } else {
-      mats.sidewalk.add(box(walkW, 0.2, len), x + s * (roadHalf + walkW * 0.5), 0.1, midZ);
+    for (const [sz0, sz1] of walkSpans) {
+      if (promenade && mats.promenadePaver) {
+        const sw = ribbonBoxGeometry(sampleFn, sz0, sz1, stepLen, {
+          offset: s * (roadHalf + walkW * 0.5), width: walkW, yBottom: -0.35, yTop: 0.20, tileW: 2.6, tileL: 2.6,
+        });
+        if (sw) mats.promenadePaver.add(sw);
+        const trim = ribbonBoxGeometry(sampleFn, sz0 + 0.5, sz1 - 0.5, stepLen, {
+          offset: s * (roadHalf + 0.22), width: 0.05, yBottom: 0.195, yTop: 0.212,
+        });
+        if (trim) mats.archGoldTrim.add(trim);
+      } else {
+        const sw = ribbonBoxGeometry(sampleFn, sz0, sz1, stepLen, {
+          offset: s * (roadHalf + walkW * 0.5), width: walkW, yBottom: -0.35, yTop: 0.20, followCrossTerrain: true,
+        });
+        if (sw) mats.sidewalk.add(sw);
+      }
+
+      const curb = ribbonBoxGeometry(sampleFn, sz0, sz1, stepLen, {
+        offset: s * (roadHalf + 0.09), width: 0.18, yBottom: -0.20, yTop: 0.22, followCrossTerrain: !promenade,
+      });
+      if (curb) mats.concrete.add(curb);
+
+      const gutter = ribbonBoxGeometry(sampleFn, sz0 + 0.4, sz1 - 0.4, stepLen, {
+        offset: s * (roadHalf - 0.16), width: 0.32, yBottom: 0.095, yTop: 0.114, followCrossTerrain: !promenade,
+      });
+      if (gutter) mats.concrete.add(gutter);
+
+      if (!promenade) {
+        const edgeLine = ribbonBoxGeometry(sampleFn, sz0 + 1.0, sz1 - 1.0, stepLen, {
+          offset: s * (roadHalf - 0.55), width: 0.14, yBottom: 0.098, yTop: 0.116, followCrossTerrain: true,
+        });
+        if (edgeLine) mats.roadPaint.add(edgeLine);
+      }
+
+      if (tactile) {
+        const tac = ribbonBoxGeometry(sampleFn, sz0 + 0.5, sz1 - 0.5, stepLen, {
+          offset: s * (roadHalf + 0.82), width: 0.28, yBottom: 0.195, yTop: 0.216, followCrossTerrain: !promenade,
+        });
+        if (tac) mats.tactileYellow.add(tac);
+      }
     }
-    // Granite/concrete curb + street gutter apron (L型側溝)
-    mats.concrete.add(box(0.18, 0.22, len), x + s * (roadHalf + 0.09), 0.11, midZ);
-    mats.concrete.add(box(0.32, 0.015, len - 2), x + s * (roadHalf - 0.16), 0.106, midZ);
-    if (!promenade) {
-      mats.roadPaint.add(box(0.14, 0.02, len - 4), x + s * (roadHalf - 0.55), 0.108, midZ);
-    }
-    if (tactile) {
-      mats.tactileYellow.add(box(0.28, 0.02, len - 2), x + s * (roadHalf + 0.82), 0.208, midZ);
-    }
+
     if (withDrainGrates) {
       for (let gz = z0 + 12; gz < z1 - 12; gz += 15) {
-        mats.drainGrate.add(box(0.30, 0.02, 0.86, 0.30, 0.86), x + s * (roadHalf - 0.16), 0.110, gz);
+        if (crossZs.some((cz) => Math.abs(gz - cz) < 6.0)) continue;
+        const c = sampleFn(gz);
+        const u = s * (roadHalf - 0.16);
+        const gx = c.x + c.tz * u;
+        const gzPos = c.z - c.tx * u;
+        const gy = terrainHeightAt(gx, gzPos) + 0.116;
+        const pitch = -terrainPitchZAt(gx, gzPos);
+        mats.drainGrate.add(box(0.30, 0.02, 0.86, 0.30, 0.86), gx, gy, gzPos, pitch, c.yaw, 0);
       }
     }
   }
+
   if (!promenade) {
     for (let z = z0 + 9; z < z1 - 9; z += 9.5) {
-      mats.roadPaint.add(box(0.14, 0.02, 3.8), x, 0.108, z);
+      if (crossZs.some((cz) => Math.abs(z - cz) < 6.5)) continue;
+      const c = sampleFn(z);
+      const pitch = -terrainPitchZAt(c.x, c.z);
+      mats.roadPaint.add(box(0.14, 0.022, 3.8), c.x, c.y + 0.112, c.z, pitch, c.yaw, 0);
     }
   }
 }
 
-function addEastWestAvenue(mats, z, x0, x1, roadHalf = 4.2, walkW = 1.9) {
-  const len = x1 - x0;
-  if (len <= 2) return;
-  const midX = (x0 + x1) * 0.5;
-  mats.road.add(box(len, 0.095, roadHalf * 2), midX, 0.048, z);
+function addEastWestAvenue(mats, z, x0, x1, roadHalf = 4.2, walkW = 1.9, nsAvenueXs = []) {
+  if (x1 - x0 <= 2) return;
+  const sampleEW = (x) => ({
+    x,
+    y: terrainHeightAt(x, z),
+    z,
+    yaw: Math.PI * 0.5,
+    tx: 1,
+    tz: 0,
+  });
+  const stepLen = z > HILL.toeZ ? 5.5 : 16.0;
+
+  const roadGeo = ribbonBoxGeometry(sampleEW, x0, x1, stepLen, {
+    offset: 0, width: roadHalf * 2, yBottom: -0.22, yTop: 0.095, followCrossTerrain: true,
+  });
+  if (roadGeo) mats.road.add(roadGeo);
+
+  // Break E-W sidewalks & curbs cleanly across the winding Shotengai & secondary N-S avenues!
+  const cuts = [];
+  if (z >= STREET.from - 6 && z <= STREET.to + 8) {
+    const px = promenadeCenterX(z);
+    cuts.push([px - (STREET.road + 0.3), px + (STREET.road + 0.3)]);
+  }
+  for (const ax of nsAvenueXs) {
+    const sx = secondaryAvenueX(ax, z);
+    cuts.push([sx - 4.6, sx + 4.6]);
+  }
+  const walkSpans = subtractSpans(x0, x1, cuts);
 
   for (const s of [-1, 1]) {
-    mats.sidewalk.add(box(len, 0.19, walkW), midX, 0.095, z + s * (roadHalf + walkW * 0.5));
-    mats.concrete.add(box(len, 0.21, 0.15), midX, 0.105, z + s * (roadHalf + 0.08));
-    mats.roadPaint.add(box(len - 4, 0.02, 0.14), midX, 0.102, z + s * (roadHalf - 0.5));
+    for (const [sx0, sx1] of walkSpans) {
+      const sw = ribbonBoxGeometry(sampleEW, sx0, sx1, stepLen, {
+        offset: s * (roadHalf + walkW * 0.5), width: walkW, yBottom: -0.35, yTop: 0.19, followCrossTerrain: true,
+      });
+      if (sw) mats.sidewalk.add(sw);
+      const curb = ribbonBoxGeometry(sampleEW, sx0, sx1, stepLen, {
+        offset: s * (roadHalf + 0.08), width: 0.15, yBottom: -0.20, yTop: 0.21, followCrossTerrain: true,
+      });
+      if (curb) mats.concrete.add(curb);
+      const edge = ribbonBoxGeometry(sampleEW, sx0 + 1.0, sx1 - 1.0, stepLen, {
+        offset: s * (roadHalf - 0.5), width: 0.14, yBottom: 0.092, yTop: 0.108, followCrossTerrain: true,
+      });
+      if (edge) mats.roadPaint.add(edge);
+    }
   }
+
   for (let x = x0 + 9; x < x1 - 9; x += 9.5) {
-    mats.roadPaint.add(box(3.8, 0.02, 0.14), x, 0.102, z);
+    if (cuts.some(([c0, c1]) => x > c0 - 2.5 && x < c1 + 2.5)) continue;
+    const y = terrainHeightAt(x, z) + 0.106;
+    const pitchX = Math.atan2(terrainHeightAt(x + 0.8, z) - terrainHeightAt(x - 0.8, z), 1.6);
+    mats.roadPaint.add(box(3.8, 0.02, 0.14), x, y, z, 0, 0, pitchX);
   }
 }
 
-/** Narrow 4.6 m Japanese local residential street (生活道路) with white side-stripes (路側帯) and no raised curb. */
+/** Narrow 4.6 m Japanese local residential street (生活道路) draping over hillside contours. */
 function addResidentialLaneEW(mats, z, x0, x1) {
-  const len = x1 - x0;
-  if (len <= 4) return;
-  const midX = (x0 + x1) * 0.5;
-  mats.lane.add(box(len, 0.07, 4.6), midX, 0.035, z);
-  mats.roadPaint.add(box(len - 2, 0.015, 0.11), midX, 0.075, z - 1.85);
-  mats.roadPaint.add(box(len - 2, 0.015, 0.11), midX, 0.075, z + 1.85);
+  if (x1 - x0 <= 4) return;
+  const sampleEW = (x) => ({
+    x,
+    y: terrainHeightAt(x, z),
+    z,
+    yaw: Math.PI * 0.5,
+    tx: 1,
+    tz: 0,
+  });
+  const stepLen = z > HILL.toeZ ? 6.0 : 18.0;
+  const laneGeo = ribbonBoxGeometry(sampleEW, x0, x1, stepLen, {
+    offset: 0, width: 4.6, yBottom: -0.20, yTop: 0.07, followCrossTerrain: true,
+  });
+  if (laneGeo) mats.lane.add(laneGeo);
+
+  for (const s of [-1, 1]) {
+    const stripe = ribbonBoxGeometry(sampleEW, x0 + 1, x1 - 1, stepLen, {
+      offset: s * 1.85, width: 0.11, yBottom: 0.068, yTop: 0.082, followCrossTerrain: true,
+    });
+    if (stripe) mats.roadPaint.add(stripe);
+  }
 }
 
 // ------------------------------------------------------------------ urban block fillers
 
 let _globalSignSeq = 0;
 
-/**
- * Curated Zero-Repetition Osaka Minami Promenade Planner:
- * Mixes strictly ONE-OF-A-KIND Dotonbori landmarks (1 Crab, 1 Shochikuza Theatre, 1 Kinryu Dragon,
- * 1 Osaka Ohsho Gyoza+Lanterns, 1 Dotonbori Imai Willow Sukiya, 1 Genroku Sushi, 1 Fugu, 1 Octopus,
- * 1 Ebisu Sprinter Media Wall, 1 Teppan Crest) with 6 upscale Shinsaibashi/Taisho architectural styles
- * AND classic 2F clay-roofed Machiya, Corner Kissaten cafés, and 3F–4F Porcelain Zakkyo shops!
- */
 function resolvePromenadeSlot(sideKey, blockIdx, lotInBlock, atCorner) {
   const key = `${sideKey}:${blockIdx}:${lotInBlock}`;
   const UNIQUE_SLOTS = {
-    // Block 4 (z = 534..586): South approach & `street` camera foreground
+    // Block 4 (z = 534..590): Hilltop Promenade Approach & `street` camera foreground
     'west:4:0': { kind: 'kissaten', w: 9.6 },
-    'west:4:1': { kind: 'flagship', archStyle: 1, storeys: 4, w: 10.6, fasciaIdx: 12 }, // はり重 Taisho Brick
+    'west:4:1': { kind: 'flagship', archStyle: 1, storeys: 4, w: 10.6, fasciaIdx: 12 },
     'west:4:2': { kind: 'shotengai', storeys: 3, w: 8.4 },
-    'west:4:3': { kind: 'flagship', archStyle: 5, storeys: 5, w: 10.2, fasciaIdx: 6 },
-    'east:4:0': { kind: 'flagship', archStyle: 0, storeys: 4, w: 10.8, fasciaIdx: 11 }, // Shinsaibashi Luxury Glass
+    'west:4:3': { kind: 'flagship', archStyle: 5, storeys: 4, w: 10.2, fasciaIdx: 6 },
+    'east:4:0': { kind: 'flagship', archStyle: 0, storeys: 4, w: 10.8, fasciaIdx: 11 },
     'east:4:1': { kind: 'machiya', w: 7.8 },
     'east:4:2': { kind: 'shotengai', storeys: 3, w: 8.6 },
     'east:4:3': { kind: 'flagship', archStyle: 2, storeys: 4, w: 10.2, fasciaIdx: 13 },
 
-    // Block 3 (z = 444..518): Grand Entrance Block framed inside z = 514 道頓堀 戎橋通り Arch!
-    'west:3:0': { kind: 'flagship', archStyle: 3, storeys: 5, w: 10.4, fasciaIdx: 14 },
+    // Block 3 (z = 444..518): Upper Hillside Curve framed inside z = 514 Grand Arch!
+    'west:3:0': { kind: 'flagship', archStyle: 3, storeys: 4, w: 10.4, fasciaIdx: 14 },
     'west:3:1': { kind: 'machiya', w: 7.6 },
-    'west:3:2': { kind: 'flagship', landmark: 'teppan_shrine', storeys: 4, w: 10.2 },   // Unique 鉄板神社!
+    'west:3:2': { kind: 'flagship', landmark: 'teppan_shrine', storeys: 4, w: 10.2 },
     'west:3:3': { kind: 'shotengai', storeys: 3, w: 8.4 },
     'west:3:4': { kind: 'flagship', archStyle: 2, storeys: 4, w: 9.6, fasciaIdx: 13 },
-    'west:3:5': { kind: 'flagship', landmark: 'ebisu_media', storeys: 6, w: 12.2, crown: 3 }, // Unique Sprinter Media Wall!
+    'west:3:5': { kind: 'flagship', landmark: 'ebisu_media', storeys: 5, w: 12.2, crown: 3 },
     'east:3:0': { kind: 'kissaten', w: 9.4 },
-    'east:3:1': { kind: 'flagship', archStyle: 4, storeys: 5, w: 10.2, fasciaIdx: 5 },
+    'east:3:1': { kind: 'flagship', archStyle: 4, storeys: 4, w: 10.2, fasciaIdx: 5 },
     'east:3:2': { kind: 'shotengai', storeys: 4, w: 8.6 },
     'east:3:3': { kind: 'machiya', w: 7.6 },
     'east:3:4': { kind: 'flagship', archStyle: 1, storeys: 4, w: 9.8, fasciaIdx: 15 },
-    'east:3:5': { kind: 'flagship', landmark: 'shochikuza', storeys: 5, w: 13.2 },      // Unique 大阪松竹座 Theatre!
+    'east:3:5': { kind: 'flagship', landmark: 'shochikuza', storeys: 5, w: 13.2 },
 
-    // Block 2 (z = 332..428): Central Dotonbori Culinary & Luxury Heart (`shotengai_walk` & `shotengai`)
+    // Block 2 (z = 332..428): Mid-Hillside S-Bend Culinary & Lantern Colonnade Heart
     'west:2:0': { kind: 'kissaten', w: 9.4 },
-    'west:2:1': { kind: 'flagship', archStyle: 2, storeys: 4, w: 9.8, fasciaIdx: 13 },  // 宇治茶 辻利 Cedar Louvers
-    'west:2:2': { kind: 'flagship', landmark: 'genroku_sushi', storeys: 3, w: 9.8 },    // Unique 元禄寿司 Giant Nigiri!
+    'west:2:1': { kind: 'flagship', archStyle: 2, storeys: 4, w: 9.8, fasciaIdx: 13 },
+    'west:2:2': { kind: 'flagship', landmark: 'genroku_sushi', storeys: 3, w: 9.8 },
     'west:2:3': { kind: 'shotengai', storeys: 3, w: 8.2 },
-    'west:2:4': { kind: 'flagship', landmark: 'osaka_ohsho', storeys: 4, w: 10.6 },     // Unique 大阪王将 Gyoza + 4 Lanterns!
-    'west:2:5': { kind: 'flagship', archStyle: 1, storeys: 4, w: 10.0, fasciaIdx: 15 }, // 北極星 Taisho Heritage Brick
+    'west:2:4': { kind: 'flagship', landmark: 'osaka_ohsho', storeys: 4, w: 10.6 },
+    'west:2:5': { kind: 'flagship', archStyle: 1, storeys: 4, w: 10.0, fasciaIdx: 15 },
     'west:2:6': { kind: 'machiya', w: 7.6 },
-    'west:2:7': { kind: 'flagship', archStyle: 5, storeys: 5, w: 10.4, fasciaIdx: 6, crown: 0 },
-    'east:2:0': { kind: 'flagship', archStyle: 4, storeys: 5, w: 10.6, fasciaIdx: 3, crown: 2 }, // 千房 Neon Tower
+    'west:2:7': { kind: 'flagship', archStyle: 5, storeys: 4, w: 10.4, fasciaIdx: 6, crown: 0 },
+    'east:2:0': { kind: 'flagship', archStyle: 4, storeys: 4, w: 10.6, fasciaIdx: 3, crown: 2 },
     'east:2:1': { kind: 'machiya', w: 7.8 },
-    'east:2:2': { kind: 'flagship', landmark: 'kinryu_dragon', storeys: 3, w: 10.6 },   // Unique 金龍 Emerald Dragon!
-    'east:2:3': { kind: 'flagship', archStyle: 0, storeys: 4, w: 10.2, fasciaIdx: 11 }, // Shinsaibashi Glass + Neon Ring
-    'east:2:4': { kind: 'flagship', landmark: 'imai', storeys: 3, w: 9.8 },             // Unique 道頓堀 今井 Willow Sukiya!
-    'east:2:5': { kind: 'flagship', landmark: 'kani_doraku', storeys: 4, w: 10.8 },     // THE ONE & ONLY かに道楽 Crab!
-    'east:2:6': { kind: 'flagship', archStyle: 3, storeys: 5, w: 10.4, fasciaIdx: 14 }, // 心斎橋 免税コスメ館
+    'east:2:2': { kind: 'flagship', landmark: 'kinryu_dragon', storeys: 3, w: 10.6 },
+    'east:2:3': { kind: 'flagship', archStyle: 0, storeys: 4, w: 10.2, fasciaIdx: 11 },
+    'east:2:4': { kind: 'flagship', landmark: 'imai', storeys: 3, w: 9.8 },
+    'east:2:5': { kind: 'flagship', landmark: 'kani_doraku', storeys: 4, w: 10.8 },
+    'east:2:6': { kind: 'flagship', archStyle: 3, storeys: 4, w: 10.4, fasciaIdx: 14 },
     'east:2:7': { kind: 'shotengai', storeys: 3, w: 8.6 },
 
-    // Block 1 (z = 240..316): Mid-North Promenade
-    'west:1:5': { kind: 'flagship', landmark: 'otako_octopus', storeys: 4, w: 10.4 },   // Unique 本家 大たこ Octopus!
-    'east:1:3': { kind: 'flagship', landmark: 'zuboraya_fugu', storeys: 4, w: 10.2 },   // Unique 名代 とらふぐ Lantern!
+    // Block 1 (z = 240..316): Lower-Hill Curve Sweeping Toward The Stack
+    'west:1:5': { kind: 'flagship', landmark: 'otako_octopus', storeys: 4, w: 10.4 },
+    'east:1:3': { kind: 'flagship', landmark: 'zuboraya_fugu', storeys: 4, w: 10.2 },
   };
   if (UNIQUE_SLOTS[key]) return UNIQUE_SLOTS[key];
 
-  // Diverse fallback mix across Blocks 0 & 1 (zero repeated 3D mascots!)
   const mixHash = (blockIdx * 7 + lotInBlock * 3 + (sideKey === 'east' ? 5 : 0)) % 9;
   if (atCorner && mixHash % 3 === 0) return { kind: 'kissaten', w: 9.4 };
   if (mixHash === 1) return { kind: 'machiya', w: 7.6 };
   if (mixHash === 3 || mixHash === 7) return { kind: 'shotengai', storeys: mixHash === 3 ? 3 : 4, w: 8.6 };
   const archStyle = (blockIdx * 2 + lotInBlock + (sideKey === 'east' ? 3 : 0)) % 6;
-  const storeys = [4, 3, 4, 5, 5, 4][archStyle];
+  const storeys = [4, 3, 4, 4, 4, 4][archStyle];
   const fasciaMap = [11, 12, 13, 14, 6, 15];
   return {
     kind: 'flagship',
@@ -1154,10 +1494,20 @@ function resolvePromenadeSlot(sideKey, blockIdx, lotInBlock, atCorner) {
 }
 
 /**
- * Populates a commercial frontage strip (小商圈 / 大阪ミナミ・道頓堀商店街) from startPos to endPos.
+ * Populates a commercial frontage strip along curved hillside or lowland avenues.
  */
 function populateCommercialStrip(mats, rnd, {
-  axis = 'z', fixedCoord, from, to, yaw, crossCoords = [], detail = true, allowSuper = false, mode = 'retail', sideKey = 'west',
+  axis = 'z',
+  fixedCoord,
+  from,
+  to,
+  yaw,
+  crossCoords = [],
+  detail = true,
+  allowSuper = false,
+  mode = 'retail',
+  sideKey = 'west',
+  baseAvenueX = null,
 }) {
   let cursor = from;
   const depth = mode === 'dotonbori' ? 12.2 : 11.4;
@@ -1229,11 +1579,68 @@ function populateCommercialStrip(mats, rnd, {
     }
 
     const mid = cursor + lotW * 0.5;
-    const cx = axis === 'z' ? fixedCoord : mid;
-    const cz = axis === 'z' ? mid : fixedCoord;
+    let cx;
+    let cz;
+    let lotYaw = yaw;
+    let lotBaseY = 0;
+    let curveStepAdvance = 0;
+
+    if (mode === 'dotonbori') {
+      const sideSign = sideKey === 'east' ? 1 : -1;
+      const roadX = promenadeCenterX(mid);
+      const roadYaw = promenadeYaw(mid);
+      const curv = promenadeCurvature(mid);
+      const cosR = Math.cos(roadYaw);
+      const sinR = Math.sin(roadYaw);
+      const offsetAbs = Math.abs(fixedCoord);
+      cx = roadX + sideSign * offsetAbs * cosR;
+      cz = mid - sideSign * offsetAbs * sinR;
+      lotYaw = (sideSign < 0 ? Math.PI * 0.5 : -Math.PI * 0.5) + roadYaw;
+      const frontWalkX = roadX + sideSign * FRONT * cosR;
+      const frontWalkZ = mid - sideSign * FRONT * sinR;
+      lotBaseY = terrainHeightAt(frontWalkX, frontWalkZ) + 0.18;
+      // Slight inner-curve breathing room so adjacent pitched eaves never clip on concave bends
+      if (sideSign * curv > 0) {
+        curveStepAdvance = lotW * Math.min(0.10, Math.abs(curv) * (offsetAbs + 3.0));
+      }
+    } else if (axis === 'z' && baseAvenueX !== null) {
+      const sideSign = fixedCoord > baseAvenueX ? 1 : -1;
+      const roadX = secondaryAvenueX(baseAvenueX, mid);
+      const roadYaw = secondaryAvenueYaw(baseAvenueX, mid);
+      const offsetAbs = Math.abs(fixedCoord - baseAvenueX);
+      cx = roadX + sideSign * offsetAbs * Math.cos(roadYaw);
+      cz = mid - sideSign * offsetAbs * Math.sin(roadYaw);
+      lotYaw = (sideSign < 0 ? Math.PI * 0.5 : -Math.PI * 0.5) + roadYaw;
+      lotBaseY = cz > HILL.toeZ ? terrainHeightAt(roadX + sideSign * 6.0, cz) + 0.16 : 0;
+    } else {
+      cx = axis === 'z' ? fixedCoord : mid;
+      cz = axis === 'z' ? mid : fixedCoord;
+      if (cz > HILL.toeZ) {
+        // Keep E-W commercial strips clear of the winding Shotengai & curving secondary N-S avenues!
+        if (Math.abs(cx - promenadeCenterX(cz)) < 22.0) {
+          cursor += lotW + 0.4;
+          continue;
+        }
+        if ([182, -182, 460, -460].some((ax) => Math.abs(cx - secondaryAvenueX(ax, cz)) < 19.5)) {
+          cursor += lotW + 0.4;
+          continue;
+        }
+        const frontZ = cz + Math.cos(yaw) * (depth * 0.5);
+        lotBaseY = terrainHeightAt(cx, frontZ) + 0.16;
+      }
+    }
 
     if (!insideAnyPlotPlaza(cx, cz, 5)) {
-      const lot = new LotContext(cx, cz, yaw, 0);
+      const lot = new LotContext(cx, cz, lotYaw, lotBaseY);
+      if (cz > HILL.toeZ - 4) {
+        addHillsideRetainingBase(lot, mats, {
+          w: lotW - 0.22,
+          d: depth,
+          depthDown: 3.4,
+          style: 'commercial',
+          bz: -0.10,
+        });
+      }
       _globalSignSeq = (_globalSignSeq + 5) % mats.sleeveSigns.length;
       const signSeed = _globalSignSeq;
 
@@ -1282,40 +1689,100 @@ function populateCommercialStrip(mats, rnd, {
       }
     }
 
-    cursor += lotW + (mode === 'dotonbori' ? 0.16 : 0.3 + rnd() * 0.35);
+    cursor += lotW + curveStepAdvance + (mode === 'dotonbori' ? 0.18 : 0.3 + rnd() * 0.35);
   }
 }
 
 /**
- * Subdivides a rectangular residential superblock [x0..x1] x [z0..z1] into
- * East-West local residential lanes (生活道路) and double-loaded rows of Japanese 一戸建て!
+ * Dynamically clamps an E-W residential strip `[x0, x1]` at `z` so terraced house lots
+ * stay cleanly outside the winding Shotengai & curving secondary N-S avenues!
+ */
+function clampResidentialSpanAtZ(x0, x1, z) {
+  if (z <= HILL.toeZ) return [x0, x1];
+  let a = x0;
+  let b = x1;
+  const promX = promenadeCenterX(z);
+  const promClear = 21.5;
+  if (b > promX - promClear && a < promX) b = Math.min(b, promX - promClear);
+  if (a < promX + promClear && b > promX) a = Math.max(a, promX + promClear);
+
+  for (const baseAx of [-460, -182, 182, 460]) {
+    const sx = secondaryAvenueX(baseAx, z);
+    const clear = z < 524 || Math.abs(baseAx) < 250 ? 19.5 : 8.0;
+    if (b > sx - clear && a < sx) b = Math.min(b, sx - clear);
+    if (a < sx + clear && b > sx) a = Math.max(a, sx + clear);
+  }
+  return [a, b];
+}
+
+function placeTerracedIkkodate(mats, rnd, cx, cz, yaw, lotW, lotD, laneZ) {
+  let baseY = 0;
+  let retainDepth = 0;
+  if (cz > HILL.toeZ) {
+    const hw = lotW * 0.5;
+    const hd = lotD * 0.5;
+    const yCorners = [
+      terrainHeightAt(cx - hw, cz - hd),
+      terrainHeightAt(cx + hw, cz - hd),
+      terrainHeightAt(cx - hw, cz + hd),
+      terrainHeightAt(cx + hw, cz + hd),
+    ];
+    const minY = Math.min(...yCorners);
+    const maxY = Math.max(...yCorners);
+    const laneY = terrainHeightAt(cx, laneZ);
+    baseY = Math.max(laneY + 0.12, maxY - 0.30);
+    retainDepth = Math.max(1.25, baseY - minY + 0.85);
+  }
+
+  const dist = Math.hypot(cx, cz - 310);
+  const tier = dist < 260 ? 2 : (dist < 460 ? 1 : 0);
+  const lot = new LotContext(cx, cz, yaw, baseY);
+  if (retainDepth > 0) {
+    addHillsideRetainingBase(lot, mats, {
+      w: lotW,
+      d: lotD,
+      depthDown: retainDepth,
+      style: 'residential',
+    });
+  }
+  buildRandomIkkodate(lot, mats, rnd, { lotW, lotD, tier });
+}
+
+/**
+ * Subdivides a superblock `[x0..x1] x [z0..z1]` into hillside-draped East-West residential lanes
+ * and stepped Japanese *hinadan* detached-house terraces (一戸建て住宅街).
  */
 function populateIkkodateBlock(mats, rnd, { x0, x1, z0, z1, lampSpots = null }) {
-  const widthX = x1 - x0;
-  const depthZ = z1 - z0;
-  if (widthX < 10 || depthZ < 12) return;
+  if (x1 - x0 < 10 || z1 - z0 < 12) return;
 
   const lanePitch = 28.5;
-  const strips = Math.max(1, Math.round(depthZ / lanePitch));
-  const stripDepth = depthZ / strips;
+  const strips = Math.max(1, Math.round((z1 - z0) / lanePitch));
+  const stripDepth = (z1 - z0) / strips;
 
   for (let s = 0; s < strips; s++) {
     const sz0 = z0 + s * stripDepth;
     const sz1 = sz0 + stripDepth;
     const laneZ = (sz0 + sz1) * 0.5;
+    const [sx0, sx1] = clampResidentialSpanAtZ(x0, x1, laneZ);
+    if (sx1 - sx0 < 10) continue;
 
     if (stripDepth >= 22) {
-      if (!insideAnyPlotPlaza((x0 + x1) * 0.5, laneZ, 2)) {
-        addResidentialLaneEW(mats, laneZ, x0 + 0.5, x1 - 0.5);
+      if (!insideAnyPlotPlaza((sx0 + sx1) * 0.5, laneZ, 2)) {
+        addResidentialLaneEW(mats, laneZ, sx0 + 0.5, sx1 - 0.5);
         let lampIdx = 0;
-        for (let lx = x0 + 14; lx < x1 - 12; lx += 28) {
+        for (let lx = sx0 + 14; lx < sx1 - 12; lx += 28) {
           if (insideAnyPlotPlaza(lx, laneZ, 4)) continue;
           const side = (lampIdx++ % 2 === 0) ? 1 : -1;
           const lz = laneZ + side * 2.22;
-          mats.darkMetal.add(box(0.09, 4.1, 0.09), lx, 2.05, lz);
-          mats.darkMetal.add(box(0.08, 0.08, 0.65), lx, 4.05, lz - side * 0.32);
-          mats.warmLamp.add(box(0.24, 0.14, 0.36), lx, 3.98, lz - side * 0.58);
-          if (lampSpots) lampSpots.push({ x: lx, y: 4.0, z: lz - side * 0.5, radius: 17 });
+          const gy = terrainHeightAt(lx, lz);
+          mats.darkMetal.add(box(0.09, 4.4, 0.09), lx, gy + 1.90, lz);
+          mats.darkMetal.add(box(0.08, 0.08, 0.65), lx, gy + 4.05, lz - side * 0.32);
+          mats.warmLamp.add(box(0.24, 0.14, 0.36), lx, gy + 3.98, lz - side * 0.58);
+          const poolZ = lz - side * 0.5;
+          const poolGround = terrainHeightAt(lx, poolZ);
+          if (lampSpots) {
+            lampSpots.push({ x: lx, y: gy + 4.0, z: poolZ, groundY: poolGround, radius: 17 });
+          }
         }
       }
 
@@ -1326,39 +1793,35 @@ function populateIkkodateBlock(mats, rnd, { x0, x1, z0, z1, lampSpots = null }) 
       ];
 
       let innerPoleIdx = 0;
-      for (let px = x0 + 12; px < x1 - 10; px += 52) {
+      for (let px = sx0 + 12; px < sx1 - 10; px += 52) {
         if (Math.hypot(px, laneZ - 300) < 320 && !insideAnyPlotPlaza(px, laneZ + 2.2, 4)) {
-          addUtilityPole(mats, px, laneZ + 2.25, rnd() < 0.3, 0, 1, innerPoleIdx++);
+          const pz = laneZ + 2.25;
+          addUtilityPole(mats, px, pz, rnd() < 0.3, 0, 1, innerPoleIdx++, terrainHeightAt(px, pz), 0);
         }
       }
 
       for (const row of rows) {
-        let lx = x0 + 0.6;
-        while (lx < x1 - 8.2) {
-          const lotW = Math.min(9.6 + rnd() * 3.0, x1 - 0.6 - lx);
+        const [rx0, rx1] = clampResidentialSpanAtZ(x0, x1, row.cz);
+        let lx = rx0 + 0.6;
+        while (lx < rx1 - 8.2) {
+          const lotW = Math.min(9.6 + rnd() * 3.0, rx1 - 0.6 - lx);
           if (lotW < 8.0) break;
           const cx = lx + lotW * 0.5;
           if (!insideAnyPlotPlaza(cx, row.cz, 5)) {
-            const dist = Math.hypot(cx, row.cz - 310);
-            const tier = dist < 260 ? 2 : (dist < 460 ? 1 : 0);
-            const lot = new LotContext(cx, row.cz, row.yaw, 0);
-            buildRandomIkkodate(lot, mats, rnd, { lotW, lotD, tier });
+            placeTerracedIkkodate(mats, rnd, cx, row.cz, row.yaw, lotW, lotD, laneZ);
           }
           lx += lotW + 0.25;
         }
       }
     } else {
       const lotD = Math.min(13.0, stripDepth - 1.2);
-      let lx = x0 + 0.6;
-      while (lx < x1 - 8.2) {
-        const lotW = Math.min(9.8 + rnd() * 2.8, x1 - 0.6 - lx);
+      let lx = sx0 + 0.6;
+      while (lx < sx1 - 8.2) {
+        const lotW = Math.min(9.8 + rnd() * 2.8, sx1 - 0.6 - lx);
         if (lotW < 8.0) break;
         const cx = lx + lotW * 0.5;
         if (!insideAnyPlotPlaza(cx, laneZ, 5)) {
-          const dist = Math.hypot(cx, laneZ - 310);
-          const tier = dist < 260 ? 2 : (dist < 460 ? 1 : 0);
-          const lot = new LotContext(cx, laneZ, 0, 0);
-          buildRandomIkkodate(lot, mats, rnd, { lotW, lotD, tier });
+          placeTerracedIkkodate(mats, rnd, cx, laneZ, 0, lotW, lotD, laneZ);
         }
         lx += lotW + 0.25;
       }
@@ -1373,23 +1836,21 @@ export function buildStreet(scene, { carMode = 'instanced' } = {}) {
   _globalSignSeq = 0;
   const mats = createMaterialLibrary();
   const lampSpots = [
-    { x: 0, y: 6.5, z: 134, radius: 28 },
-    { x: -42, y: 6.0, z: 72, radius: 28 },
-    { x: 42, y: 6.0, z: 72, radius: 28 },
+    { x: 0, y: 6.5, z: 134, groundY: 0.12, radius: 28 },
+    { x: -42, y: 6.0, z: 72, groundY: 0.12, radius: 28 },
+    { x: 42, y: 6.0, z: 72, groundY: 0.12, radius: 28 },
   ];
 
-  // 1. Subtle urban ground plane
+  // 1. Sculpted 3D hillside & flat lowland basin terrain mesh
   const ground = new THREE.Mesh(
-    new THREE.PlaneGeometry(24000, 24000),
+    buildHillsideTerrainGeometry(),
     new THREE.MeshStandardMaterial({ name: 'ground', color: 0x5c5b55, roughness: 0.96 }),
   );
   ground.name = 'ground';
-  ground.rotation.x = -Math.PI / 2;
-  ground.position.y = -0.05;
   ground.receiveShadow = true;
   scene.add(ground);
 
-  // 2. Civic Plazas for all 9 Large Architectural Plots
+  // 2. Flat Lowland Civic Plazas for all 9 Large Architectural Plots (The Stack at the foot of the hill)
   mats.plaza.add(box(300, 0.12, 250), 0, 0.06, 10);
   mats.plazaBorder.add(box(304, 0.1, 4.0), 0, 0.05, 135);
   mats.plazaBorder.add(box(304, 0.1, 4.0), 0, 0.05, -115);
@@ -1416,57 +1877,103 @@ export function buildStreet(scene, { carMode = 'instanced' } = {}) {
     addGardenTree(treeLot, mats, 0, 0, 1.3, rnd() < 0.25 ? 'autumn' : 'leafy');
   }
 
-  // 3. Japanese Town Road Network
-  const ewCrossZs = [144, 232, 324, 436, 526, 594];
-  const northEwZs = [-122, -198, -362, -452, -538, -714];
-  const nsAvenueXs = [-600, -460, -182, 182, 460, 600];
-
-  // Main North-South Osaka Dotonbori Flagship Promenade (herringbone granite stone pavers & undergrounded utilities!)
-  addNorthSouthAvenue(mats, 0, STREET.from, STREET.to + 4, STREET.road, 2.42, true, true, true);
-
-  for (const ax of nsAvenueXs) {
-    addNorthSouthAvenue(mats, ax, -716, 598, 4.4, 1.8, Math.abs(ax) === 182, false);
-  }
-
-  for (const az of [...ewCrossZs, ...northEwZs]) {
-    addEastWestAvenue(mats, az, -604, 604, 4.2, 1.8);
-  }
-
-  for (const cz of ewCrossZs) {
-    addZebraCrosswalk(mats, 0, cz - 7.2, STREET.road * 2);
-    addZebraCrosswalk(mats, 0, cz + 7.2, STREET.road * 2);
-    addZebraCrosswalk(mats, -8.2, cz, 8.4, true);
-    addZebraCrosswalk(mats, 8.2, cz, 8.4, true);
-
-    for (const cx of [-182, 182]) {
-      addZebraCrosswalk(mats, cx, cz - 6.8, 8.8);
-      addZebraCrosswalk(mats, cx, cz + 6.8, 8.8);
+  // Wooded Japanese hilltop ridge & shoulder groves framing the town crest (裏山緑地)
+  for (let gx = -560; gx <= 560; gx += 34) {
+    if (Math.abs(gx - promenadeCenterX(602)) < 26) continue;
+    for (const gz of [608, 636, 668]) {
+      const jx = gx + (rnd() - 0.5) * 14;
+      const jz = gz + (rnd() - 0.5) * 12;
+      const gy = terrainHeightAt(jx, jz);
+      const tLot = new LotContext(jx, jz, 0, gy - 0.08);
+      const style = rnd() < 0.28 ? 'pine' : (rnd() < 0.35 ? 'autumn' : 'leafy');
+      addGardenTree(tLot, mats, 0, 0, 1.35 + rnd() * 0.45, style, false);
     }
   }
 
-  // Main Dotonbori Ebisu Grand Entrance Archway + Central Promenade Arch + Side-Street Arches!
-  addShotengaiArch(mats, 514, STREET.road + 1.15, mats.shotengaiBanner, 0, 0);
-  addShotengaiArch(mats, 240, STREET.road + 1.15, mats.shotengaiBanner, 0, 0);
-  for (const side of [-1, 1]) {
-    addShotengaiArch(mats, 324, 4.85, mats.sideArchBanners[0], side * 13.0, Math.PI * 0.5);
-  }
-
-  // 4. OSAKA DOTONBORI FLAGSHIP PROMENADE & COMMERCIAL DISTRICTS
-  const mainFrontX = FRONT + 5.85;
+  // 3. Japanese Hillside & Lowland Road Network
+  const ewCrossZs = [144, 232, 324, 436, 526, 594];
+  const northEwZs = [-122, -198, -362, -452, -538, -714];
+  const nsAvenueXs = [-600, -460, -182, 182, 460, 600];
   const allCrossZs = [...northEwZs, ...ewCrossZs].sort((a, b) => a - b);
 
+  // Main Winding Hillside Shotengai Promenade (curved herringbone granite stone pavers & undergrounded utilities!)
+  addCurvedNorthSouthAvenue(mats, samplePromenadeCenter, STREET.from, STREET.to + 6, {
+    roadHalf: STREET.road,
+    walkW: 2.42,
+    tactile: true,
+    withDrainGrates: true,
+    promenade: true,
+    crossZs: ewCrossZs,
+  });
+
+  // Secondary N-S Avenues (flat in Stack basin, climbing & gently curving up the 50 m hillside)
+  for (const ax of nsAvenueXs) {
+    addCurvedNorthSouthAvenue(
+      mats,
+      (z) => sampleSecondaryAvenueCenter(ax, z),
+      -716,
+      598,
+      {
+        roadHalf: 4.4,
+        walkW: 1.8,
+        tactile: Math.abs(ax) === 182,
+        withDrainGrates: false,
+        promenade: false,
+        crossZs: allCrossZs,
+      },
+    );
+  }
+
+  for (const az of [...ewCrossZs, ...northEwZs]) {
+    addEastWestAvenue(mats, az, -604, 604, 4.2, 1.8, nsAvenueXs);
+  }
+
+  for (const cz of ewCrossZs) {
+    for (const dz of [-7.2, 7.2]) {
+      const zCross = cz + dz;
+      addZebraCrosswalk(mats, promenadeCenterX(zCross), zCross, STREET.road * 2, false, promenadeYaw(zCross));
+    }
+    const cProm = promenadeCenterX(cz);
+    addZebraCrosswalk(mats, cProm - 8.4, cz, 8.4, true);
+    addZebraCrosswalk(mats, cProm + 8.4, cz, 8.4, true);
+
+    for (const cxBase of [-182, 182]) {
+      for (const dz of [-6.8, 6.8]) {
+        const zCross = cz + dz;
+        const sx = secondaryAvenueX(cxBase, zCross);
+        addZebraCrosswalk(mats, sx, zCross, 8.8, false, secondaryAvenueYaw(cxBase, zCross));
+      }
+    }
+  }
+
+  // Main Hillside Shotengai Grand Entrance Archways + Side-Street Arches (aligned to curve & slope!)
+  for (const archZ of [514, 240]) {
+    const ax = promenadeCenterX(archZ);
+    const ayaw = promenadeYaw(archZ);
+    const ay = terrainHeightAt(ax, archZ) + 0.18;
+    addShotengaiArch(mats, archZ, STREET.road + 1.15, mats.shotengaiBanner, ax, ayaw, ay);
+  }
+  for (const side of [-1, 1]) {
+    const sx = promenadeCenterX(324) + side * 13.5;
+    addShotengaiArch(mats, 324, 4.85, mats.sideArchBanners[0], sx, Math.PI * 0.5, terrainHeightAt(sx, 324) + 0.16);
+  }
+
+  // 4. HILLSIDE SHOTENGAI FLAGSHIP PROMENADE & COMMERCIAL DISTRICTS
+  const mainFrontX = FRONT + 5.85;
+
   populateCommercialStrip(mats, rnd, {
-    axis: 'z', fixedCoord: -mainFrontX, from: 152, to: 586, yaw: Math.PI * 0.5,
+    axis: 'z', fixedCoord: -mainFrontX, from: 152, to: 588, yaw: Math.PI * 0.5,
     crossCoords: ewCrossZs, detail: true, allowSuper: false, mode: 'dotonbori', sideKey: 'west',
   });
   populateCommercialStrip(mats, rnd, {
-    axis: 'z', fixedCoord: mainFrontX, from: 152, to: 586, yaw: -Math.PI * 0.5,
+    axis: 'z', fixedCoord: mainFrontX, from: 152, to: 588, yaw: -Math.PI * 0.5,
     crossCoords: ewCrossZs, detail: true, allowSuper: false, mode: 'dotonbori', sideKey: 'east',
   });
 
   for (const dir of [-1, 1]) {
-    const xStart = dir > 0 ? 21 : -173;
-    const xEnd = dir > 0 ? 173 : -21;
+    const p232 = promenadeCenterX(232);
+    const xStart = dir > 0 ? p232 + 22 : secondaryAvenueX(-182, 232) + 19;
+    const xEnd = dir > 0 ? secondaryAvenueX(182, 232) - 19 : p232 - 22;
     populateCommercialStrip(mats, rnd, {
       axis: 'x', fixedCoord: 232 - 11.8, from: xStart, to: xEnd, yaw: 0,
       crossCoords: [], detail: true, allowSuper: true,
@@ -1478,7 +1985,18 @@ export function buildStreet(scene, { carMode = 'instanced' } = {}) {
   }
 
   for (const [cz, mode] of [[324, 'retail'], [436, 'yokocho']]) {
-    for (const [xStart, xEnd] of [[-448, -192], [-173, -21], [21, 173], [192, 448]]) {
+    const pc = promenadeCenterX(cz);
+    const sW1 = secondaryAvenueX(-182, cz);
+    const sE1 = secondaryAvenueX(182, cz);
+    const sW2 = secondaryAvenueX(-460, cz);
+    const sE2 = secondaryAvenueX(460, cz);
+    const spans = [
+      [sW2 + 19, sW1 - 19],
+      [sW1 + 19, pc - 22],
+      [pc + 22, sE1 - 19],
+      [sE1 + 19, sE2 - 19],
+    ];
+    for (const [xStart, xEnd] of spans) {
       populateCommercialStrip(mats, rnd, {
         axis: 'x', fixedCoord: cz - 11.8, from: xStart, to: xEnd, yaw: 0,
         crossCoords: [], detail: true, allowSuper: mode === 'retail', mode,
@@ -1491,8 +2009,9 @@ export function buildStreet(scene, { carMode = 'instanced' } = {}) {
   }
 
   for (const dir of [-1, 1]) {
-    const xStart = dir > 0 ? 21 : -173;
-    const xEnd = dir > 0 ? 173 : -21;
+    const p526 = promenadeCenterX(526);
+    const xStart = dir > 0 ? p526 + 22 : secondaryAvenueX(-182, 526) + 19;
+    const xEnd = dir > 0 ? secondaryAvenueX(182, 526) - 19 : p526 - 22;
     populateCommercialStrip(mats, rnd, {
       axis: 'x', fixedCoord: 526 - 11.8, from: xStart, to: xEnd, yaw: 0,
       crossCoords: [], detail: true, mode: 'yokocho',
@@ -1506,22 +2025,22 @@ export function buildStreet(scene, { carMode = 'instanced' } = {}) {
   for (const [ax, mode] of [[-182, 'yokocho'], [182, 'retail']]) {
     populateCommercialStrip(mats, rnd, {
       axis: 'z', fixedCoord: ax - 11.9, from: -350, to: 586, yaw: Math.PI * 0.5,
-      crossCoords: allCrossZs, detail: true, allowSuper: mode === 'retail', mode,
+      crossCoords: allCrossZs, detail: true, allowSuper: mode === 'retail', mode, baseAvenueX: ax,
     });
     populateCommercialStrip(mats, rnd, {
       axis: 'z', fixedCoord: ax + 11.9, from: -350, to: 586, yaw: -Math.PI * 0.5,
-      crossCoords: allCrossZs, detail: true, allowSuper: mode === 'retail', mode,
+      crossCoords: allCrossZs, detail: true, allowSuper: mode === 'retail', mode, baseAvenueX: ax,
     });
   }
 
   for (const ax of [-460, 460]) {
     populateCommercialStrip(mats, rnd, {
       axis: 'z', fixedCoord: ax - 11.9, from: 150, to: 520, yaw: Math.PI * 0.5,
-      crossCoords: ewCrossZs, detail: false, allowSuper: true, mode: ax < 0 ? 'yokocho' : 'retail',
+      crossCoords: ewCrossZs, detail: false, allowSuper: true, mode: ax < 0 ? 'yokocho' : 'retail', baseAvenueX: ax,
     });
     populateCommercialStrip(mats, rnd, {
       axis: 'z', fixedCoord: ax + 11.9, from: 150, to: 520, yaw: -Math.PI * 0.5,
-      crossCoords: ewCrossZs, detail: false, allowSuper: true, mode: ax < 0 ? 'yokocho' : 'retail',
+      crossCoords: ewCrossZs, detail: false, allowSuper: true, mode: ax < 0 ? 'yokocho' : 'retail', baseAvenueX: ax,
     });
   }
 
@@ -1534,39 +2053,49 @@ export function buildStreet(scene, { carMode = 'instanced' } = {}) {
     }
   }
 
-  // Extra Bar & Yokocho entrance truss arches with distinct neighborhood names!
-  for (const [ax, az, rot, bIdx] of [
-    [-182, 420, 0, 1],
-    [-182, 248, 0, 2],
-    [-13.0, 436, Math.PI * 0.5, 1],
-    [13.0, 436, Math.PI * 0.5, 1],
+  // Extra Bar & Yokocho entrance truss arches on the hillside!
+  for (const [baseAx, az, rot, bIdx, isPromSide] of [
+    [-182, 420, 0, 1, false],
+    [-182, 248, 0, 2, false],
+    [-13.5, 436, Math.PI * 0.5, 1, true],
+    [13.5, 436, Math.PI * 0.5, 1, true],
   ]) {
-    addShotengaiArch(mats, az, 4.85, mats.sideArchBanners[bIdx], ax, rot);
+    const ax = isPromSide ? promenadeCenterX(az) + baseAx : secondaryAvenueX(baseAx, az);
+    const archRot = isPromSide ? rot : secondaryAvenueYaw(baseAx, az);
+    const ay = terrainHeightAt(ax, az) + 0.16;
+    addShotengaiArch(mats, az, 4.85, mats.sideArchBanners[bIdx], ax, archRot, ay);
   }
 
-  // Streetlamps & light spots along major avenues
+  // Streetlamps & 3D light spots along major hillside & lowland avenues
   for (const ax of nsAvenueXs) {
     for (let z = -690; z <= 580; z += 34) {
-      if (allCrossZs.some((cz) => Math.abs(z - cz) < 8) || insideAnyPlotPlaza(ax, z, 6)) continue;
+      if (allCrossZs.some((cz) => Math.abs(z - cz) < 8)) continue;
+      const cx = secondaryAvenueX(ax, z);
+      if (insideAnyPlotPlaza(cx, z, 6)) continue;
       const side = (Math.floor(z / 34) % 2 === 0) ? 1 : -1;
-      const lx = ax + side * 4.8;
-      mats.darkMetal.add(box(0.11, 5.0, 0.11), lx, 2.5, z);
-      mats.warmLamp.add(box(0.32, 0.18, 0.46), lx - side * 0.4, 4.95, z);
-      lampSpots.push({ x: lx - side * 0.3, y: 4.9, z, radius: 24 });
+      const lx = cx + side * 4.8;
+      const gy = terrainHeightAt(lx, z);
+      mats.darkMetal.add(box(0.11, 5.4, 0.11), lx, gy + 2.30, z);
+      mats.warmLamp.add(box(0.32, 0.18, 0.46), lx - side * 0.4, gy + 4.95, z);
+      const poolX = lx - side * 0.3;
+      lampSpots.push({ x: poolX, y: gy + 4.9, z, groundY: terrainHeightAt(poolX, z) + 0.12, radius: 24 });
     }
   }
   for (const az of [...ewCrossZs, ...northEwZs]) {
     for (let x = -580; x <= 580; x += 36) {
-      if (nsAvenueXs.some((ax) => Math.abs(x - ax) < 9) || Math.abs(x) < 10 || insideAnyPlotPlaza(x, az, 6)) continue;
+      const promX = az > HILL.toeZ ? promenadeCenterX(az) : 0;
+      if (nsAvenueXs.some((ax) => Math.abs(x - secondaryAvenueX(ax, az)) < 9) || Math.abs(x - promX) < 11 || insideAnyPlotPlaza(x, az, 6)) continue;
       const side = (Math.floor(x / 36) % 2 === 0) ? 1 : -1;
       const lz = az + side * 4.6;
-      mats.darkMetal.add(box(0.11, 5.0, 0.11), x, 2.5, lz);
-      mats.warmLamp.add(box(0.46, 0.18, 0.32), x, 4.95, lz - side * 0.4);
-      lampSpots.push({ x, y: 4.9, z: lz - side * 0.3, radius: 24 });
+      const gy = terrainHeightAt(x, lz);
+      mats.darkMetal.add(box(0.11, 5.4, 0.11), x, gy + 2.30, lz);
+      mats.warmLamp.add(box(0.46, 0.18, 0.32), x, gy + 4.95, lz - side * 0.4);
+      const poolZ = lz - side * 0.3;
+      lampSpots.push({ x, y: gy + 4.9, z: poolZ, groundY: terrainHeightAt(x, poolZ) + 0.10, radius: 24 });
     }
   }
 
-  // 5. JAPANESE DETACHED HOUSE NEIGHBORHOODS (一戸建て住宅街)
+  // 5. JAPANESE HILLSIDE & LOWLAND DETACHED HOUSE NEIGHBORHOODS (一戸建て住宅街)
   const xBands = [
     [-595, -468],
     [-452, -190],
@@ -1581,21 +2110,8 @@ export function buildStreet(scene, { carMode = 'instanced' } = {}) {
     const bz1 = ewCrossZs[zi + 1] - 6.5;
 
     for (const [bx0, bx1] of xBands) {
-      let rx0 = bx0;
-      let rx1 = bx1;
       let rz0 = bz0;
       let rz1 = bz1;
-
-      if (Math.abs(bx1 - (-190)) < 2) rx1 -= 12.5;
-      if (Math.abs(bx0 - (-174)) < 2) rx0 += 12.5;
-      if (Math.abs(bx1 - 174) < 2) rx1 -= 12.5;
-      if (Math.abs(bx0 - 190) < 2) rx0 += 12.5;
-      if (bz0 < 524) {
-        if (Math.abs(bx1 - (-468)) < 2) rx1 -= 12.5;
-        if (Math.abs(bx0 - (-452)) < 2) rx0 += 12.5;
-        if (Math.abs(bx1 - 452) < 2) rx1 -= 12.5;
-        if (Math.abs(bx0 - 468) < 2) rx0 += 12.5;
-      }
       const innerX = Math.abs(bx0) < 176 && Math.abs(bx1) < 176;
       const midX = Math.abs(bx0) < 455 && Math.abs(bx1) < 455;
       if ((innerX && (ewCrossZs[zi] === 232 || ewCrossZs[zi] === 526)) || (midX && (ewCrossZs[zi] === 324 || ewCrossZs[zi] === 436))) {
@@ -1605,7 +2121,7 @@ export function buildStreet(scene, { carMode = 'instanced' } = {}) {
         rz1 -= 12.5;
       }
 
-      populateIkkodateBlock(mats, rnd, { x0: rx0, x1: rx1, z0: rz0, z1: rz1, lampSpots });
+      populateIkkodateBlock(mats, rnd, { x0: bx0, x1: bx1, z0: rz0, z1: rz1, lampSpots });
     }
   }
 
@@ -1619,104 +2135,173 @@ export function buildStreet(scene, { carMode = 'instanced' } = {}) {
   ];
   for (const [bz0, bz1] of northZBands) {
     for (const [bx0, bx1] of xBands) {
-      populateIkkodateBlock(mats, rnd, { x0: bx0, x1: bx1, z0: bz0, z1: bz1, lampSpots });
+      let rx0 = bx0;
+      let rx1 = bx1;
+      if (Math.abs(bx1 - (-190)) < 2) rx1 -= 12.5;
+      if (Math.abs(bx0 - (-174)) < 2) rx0 += 12.5;
+      if (Math.abs(bx1 - 174) < 2) rx1 -= 12.5;
+      if (Math.abs(bx0 - 190) < 2) rx0 += 12.5;
+      populateIkkodateBlock(mats, rnd, { x0: rx0, x1: rx1, z0: bz0, z1: rz1ForNorth(bz0, bz1), lampSpots });
     }
   }
 
-  // 6. PROMENADE STREETSCAPE RHYTHM: CENTRAL DOTONBORI LANTERN COLONNADE + SHINSAIBASHI STREET TREES!
-  // Reserve the continuous golden festival lantern colonnade exclusively for the central culinary heart [336..424]
-  // while framing the entrance & boutique blocks with manicured Zelkova/Maple street trees in granite curb planters!
+  function rz1ForNorth(bz0, bz1) {
+    return (bz0 < -370 && bz1 > -385) ? bz1 - 6 : bz1;
+  }
+
+  // 6. CURVED HILLSIDE PROMENADE RHYTHM: GOLDEN LANTERN COLONNADE + STREET TREES + SUZURAN LAMPS!
   const garlandSegments = [
     [336, 424],
   ];
   const treePlanterZs = [168, 198, 258, 294, 458, 488, 574];
   for (const side of [-1, 1]) {
-    const gx = side * (STREET.road + 0.48);
+    const curbOff = side * (STREET.road + 0.48);
     for (const [gz0, gz1] of garlandSegments) {
-      addDotonboriLanternGarland(mats, { x: gx, z0: gz0, z1: gz1, side });
+      addDotonboriLanternGarland(mats, {
+        z0: gz0,
+        z1: gz1,
+        side,
+        samplePoint: (z) => {
+          const c = samplePromenadeCenter(z);
+          const x = c.x + c.tz * curbOff;
+          const pz = c.z - c.tx * curbOff;
+          return { x, y: terrainHeightAt(x, pz), z: pz, yaw: c.yaw };
+        },
+      });
     }
+
     for (let ti = 0; ti < treePlanterZs.length; ti++) {
       const tz = treePlanterZs[ti];
-      const tx = side * (STREET.road + 0.62);
-      mats.concrete.add(box(0.96, 0.28, 1.32), tx, 0.22, tz);
-      mats.archGoldTrim.add(box(1.02, 0.04, 1.38), tx, 0.37, tz);
-      const tLot = new LotContext(tx, tz, 0, 0.18);
+      const c = samplePromenadeCenter(tz);
+      const u = side * (STREET.road + 0.62);
+      const tx = c.x + c.tz * u;
+      const pz = c.z - c.tx * u;
+      const gy = terrainHeightAt(tx, pz);
+      const planterLot = new LotContext(tx, pz, c.yaw, gy);
+      planterLot.addBox(mats.concrete, 0.96, 0.56, 1.32, 0, 0.08, 0);
+      planterLot.addBox(mats.archGoldTrim, 1.02, 0.04, 1.38, 0, 0.37, 0);
+      const tLot = new LotContext(tx, pz, c.yaw, gy + 0.18);
       addGardenTree(tLot, mats, 0, 0, 0.92, (ti + (side > 0 ? 1 : 0)) % 4 === 0 ? 'autumn' : 'leafy', true);
     }
+
     let lampSeq = 0;
-    for (const lz of [152, 184, 218, 244, 276, 312, 332, 379, 428, 444, 474, 506, 534, 586]) {
-      const lx = side * (STREET.road + 0.52);
+    for (const lz of [152, 184, 218, 244, 276, 312, 332, 379, 428, 444, 474, 506, 534, 562, 586]) {
+      const c = samplePromenadeCenter(lz);
+      const u = side * (STREET.road + 0.52);
+      const lx = c.x + c.tz * u;
+      const pz = c.z - c.tx * u;
+      const gy = terrainHeightAt(lx, pz) + 0.18;
       const flagBucket = mats.streetFlags[(lampSeq + (side > 0 ? 0 : 2)) % mats.streetFlags.length];
       const breeze = Math.sin(lampSeq * 1.9 + side) * 0.04;
-      addShotengaiLamp(mats, lx, lz, side, flagBucket, breeze);
-      lampSpots.push({ x: lx, y: 4.5, z: lz, radius: 25 });
+      addShotengaiLamp(mats, lx, pz, side, flagBucket, breeze, gy, c.yaw);
+      lampSpots.push({ x: lx, y: gy + 4.35, z: pz, groundY: gy - 0.06, radius: 25 });
       lampSeq += 1;
     }
   }
   for (const side of [-1, 1]) {
     for (let z = 348; z <= 416; z += 28) {
-      lampSpots.push({ x: side * (STREET.road + 0.5), y: 3.1, z, radius: 22 });
+      const c = samplePromenadeCenter(z);
+      const u = side * (STREET.road + 0.5);
+      const lx = c.x + c.tz * u;
+      const pz = c.z - c.tx * u;
+      const gy = terrainHeightAt(lx, pz) + 0.18;
+      lampSpots.push({ x: lx, y: gy + 2.9, z: pz, groundY: gy - 0.06, radius: 22 });
     }
   }
 
-  // Secondary commercial avenue (x = 182): authentic Japanese concrete utility poles, overhead wires & vending corners
+  // Secondary hillside commercial avenue (baseX = 182): concrete utility poles, sloped catenary wires & vending corners
   const secAvenueX = 182;
-  const rightPoleX = secAvenueX + 4.4 + 1.45;
-  const leftPoleX = secAvenueX - (4.4 + 1.45);
+  const rightOff = 4.4 + 1.45;
+  const leftOff = -(4.4 + 1.45);
   const rightPoles = [];
   const leftPoles = [];
 
   for (let z = STREET.from + 18; z < STREET.to - 12; z += 44) {
     const snappedZ = ewCrossZs.some((cz) => Math.abs(z - cz) < 8) ? z + 10 : z;
-    rightPoles.push(snappedZ);
-    addUtilityPole(mats, rightPoleX, snappedZ, rightPoles.length % 2 === 1, rightPoles.length === 6 ? 1 : 0, 1, rightPoles.length - 1);
+    const c = sampleSecondaryAvenueCenter(secAvenueX, snappedZ);
+    const px = c.x + rightOff;
+    const py = terrainHeightAt(px, snappedZ) + 0.16;
+    rightPoles.push({ x: px, y: py, z: snappedZ, yaw: c.yaw });
+    addUtilityPole(mats, px, snappedZ, rightPoles.length % 2 === 1, rightPoles.length === 6 ? 1 : 0, 1, rightPoles.length - 1, py, c.yaw);
   }
   for (let z = STREET.from + 36; z < STREET.to - 12; z += 66) {
     const snappedZ = ewCrossZs.some((cz) => Math.abs(z - cz) < 8) ? z - 10 : z;
-    leftPoles.push(snappedZ);
-    addUtilityPole(mats, leftPoleX, snappedZ, leftPoles.length % 2 === 0, 0, -1, leftPoles.length + 1);
+    const c = sampleSecondaryAvenueCenter(secAvenueX, snappedZ);
+    const px = c.x + leftOff;
+    const py = terrainHeightAt(px, snappedZ) + 0.16;
+    leftPoles.push({ x: px, y: py, z: snappedZ, yaw: c.yaw });
+    addUtilityPole(mats, px, snappedZ, leftPoles.length % 2 === 0, 0, -1, leftPoles.length + 1, py, c.yaw);
   }
 
   for (let i = 0; i < rightPoles.length - 1; i++) {
-    const zA = rightPoles[i];
-    const zB = rightPoles[i + 1];
-    const span = zB - zA;
+    const A = rightPoles[i];
+    const B = rightPoles[i + 1];
+    const span = Math.hypot(B.x - A.x, B.z - A.z);
     for (const [dx, y, sagScale] of [[-0.75, 9.05, 0.016], [0, 9.05, 0.016], [0.75, 9.05, 0.016], [-0.52, 8.2, 0.02], [0.35, 6.9, 0.024]]) {
-      mats.wire.add(wireGeometry([rightPoleX + dx, y, zA], [rightPoleX + dx, y, zB], span * sagScale, 0.022));
+      mats.wire.add(wireGeometry([A.x + dx, A.y + y, A.z], [B.x + dx, B.y + y, B.z], span * sagScale, 0.022));
     }
   }
   for (let i = 0; i < leftPoles.length - 1; i++) {
-    const zA = leftPoles[i];
-    const zB = leftPoles[i + 1];
-    const span = zB - zA;
+    const A = leftPoles[i];
+    const B = leftPoles[i + 1];
+    const span = Math.hypot(B.x - A.x, B.z - A.z);
     for (const [dx, y] of [[-0.55, 8.95], [0.55, 8.95], [0.25, 6.9]]) {
-      mats.wire.add(wireGeometry([leftPoleX + dx, y, zA], [leftPoleX + dx, y, zB], span * 0.019, 0.02));
+      mats.wire.add(wireGeometry([A.x + dx, A.y + y, A.z], [B.x + dx, B.y + y, B.z], span * 0.019, 0.02));
     }
   }
   for (const [zCross, yCross] of [[402, 7.6], [398, 8.3], [348, 7.8], [282, 8.1], [204, 7.9]]) {
-    mats.wire.add(wireGeometry([leftPoleX, yCross, zCross], [rightPoleX, yCross + 0.25, zCross + 2.5], 0.42, 0.02));
+    const cL = secondaryAvenueX(secAvenueX, zCross) + leftOff;
+    const cR = secondaryAvenueX(secAvenueX, zCross + 2.5) + rightOff;
+    const yL = terrainHeightAt(cL, zCross) + 0.16 + yCross;
+    const yR = terrainHeightAt(cR, zCross + 2.5) + 0.16 + yCross + 0.25;
+    mats.wire.add(wireGeometry([cL, yL, zCross], [cR, yR, zCross + 2.5], 0.42, 0.02));
   }
 
-  // Street-side Vending Machine Corners along secondary commercial streets
+  // Street-side Vending Machine Corners along secondary hillside commercial street
   for (const [side, z] of [[-1, 376], [1, 344], [-1, 276], [1, 194]]) {
-    const vx = secAvenueX + side * (4.4 + 1.55);
-    mats.vendRed.add(box(0.72, 1.9, 0.96), vx, 0.95, z);
-    mats.vendFace.add(box(0.05, 1.26, 0.82), vx - side * 0.37, 1.16, z);
-    mats.vendWhite.add(box(0.72, 1.9, 0.96), vx, 0.95, z + 1.06);
-    mats.vendFace.add(box(0.05, 1.26, 0.82), vx - side * 0.37, 1.16, z + 1.06);
-    mats.vendBlue.add(box(0.45, 0.86, 0.46), vx, 0.43, z + 1.88);
+    const c = sampleSecondaryAvenueCenter(secAvenueX, z);
+    const vx = c.x + side * (4.4 + 1.55);
+    const vy = terrainHeightAt(vx, z) + 0.18;
+    const vLot = new LotContext(vx, z, c.yaw, vy);
+    vLot.addBox(mats.vendRed, 0.72, 1.9, 0.96, 0, 0.95, 0);
+    vLot.addBox(mats.vendFace, 0.05, 1.26, 0.82, -side * 0.37, 1.16, 0);
+    vLot.addBox(mats.vendWhite, 0.72, 1.9, 0.96, 0, 0.95, 1.06);
+    vLot.addBox(mats.vendFace, 0.05, 1.26, 0.82, -side * 0.37, 1.16, 1.06);
+    vLot.addBox(mats.vendBlue, 0.45, 0.86, 0.46, 0, 0.43, 1.88);
+    vLot.addBox(mats.concrete, 0.84, 0.45, 2.55, 0, -0.20, 0.70);
   }
 
-  // Japanese Kei-cars & delivery vans on cross-streets & approaches (keeping pedestrian-priority promenade uncluttered)
+  // Japanese Kei-cars & delivery vans cruising up and down the winding hillside roads!
+  const promCarDownZ = 486;
+  const promCarUpZ = 212;
+  const cDown = samplePromenadeCenter(promCarDownZ);
+  const cUp = samplePromenadeCenter(promCarUpZ);
   const roadCars = [
-    { x: -2.2, z: 548, yaw: Math.PI, color: 0, van: false },
-    { x: 2.2, z: 206, yaw: 0, color: 2, van: false },
-    { x: -46, z: 318.1, yaw: Math.PI * 0.5, color: 1, van: true },
-    { x: 58, z: 221.9, yaw: -Math.PI * 0.5, color: 6, van: false },
+    {
+      x: cDown.x - 2.15 * cDown.tz,
+      z: cDown.z + 2.15 * cDown.tx,
+      yaw: cDown.yaw + Math.PI,
+      pitch: terrainPitchZAt(cDown.x, cDown.z),
+      color: 0,
+      van: false,
+      yOff: 0.11,
+    },
+    {
+      x: cUp.x + 2.15 * cUp.tz,
+      z: cUp.z - 2.15 * cUp.tx,
+      yaw: cUp.yaw,
+      pitch: -terrainPitchZAt(cUp.x, cUp.z),
+      color: 2,
+      van: false,
+      yOff: 0.11,
+    },
+    { x: -52, z: 324 - 1.9, yaw: Math.PI * 0.5, pitch: 0, color: 1, van: true, yOff: 0.10 },
+    { x: 64, z: 232 + 1.9, yaw: -Math.PI * 0.5, pitch: 0, color: 6, van: false, yOff: 0.10 },
   ];
   for (const c of roadCars) {
-    const carLot = new LotContext(c.x, c.z, 0, 0.08);
-    addKeiCar(carLot, mats, 0, 0, c.yaw, mats.carPalette[c.color], c.van, true, true);
+    const cy = terrainHeightAt(c.x, c.z) + c.yOff;
+    const carLot = new LotContext(c.x, c.z, 0, cy);
+    addKeiCar(carLot, mats, 0, 0, c.yaw, mats.carPalette[c.color], c.van, true, true, c.pitch);
   }
 
   // 7. Build all merged static meshes into one clean `street` group
