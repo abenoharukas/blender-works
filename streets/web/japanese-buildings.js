@@ -1217,19 +1217,373 @@ function getKeiPlateProtos() {
  * instead of duplicating ~25k vertices per car.
  */
 /**
- * Hillside masonry / concrete retaining sub-base (基礎・ひな壇擁壁) extending downward from lot y = 0
- * into sloped terrain so hillside commercial fronts and terraced Ikkodate lots never float.
+ * Builds a watertight 3D prism between stations `xs = [x0, x1, x2]` (`x0 < x1 < x2`) and
+ * `zIn < zOut` with top heights `yIn[i]` (at `zIn`) & `yOut[i]` (at `zOut`) down to `yBot[i]`.
+ */
+function buildRampPrismGeometry(xs, zIn, zOut, yInTop, yOutTop, yInBot, yOutBot, tileScale = 2.4) {
+  const pos = [];
+  const uv = [];
+  const idx = [];
+  const dz = zOut - zIn;
+
+  const pushQuad = (A, B, C, D, u0, v0, u1, v1) => {
+    const base = pos.length / 3;
+    pos.push(...A, ...B, ...C, ...D);
+    uv.push(u0, v0, u1, v0, u1, v1, u0, v1);
+    idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+  };
+
+  for (let i = 0; i < xs.length - 1; i++) {
+    const xA = xs[i];
+    const xB = xs[i + 1];
+    if (xB - xA < 0.02) continue;
+    const u0 = xA / tileScale;
+    const u1 = xB / tileScale;
+    const v0 = 0;
+    const v1 = dz / tileScale;
+
+    // Top sloped surface (+Y outward normal: I_A -> O_A -> O_B -> I_B)
+    pushQuad(
+      [xA, yInTop[i], zIn],
+      [xA, yOutTop[i], zOut],
+      [xB, yOutTop[i + 1], zOut],
+      [xB, yInTop[i + 1], zIn],
+      u0, v0, u1, v1,
+    );
+    // Bottom cap (-Y normal)
+    pushQuad(
+      [xA, yInBot[i], zIn],
+      [xB, yInBot[i + 1], zIn],
+      [xB, yOutBot[i + 1], zOut],
+      [xA, yOutBot[i], zOut],
+      u0, v0, u1, v1,
+    );
+    // Front street-facing wall (+Z outward normal: BotA -> BotB -> TopB -> TopA)
+    pushQuad(
+      [xA, yOutBot[i], zOut],
+      [xB, yOutBot[i + 1], zOut],
+      [xB, yOutTop[i + 1], zOut],
+      [xA, yOutTop[i], zOut],
+      u0, yOutBot[i] / tileScale, u1, yOutTop[i + 1] / tileScale,
+    );
+    // Rear plinth-facing wall (-Z normal)
+    pushQuad(
+      [xA, yInBot[i], zIn],
+      [xA, yInTop[i], zIn],
+      [xB, yInTop[i + 1], zIn],
+      [xB, yInBot[i + 1], zIn],
+      u0, yInBot[i] / tileScale, u1, yInTop[i + 1] / tileScale,
+    );
+  }
+
+  const first = 0;
+  const last = xs.length - 1;
+  // Left end wall at xs[0] (-X outward normal)
+  pushQuad(
+    [xs[first], yInBot[first], zIn],
+    [xs[first], yOutBot[first], zOut],
+    [xs[first], yOutTop[first], zOut],
+    [xs[first], yInTop[first], zIn],
+    0, 0, dz / tileScale, 0.5,
+  );
+  // Right end wall at xs[last] (+X outward normal)
+  pushQuad(
+    [xs[last], yInBot[last], zIn],
+    [xs[last], yInTop[last], zIn],
+    [xs[last], yOutTop[last], zOut],
+    [xs[last], yOutBot[last], zOut],
+    0, 0, dz / tileScale, 0.5,
+  );
+
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}
+
+/**
+ * Lush Japanese shopfront / terrace planter arrangement (`鉢植え・プランター・花壇`)
+ * placed on stepped horizontal building plinths.
+ */
+function addTerracePlanterCluster(lot, mats, x, y, z, { style = 0, width = 0.84, seed = 0 } = {}) {
+  const flowers = mats.flowers ?? [mats.accentRed];
+  const flA = flowers[seed % flowers.length];
+  const flB = flowers[(seed + 2) % flowers.length];
+  const greenA = (seed % 2 === 0) ? mats.foliageFresh : mats.foliageShrub;
+  const greenB = (seed % 3 === 0) ? mats.foliageWarm : mats.hedge;
+
+  if (style === 0) {
+    // Warm cedar rectangular flower trough (`木製フラワーボックス`) with iron bands & overflowing blooms
+    const h = 0.28;
+    const d = 0.30;
+    lot.addBox(mats.woodWarm, width, h, d, x, y + h * 0.5, z);
+    lot.addBox(mats.darkMetal, width + 0.02, 0.03, d + 0.02, x, y + h - 0.03, z);
+    lot.addBox(mats.darkMetal, width + 0.02, 0.03, d + 0.02, x, y + 0.04, z);
+    lot.addProto(greenA, PROTO_SPHERE, x, y + h + 0.08, z, width * 0.46, 0.16, d * 0.50);
+    const count = Math.max(3, Math.round(width / 0.18));
+    for (let i = 0; i < count; i++) {
+      const fx = x - width * 0.36 + (width * 0.72 * i) / Math.max(1, count - 1);
+      const fz = z + ((i % 2 === 0) ? 0.04 : -0.04);
+      const fb = (i % 2 === 0) ? flA : flB;
+      lot.addProto(fb, PROTO_SPHERE, fx, y + h + 0.19 + (i % 2) * 0.025, fz, 0.085, 0.072, 0.085);
+    }
+  } else if (style === 1) {
+    // Paired Seto-indigo glazed ceramic pot + terracotta flower pot (`大小陶器鉢植え`)
+    const pot1 = mats.ceramicGlaze ?? mats.ceramicPot;
+    const s = (seed % 2 === 0) ? 1 : -1;
+    lot.addProto(pot1, PROTO_POT_BODY, x - s * 0.18, y + 0.18, z, 0.19, 0.36, 0.19);
+    lot.addProto(mats.trunk, PROTO_TAPER_TRUNK, x - s * 0.18, y + 0.54, z, 0.028, 0.42, 0.028);
+    lot.addProto(greenB, PROTO_SPHERE, x - s * 0.18, y + 0.80, z, 0.25, 0.22, 0.24);
+    lot.addProto(greenA, PROTO_SPHERE, x - s * 0.11, y + 0.68, z + 0.06, 0.17, 0.15, 0.17);
+
+    lot.addProto(mats.ceramicPot, PROTO_POT_BODY, x + s * 0.20, y + 0.12, z + 0.05, 0.16, 0.24, 0.16);
+    lot.addProto(greenA, PROTO_SPHERE, x + s * 0.20, y + 0.27, z + 0.05, 0.17, 0.12, 0.17);
+    for (const [dx, dz, fb] of [[-0.06, 0.04, flA], [0.06, -0.03, flA], [0.0, 0.06, flB]]) {
+      lot.addProto(fb, PROTO_SPHERE, x + s * 0.20 + dx, y + 0.36, z + 0.05 + dz, 0.072, 0.062, 0.072);
+    }
+  } else {
+    // Carved stone curb shrub & seasonal blossom bed (`玉散らし低木・花壇`)
+    const rimMat = mats.ivoryStone ?? mats.concrete;
+    lot.addBox(rimMat, width, 0.16, 0.34, x, y + 0.08, z);
+    lot.addProto(mats.hedge, PROTO_SPHERE, x - width * 0.20, y + 0.25, z, 0.22, 0.18, 0.18);
+    lot.addProto(greenA, PROTO_SPHERE, x + width * 0.18, y + 0.22, z + 0.02, 0.20, 0.15, 0.17);
+    for (const [dx, dz, fb] of [[0.10, 0.06, flA], [0.24, -0.03, flB], [-0.04, 0.07, flA]]) {
+      lot.addProto(fb, PROTO_SPHERE, x + dx, y + 0.33, z + dz, 0.075, 0.062, 0.075);
+    }
+  }
+}
+
+/**
+ * Ground-standing Japanese terrace & garden footlights (`置き行灯・足元ボラード灯・石灯籠`)
+ * with a soft warm night halo decal on the horizontal plinth surface.
+ */
+function addTerraceGroundLight(lot, mats, x, y, z, { kind = 0, haloRadius = 0.78 } = {}) {
+  const glow = mats.terraceLampGlow ?? mats.warmLamp;
+  const stoneBase = mats.charcoalGranite ?? mats.darkMetal;
+
+  if (kind === 0) {
+    // Japanese cedar & shoji square standing andon (`木枠置き行灯`, ~0.54 m)
+    lot.addBox(stoneBase, 0.24, 0.045, 0.24, x, y + 0.022, z);
+    lot.addBox(glow, 0.15, 0.36, 0.15, x, y + 0.24, z);
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        lot.addBox(mats.woodDark, 0.026, 0.40, 0.026, x + sx * 0.082, y + 0.24, z + sz * 0.082);
+      }
+    }
+    lot.addBox(mats.woodDark, 0.19, 0.022, 0.19, x, y + 0.24, z);
+    lot.addBox(mats.darkMetal, 0.28, 0.045, 0.28, x, y + 0.455, z);
+    lot.addBox(mats.darkMetal, 0.16, 0.04, 0.16, x, y + 0.49, z);
+  } else if (kind === 1) {
+    // Modern dark-bronze louvered architectural bollard (`ブロンズ足元ボラード灯`, ~0.62 m)
+    lot.addProto(mats.darkMetal, PROTO_CYL12, x, y + 0.19, z, 0.072, 0.38, 0.072);
+    lot.addProto(glow, PROTO_CYL12, x, y + 0.46, z, 0.062, 0.16, 0.062);
+    lot.addProto(mats.archGoldTrim, PROTO_CYL12, x, y + 0.42, z, 0.078, 0.018, 0.078);
+    lot.addProto(mats.archGoldTrim, PROTO_CYL12, x, y + 0.50, z, 0.078, 0.018, 0.078);
+    lot.addProto(mats.darkMetal, PROTO_CYL12, x, y + 0.565, z, 0.082, 0.045, 0.082);
+  } else {
+    // Carved granite low garden foot lantern (`御影石・足元灯籠`, ~0.46 m)
+    const bodyStone = mats.ivoryStone ?? mats.concrete;
+    lot.addProto(bodyStone, PROTO_CYL8, x, y + 0.09, z, 0.085, 0.18, 0.085);
+    lot.addBox(bodyStone, 0.20, 0.035, 0.20, x, y + 0.195, z);
+    lot.addBox(glow, 0.13, 0.15, 0.13, x, y + 0.285, z);
+    lot.addProto(stoneBase, PROTO_CONE10, x, y + 0.40, z, 0.19, 0.09, 0.19);
+  }
+
+  if (mats.terraceHalo && haloRadius > 0.1) {
+    const g = new THREE.PlaneGeometry(haloRadius * 2, haloRadius * 2);
+    g.rotateX(-Math.PI * 0.5);
+    lot.add(mats.terraceHalo, g, x, y + 0.014, z);
+  }
+}
+
+/**
+ * Individual horizontal building plinth (`水平基壇`) + 3D sloped ramp connector (`スロープ接続`)
+ * bridging each level building down to the sloped street/lane, forming a crisp stepped
+ * sawtooth / zigzag terrace along hillside streets.
  */
 export function addHillsideRetainingBase(lot, mats, {
-  w, d, depthDown = 2.6, style = 'commercial', bz = 0,
+  w,
+  d,
+  depthDown = 3.2,
+  style = 'commercial',
+  bz = 0,
+  walkYL = undefined,
+  walkYR = undefined,
+  frontExt = undefined,
+  rampDepth = 0,
 }) {
   if (depthDown <= 0.05) return;
-  if (style === 'residential') {
-    lot.add(mats.blockWall, box(w - 0.20, depthDown, d - 0.20, 1.8, 0.9), 0, -depthDown * 0.5 + 0.02, bz);
-    lot.addBox(mats.concrete, w - 0.12, 0.07, d - 0.12, 0, 0.015, bz);
+  const isRes = style === 'residential';
+  const isProm = style === 'promenade';
+  const ext = frontExt ?? (isRes ? -0.06 : (isProm ? 0.24 : 0.20));
+  const zBack = -d * 0.5 + 0.08 + bz * 0.2;
+  const zPlinth = d * 0.5 + ext;
+  const pd = zPlinth - zBack;
+  const pz = (zBack + zPlinth) * 0.5;
+  const pw = w - (isRes ? 0.18 : 0.14);
+
+  // 1. Dead-level horizontal building plinth (`水平底座`)
+  const wallBucket = mats.blockWall ?? mats.concrete;
+  const capBucket = isProm ? (mats.ivoryStone ?? mats.concrete) : mats.concrete;
+  const pierBucket = mats.charcoalGranite ?? mats.plazaBorder ?? mats.concrete;
+
+  lot.add(wallBucket, box(pw - 0.06, depthDown, pd - 0.06, 1.8, 0.9), 0, -depthDown * 0.5 - 0.07, pz);
+  // Vertical corner piers (`隅石`) accentuating each individual stepped base
+  if (!isRes) {
+    for (const sx of [-1, 1]) {
+      lot.addBox(pierBucket, 0.20, depthDown + 0.02, 0.22, sx * (pw * 0.5 - 0.09), -depthDown * 0.5 - 0.06, zPlinth - 0.10);
+    }
+    lot.addBox(pierBucket, pw + 0.02, 0.032, pd + 0.02, 0, -0.075, pz);
+  }
+  // Crisp overhanging horizontal coping slab (`水平笠木`)
+  lot.addBox(capBucket, pw + 0.06, 0.085, pd + 0.06, 0, -0.02, pz);
+
+  // 2. Sloped transition ramp connecting the horizontal plinth to the sloped sidewalk/lane (`底座与斜坡道路连接`)
+  if (walkYL === undefined || walkYR === undefined || rampDepth <= 0.15) return;
+
+  const lyL = Math.min(-0.08, walkYL - lot.baseY);
+  const lyR = Math.min(-0.08, walkYR - lot.baseY);
+  const minLy = Math.min(lyL, lyR);
+  const rw = pw - 0.08;
+  const zIn = zPlinth - 0.02;
+  const zOut = zPlinth + rampDepth;
+  const lyWalkAt = (x) => lyL + ((x + rw * 0.5) / Math.max(0.1, rw)) * (lyR - lyL);
+
+  let xs;
+  let yIn;
+  let yOut;
+  let diagIdx = 0;
+  if (lyR >= lyL) {
+    // +X is uphill: [downhill ramp toe -> landing shoulder -> uphill entrance apron]
+    const x0 = -rw * 0.5 + 0.10 * rw;
+    const x1 = -rw * 0.5 + 0.62 * rw;
+    const x2 = rw * 0.5;
+    xs = [x0, x1, x2];
+    yIn = [lyWalkAt(x0), 0.0, 0.0];
+    yOut = [lyWalkAt(x0), lyWalkAt(x1), lyWalkAt(x2)];
+    diagIdx = 0;
   } else {
-    lot.addBox(mats.plazaBorder ?? mats.concrete, w - 0.10, depthDown, d - 0.10, 0, -depthDown * 0.5 + 0.03, bz);
-    lot.addBox(mats.concrete, w - 0.04, 0.10, d - 0.04, 0, 0.02, bz);
+    // -X is uphill: [uphill entrance apron -> landing shoulder -> downhill ramp toe]
+    const x0 = -rw * 0.5;
+    const x1 = rw * 0.5 - 0.62 * rw;
+    const x2 = rw * 0.5 - 0.10 * rw;
+    xs = [x0, x1, x2];
+    yIn = [0.0, 0.0, lyWalkAt(x2)];
+    yOut = [lyWalkAt(x0), lyWalkAt(x1), lyWalkAt(x2)];
+    diagIdx = 1;
+  }
+
+  const slabT = 0.075;
+  const subBot = minLy - 1.25;
+  const topBucket = isProm ? (mats.promenadePaver ?? mats.sidewalk) : mats.sidewalk;
+  const rampWallBucket = isRes ? mats.concrete : (mats.warmTravertine ?? mats.concrete);
+
+  // Walkable sloped paving slab on top of the ramp
+  const slabGeo = buildRampPrismGeometry(
+    xs,
+    zIn,
+    zOut,
+    yIn.map((y) => y + 0.015),
+    yOut.map((y) => y + 0.015),
+    yIn.map((y) => y - slabT),
+    yOut.map((y) => y - slabT),
+    isProm ? 2.6 : 2.2,
+  );
+  lot.add(topBucket, slabGeo, 0, 0, 0);
+
+  // Solid triangular stone/concrete ramp foundation underneath
+  const baseGeo = buildRampPrismGeometry(
+    xs,
+    zIn + 0.01,
+    zOut - 0.015,
+    yIn.map((y) => y - slabT),
+    yOut.map((y) => y - slabT),
+    [subBot, subBot, subBot],
+    [subBot, subBot, subBot],
+    1.8,
+  );
+  lot.add(rampWallBucket, baseGeo, 0, 0, 0);
+
+  // Crisp sloped safety handrail (`手すり`) along deeper hillside plinth ramps
+  if (!isRes && minLy < -0.50) {
+    const xA = xs[diagIdx];
+    const xB = xs[diagIdx + 1];
+    const yA = (yIn[diagIdx] + yOut[diagIdx]) * 0.5;
+    const yB = (yIn[diagIdx + 1] + yOut[diagIdx + 1]) * 0.5;
+    const railZ = zOut - 0.08;
+    const railLen = Math.hypot(xB - xA, yB - yA);
+    const railAng = Math.atan2(yB - yA, xB - xA);
+    const railH = 0.76;
+    const railMat = mats.darkMetal;
+    lot.addBox(railMat, railLen, 0.036, 0.04, (xA + xB) * 0.5, (yA + yB) * 0.5 + railH, railZ, 0, 0, railAng);
+    lot.addBox(railMat, railLen, 0.022, 0.028, (xA + xB) * 0.5, (yA + yB) * 0.5 + railH * 0.52, railZ, 0, 0, railAng);
+    for (const t of [0.06, 0.50, 0.94]) {
+      const px = xA + (xB - xA) * t;
+      const py = yA + (yB - yA) * t;
+      lot.addBox(railMat, 0.036, railH + 0.06, 0.036, px, py + railH * 0.5 - 0.02, railZ);
+    }
+  }
+
+  // 3. Terrace Platform Greenery, Seasonal Flowers & Ground-Standing Low Lights (`基壇の草花と足元灯`)
+  const seed = Math.abs(Math.round(lot.cx * 17 + lot.cz * 31));
+  const downSign = lyR >= lyL ? -1 : 1;
+  const yDeck = 0.023;
+
+  if (isRes) {
+    const xSide = downSign * Math.max(1.2, pw * 0.36);
+    const zEdge = zPlinth - 0.24;
+    addTerracePlanterCluster(lot, mats, xSide, yDeck, zEdge, { style: seed % 2, width: 0.68, seed });
+    addTerraceGroundLight(lot, mats, xSide - downSign * 0.56, yDeck, zEdge + 0.04, {
+      kind: (seed % 2 === 0) ? 0 : 2,
+      haloRadius: 0.72,
+    });
+  } else {
+    const zDeck = zPlinth - 0.26;
+    const xDown = downSign * (pw * 0.5 - 0.58);
+    const xUp = -downSign * (pw * 0.5 - 0.54);
+
+    // Exposed downhill terrace corner: lush planter arrangement + warm ground-standing lantern
+    addTerracePlanterCluster(lot, mats, xDown, yDeck, zDeck, {
+      style: seed % 3,
+      width: 0.86,
+      seed,
+    });
+    addTerraceGroundLight(lot, mats, xDown - downSign * 0.66, yDeck, zDeck + 0.06, {
+      kind: isProm ? (seed % 3) : ((seed + 1) % 3),
+      haloRadius: 0.92,
+    });
+
+    // Uphill storefront jamb: welcoming flower pot + ground footlight beside the entrance apron
+    addTerracePlanterCluster(lot, mats, xUp, yDeck, zDeck - 0.04, {
+      style: (seed + 1) % 2,
+      width: 0.70,
+      seed: seed + 5,
+    });
+    addTerraceGroundLight(lot, mats, xUp + downSign * 0.58, yDeck, zDeck + 0.05, {
+      kind: (seed + 2) % 3,
+      haloRadius: 0.82,
+    });
+
+    // Mid-terrace flower curb box along wider plinths overlooking the diagonal ramp
+    if (pw >= 8.2) {
+      const xMid = downSign * (pw * 0.14);
+      addTerracePlanterCluster(lot, mats, xMid, yDeck, zDeck + 0.03, {
+        style: (seed + 2) % 3,
+        width: 0.92,
+        seed: seed + 11,
+      });
+    }
+
+    // Low bollard marker at the ramp landing shoulder on steeper hillside drops
+    if (minLy < -0.58) {
+      const xShoulder = xs[1];
+      addTerraceGroundLight(lot, mats, xShoulder, 0.015, zIn + (zOut - zIn) * 0.26, {
+        kind: 1,
+        haloRadius: 0.68,
+      });
+    }
   }
 }
 
@@ -2472,7 +2826,7 @@ function addRecessedStorefront(lot, mats, rnd, {
 }
 
 export function buildKonbini(lot, mats, rnd, { w = 13.5, d = 11.5, twoStorey = false, detail = true }) {
-  lot.addBox(mats.asphaltApron, w + 1.4, 0.08, d + 2.0, 0, 0.04, 0.4);
+  lot.addBox(mats.asphaltApron, w - 0.16, 0.06, d + 0.16, 0, 0.03, 0.06);
 
   const isLawson = rnd() < 0.5;
   const bw = w - 1.8;
@@ -2574,7 +2928,7 @@ export function buildMachiyaShop(lot, mats, rnd, { w = 7.4, d = 10.5, detail = t
   const isRamen = rnd() < 0.45;
   const shopKind = isRamen ? 'ramen' : 'izakaya';
   const fasciaPool = isRamen ? mats.fasciasRamen : mats.fasciasIzakaya;
-  const fasciaBucket = fasciaPool[Math.floor(rnd() * fasciaPool.length)];
+  const fasciaBucket = mats.pickFascia ? mats.pickFascia(fasciaPool) : fasciaPool[signSeed % fasciaPool.length];
 
   const h1 = 3.68;
   const h2 = 2.95;
@@ -2664,7 +3018,7 @@ export function buildShotengaiBuilding(lot, mats, rnd, { w = 8.2, d = 11.5, stor
 
   // Hollow 1F exterior shell + recessed ground-floor 3D storefront & furnished interior!
   addHollow1FShell(lot, upperMat, { bw, h1, bd, bz, wallT: 0.20 });
-  const fasciaBucket = shopEntry.fascias[Math.floor(rnd() * shopEntry.fascias.length)];
+  const fasciaBucket = mats.pickFascia ? mats.pickFascia(shopEntry.fascias) : shopEntry.fascias[signSeed % shopEntry.fascias.length];
   const roomDepth = (shopEntry.kind === 'pharmacy' ? 3.8 : 3.4) + (rnd() - 0.5) * 0.6;
   addRecessedStorefront(lot, mats, rnd, {
     bw, h1, frontZ, pierMat: upperMat, shopKind: shopEntry.kind, fasciaBucket, withFascia: true,
@@ -2765,7 +3119,7 @@ export function buildKissatenCorner(lot, mats, rnd, { w = 9.2, d = 10.2, detail 
 
   const wall2F = mats.houseLightWalls[Math.floor(rnd() * mats.houseLightWalls.length)];
   const awning = rnd() < 0.5 ? mats.awningGreen : mats.awningBurgundy;
-  const fasciaBucket = mats.fasciasKissaten[Math.floor(rnd() * mats.fasciasKissaten.length)];
+  const fasciaBucket = mats.pickFascia ? mats.pickFascia(mats.fasciasKissaten) : mats.fasciasKissaten[Math.floor(rnd() * mats.fasciasKissaten.length)];
 
   // Hollow 1F corner shell opening to BOTH front Kissaten bay and +X side corner window!
   addHollow1FShell(lot, mats.houseTileWalls[1], {
@@ -2823,7 +3177,7 @@ export function buildKissatenCorner(lot, mats, rnd, { w = 9.2, d = 10.2, detail 
 }
 
 export function buildNeighborhoodSuper(lot, mats, rnd, { w = 16.5, d = 13.5, detail = true }) {
-  lot.addBox(mats.asphaltApron, w + 1.2, 0.08, d + 2.0, 0, 0.04, 0.5);
+  lot.addBox(mats.asphaltApron, w - 0.16, 0.06, d + 0.16, 0, 0.03, 0.06);
 
   const bw = w - 1.6;
   const bd = d - 3.2;
@@ -2839,7 +3193,7 @@ export function buildNeighborhoodSuper(lot, mats, rnd, { w = 16.5, d = 13.5, det
   lot.add(mats.commUpperLight, box(0.24, h1, 0.42, 0.5, h1), -bw * 0.5 + 0.12, h1 * 0.5, frontZ - 0.21);
   lot.add(mats.commUpperLight, box(0.24, h1, 0.42, 0.5, h1), bw * 0.5 - 0.12, h1 * 0.5, frontZ - 0.21);
 
-  const fasciaBucket = mats.fasciasPharmacy[Math.floor(rnd() * mats.fasciasPharmacy.length)];
+  const fasciaBucket = mats.pickFascia ? mats.pickFascia(mats.fasciasPharmacy) : mats.fasciasPharmacy[Math.floor(rnd() * mats.fasciasPharmacy.length)];
   addRecessedStorefront(lot, mats, rnd, {
     bw: bw - 0.4, h1, frontZ, pierMat: mats.commUpperLight,
     shopKind: 'pharmacy', fasciaBucket, withFascia: false,
@@ -3907,7 +4261,8 @@ export function buildDotonboriImaiSukiya(lot, mats, rnd, { w = 9.8, d = 11.8 }) 
  * 6 Distinct Non-Mascot Upscale Osaka Minami Architectural Building Typologies (`archStyle = 0..5`)!
  */
 export function buildDotonboriFlagship(lot, mats, rnd, {
-  w = 10.4, d = 12.2, storeys = 5, seq = 0, landmark = null, archStyle = 0, fasciaIdx = null, withRooftopCrown = false,
+  w = 10.4, d = 12.2, storeys = 5, seq = 0, landmark = null, archStyle = 0, fasciaIdx = null,
+  withRooftopCrown = false, posterIdx = null, towerIdx = null, sleeveIdx = null,
 }) {
   // Dispatch specialized standalone architectural landmarks directly
   if (landmark === 'shochikuza') {
@@ -4186,13 +4541,14 @@ export function buildDotonboriFlagship(lot, mats, rnd, {
         x: 0, y: h1 + floorH * 0.52, z: frontZ, w: glassW, h: floorH - 0.42,
         frameMat: mats.archGoldTrim, style: 'commercial', preferOffice: false, litProb: 0.95,
       });
-      if (mats.neonRingPoster && upperStoreys >= 3) {
+      const posterMat0 = posterIdx !== null ? mats.podiumPosters?.[posterIdx % mats.podiumPosters.length] : null;
+      if (posterMat0 && upperStoreys >= 3) {
         upperWinStartFloor = 3;
         const nw = Math.min(glassW, 5.4);
         const nh = nw * (288 / 512);
         const ny = h1 + floorH * 2.0;
         lot.addBox(mats.archGoldTrim, nw + 0.18, nh + 0.18, 0.14, 0, ny, frontZ + 0.08);
-        lot.add(mats.neonRingPoster, frontFaceBox(nw, nh, 0.16, 0.005, 0.005), 0, ny, frontZ + 0.10);
+        lot.add(posterMat0, frontFaceBox(nw, nh, 0.16, 0.005, 0.005), 0, ny, frontZ + 0.10);
       }
       // Vertical brushed champagne-brass curtain-wall fins
       const finN = Math.max(3, Math.round(bw / 2.2));
@@ -4229,17 +4585,19 @@ export function buildDotonboriFlagship(lot, mats, rnd, {
       }
     } else if (styleId === 3) {
       // Minami Bright White Cosmetics, Luxury Watch & Tax-Free Department Store!
-      upperWinStartFloor = 2;
+      upperWinStartFloor = 1;
       addWindowAssembly(lot, mats, rnd, {
         x: 0, y: h1 + floorH * 0.50, z: frontZ, w: bw - 1.1, h: 2.25,
         frameMat: mats.silverMetal, style: 'commercial', preferOffice: false, litProb: 0.95,
       });
-      if (mats.cosmePoster) {
+      const posterMat3 = posterIdx !== null ? mats.podiumPosters?.[posterIdx % mats.podiumPosters.length] : null;
+      if (posterMat3) {
+        upperWinStartFloor = 2;
         const ph = Math.min(floorH - 0.45, (bw - 1.0) * (288 / 512));
         const pw = ph * (512 / 288);
         const py = h1 + floorH * 1.50;
         lot.addBox(mats.silverMetal, pw + 0.16, ph + 0.16, 0.16, 0, py, frontZ + 0.09);
-        lot.add(mats.cosmePoster, frontFaceBox(pw, ph, 0.18, 0.005, 0.005), 0, py, frontZ + 0.11);
+        lot.add(posterMat3, frontFaceBox(pw, ph, 0.18, 0.005, 0.005), 0, py, frontZ + 0.11);
       }
     } else {
       // Styles 4 & 5: Charcoal-Granite Teppanyaki Tower or Travertine Plaza with 2F–3F Glazed Dining Bays
@@ -4330,24 +4688,16 @@ export function buildDotonboriFlagship(lot, mats, rnd, {
   const primarySide = seq % 2 === 0 ? 1 : -1;
   if (landmark === 'osaka_ohsho') {
     // Osaka Ohsho already carries its own 4-lantern steel tower rack!
-  } else if (landmark !== null || styleId === 3 || styleId === 4) {
-    if (storeys >= 5 && (seq % 2 === 0 || landmark === 'ebisu_media' || styleId === 3)) {
-      const towerH = Math.min(totalH - h1 - 0.6, 7.6);
-      addStackedSignTower(lot, mats, seq * 3 + styleId, {
-        x: primarySide * (bw * 0.46),
-        yBot: h1 + 0.32,
-        z: frontZ + 0.06,
-        height: towerH,
-      });
-    } else {
-      addSleeveSign(lot, mats, seq * 5 + styleId, {
-        x: primarySide * (bw * 0.45),
-        y: h1 + 1.85,
-        z: frontZ + 0.05,
-      });
-    }
-  } else if (styleId === 5) {
-    addSleeveSign(lot, mats, seq * 7 + 3, {
+  } else if (towerIdx !== null && (landmark !== null || styleId === 3 || styleId === 4)) {
+    const towerH = Math.min(totalH - h1 - 0.4, 7.2);
+    addStackedSignTower(lot, mats, towerIdx, {
+      x: primarySide * (bw * 0.46),
+      yBot: h1 + 0.32,
+      z: frontZ + 0.06,
+      height: towerH,
+    });
+  } else if (sleeveIdx !== null && (landmark !== null || styleId >= 3)) {
+    addSleeveSign(lot, mats, sleeveIdx, {
       x: primarySide * (bw * 0.45),
       y: h1 + 1.85,
       z: frontZ + 0.05,

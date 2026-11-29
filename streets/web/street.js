@@ -67,7 +67,7 @@ import {
   addUtilityPole,
   addShotengaiLamp,
   addShotengaiArch,
-} from './japanese-buildings.js?v=20261128g';
+} from './japanese-buildings.js?v=20261128i';
 import { applyInteriorMapping } from './interior-mapping.js?v=20261127e';
 
 export const STREET = { road: 4.8, walk: 2.3, from: 136, to: 596 };
@@ -552,24 +552,50 @@ function createMaterialLibrary() {
     makeFascia({ bg: '#261b14', fg: '#f5ebd6', text: '居酒屋 八重', sub: '炭火焼・地酒・肴', border: '#5c4128', backlit: false }),
     makeFascia({ bg: '#8c251e', fg: '#fff6e4', text: '旬菜酒場 まる屋', sub: 'おでん・串焼き', border: '#2b221c' }),
     makeFascia({ bg: '#1e2c42', fg: '#f4efe2', text: '炭火焼鳥 とり源', sub: '備長炭使用', border: '#383028' }),
+    makeFascia({ bg: '#34261c', fg: '#f7e6bf', text: '炉端焼 磯舟', sub: '直送鮮魚・日本酒', border: '#6b4f35', backlit: false }),
+    makeFascia({ bg: '#5a1e1b', fg: '#fff5df', text: '鉄板お好み 鶴橋亭', sub: 'ねぎ焼・焼きそば', border: '#2c1f1a' }),
+    makeFascia({ bg: '#1d3830', fg: '#f2ead8', text: 'おばんざい 小春', sub: '季節料理・銘酒', border: '#4d3b28' }),
+    makeFascia({ bg: '#2b2638', fg: '#f5e8c8', text: '串揚げ・酒処 瓢箪', sub: '揚げたて創作串', border: '#5c4c38' }),
   ];
   const fasciasRamen = [
     makeFascia({ bg: '#a32820', fg: '#fff6e0', text: '中華そば 一番軒', sub: '自家製麺・支那そば', border: '#241e1a' }),
     makeFascia({ bg: '#302319', fg: '#f5ecd8', text: '手打蕎麦 薮久', sub: '石臼挽き二八蕎麦', border: '#5e442b', backlit: false }),
+    makeFascia({ bg: '#d49a2a', fg: '#1c1814', text: '濃厚鶏白湯 麺屋湊', sub: '特製つけ麺・餃子', border: '#2b2219' }),
+    makeFascia({ bg: '#1c2636', fg: '#f6efe0', text: '讃岐うどん 瀬戸内庵', sub: '揚げたて天ぷら', border: '#4f3f2c' }),
+    makeFascia({ bg: '#7a221c', fg: '#fff8ec', text: '担々麺・点心 紅蘭', sub: '本格四川料理', border: '#2e211b' }),
+    makeFascia({ bg: '#f2ece0', fg: '#241e1a', text: '更科蕎麦 満月庵', sub: '鴨南蛮・天ざる', border: '#59422c', backlit: false }),
   ];
   const fasciasKissaten = [
     makeFascia({ bg: '#1e362d', fg: '#e8d29c', text: '自家焙煎 珈琲琥珀', sub: 'COFFEE & TOAST', border: '#3b2c20' }),
     makeFascia({ bg: '#b85c28', fg: '#fffaf0', text: '焼きたて 麦の穂パン', sub: 'BAKERY & CAFE', border: '#3d281c' }),
     makeFascia({ bg: '#2c221e', fg: '#f2e4c6', text: '純喫茶 すずらん', sub: 'SINCE 1978', border: '#6e5536' }),
+    makeFascia({ bg: '#243447', fg: '#f5ebd6', text: '洋菓子 パティスリー栞', sub: 'CAKE & TARTE', border: '#6b5842' }),
+    makeFascia({ bg: '#4a3525', fg: '#fff6e5', text: '紅茶専門店 カムパネルラ', sub: 'TEA SALON & SCONE', border: '#7d6245' }),
+    makeFascia({ bg: '#f3ede0', fg: '#2b4236', text: '甘味茶房 みどりや', sub: '抹茶パフェ・あんみつ', border: '#486152' }),
+    makeFascia({ bg: '#6e2b26', fg: '#f7ead2', text: 'ジャズ喫茶 木馬館', sub: 'VINYL & ESPRESSO', border: '#33241e' }),
   ];
   const fasciasPharmacy = [
     makeFascia({ bg: '#186e50', fg: '#ffffff', text: '処方箋 あおば薬局', sub: 'くすり・日用品・調剤', border: '#cfd6d2' }),
     makeFascia({ bg: '#1c568c', fg: '#ffffff', text: 'くらしの店 毎日屋', sub: '青果・精肉・日配品', border: '#d4dadf' }),
+    makeFascia({ bg: '#2e5e36', fg: '#fff8eb', text: '漢方・自然薬 仁生堂', sub: '健康相談・処方調剤', border: '#594a36' }),
+    makeFascia({ bg: '#b84830', fg: '#ffffff', text: 'フラワーショップ 花音', sub: '生花・鉢物・ブーケ', border: '#ded8ce' }),
+    makeFascia({ bg: '#1f446e', fg: '#f7f4ec', text: '白百合クリーニング', sub: 'しみ抜き・当日仕上', border: '#c8d2dc' }),
+    makeFascia({ bg: '#4a3f35', fg: '#f7efe0', text: '鮮魚・惣菜 魚辰商店', sub: '朝獲れ地魚・刺身', border: '#75624e' }),
   ];
   const fasciasBookstore = [
     makeFascia({ bg: '#233042', fg: '#efe6d2', text: '古書・文具 松栄堂', sub: 'BOOKS & STATIONERY', border: '#4a3d2e' }),
     makeFascia({ bg: '#384534', fg: '#f5efe0', text: '本と雑貨 すずらん堂', sub: '新刊・文庫・万年筆', border: '#2b2824' }),
+    makeFascia({ bg: '#4f2822', fg: '#f6ecda', text: '画材・額縁 彩雲堂', sub: 'ART SUPPLY & GALLERY', border: '#38251e' }),
+    makeFascia({ bg: '#1e242b', fg: '#e8d39e', text: '時計・眼鏡 精工舎', sub: 'WATCH & OPTICAL', border: '#5c503e' }),
+    makeFascia({ bg: '#2d4440', fg: '#f5efe2', text: 'レコード＆古本 風待舎', sub: 'USED RECORDS & BOOKS', border: '#4d4132' }),
+    makeFascia({ bg: '#eae2d3', fg: '#24201c', text: '生活器・陶器 暮らしの器', sub: 'CERAMICS & CRAFT', border: '#5c4b3b', backlit: false }),
   ];
+  const _fasciaPoolSeq = new WeakMap();
+  const pickFascia = (pool) => {
+    const cur = _fasciaPoolSeq.get(pool) ?? 0;
+    _fasciaPoolSeq.set(pool, cur + 1);
+    return pool[cur % pool.length];
+  };
   const fasciasAll = [
     ...fasciasIzakaya,
     ...fasciasRamen,
@@ -635,6 +661,22 @@ function createMaterialLibrary() {
     { bg: '#f0ece4', fg: '#1d324a', text: '理容室', sub: 'BARBER' },
     { bg: '#3b4a38', fg: '#f5efe2', text: '和菓子司', sub: '茶房・甘味' },
     { bg: '#283340', fg: '#f2e8cf', text: '不動産', sub: '賃貸・売買' },
+    { bg: '#5e2338', fg: '#fff5e6', text: '洋菓子店', sub: 'PATISSERIE' },
+    { bg: '#1a3b34', fg: '#e8d39a', text: '宇治銘茶', sub: '日本茶専門' },
+    { bg: '#f5efe2', fg: '#263829', text: '生花・鉢物', sub: 'FLOWER' },
+    { bg: '#30261e', fg: '#f5e4c3', text: '写真館', sub: 'STUDIO' },
+    { bg: '#85291e', fg: '#fff6e0', text: '鰻・蒲焼', sub: '炭火活鰻' },
+    { bg: '#1f2b3d', fg: '#f2dfad', text: '時計宝石', sub: 'WATCHES' },
+    { bg: '#c96a24', fg: '#fffaf0', text: '洋食グリル', sub: 'オムライス' },
+    { bg: '#254d6b', fg: '#ffffff', text: '眼科医院', sub: 'コンタクト' },
+    { bg: '#3a2d44', fg: '#f6ebd8', text: '呉服・着物', sub: '染織工芸' },
+    { bg: '#ece4d4', fg: '#5a281e', text: '落花生・豆', sub: '煎りたて' },
+    { bg: '#1c3f2b', fg: '#fff7e6', text: '漢方薬局', sub: '煎じ薬・鍼灸' },
+    { bg: '#731e22', fg: '#f7e5be', text: 'ワイン酒場', sub: 'BISTRO' },
+    { bg: '#23272e', fg: '#f0c76e', text: 'ジャズ茶房', sub: 'COFFEE&BAR' },
+    { bg: '#d99b26', fg: '#1e1915', text: 'とんかつ', sub: '黒豚ロース' },
+    { bg: '#2d4059', fg: '#f5f2eb', text: '文具・万年筆', sub: '画材・紙' },
+    { bg: '#4d3627', fg: '#fff4de', text: '陶器・漆器', sub: '和の暮らし' },
   ];
   const sleeveSigns = signConfigs.map((cfg, i) => {
     const set = createSleeveSignTextureSet(cfg);
@@ -917,6 +959,29 @@ function createMaterialLibrary() {
     { style: 'ivory_sumi', text: '北極星 洋食本店', badge: '老舗', sub: 'HOKKYOKUSEI · 大正オムライス', seal: '洋食' },
     { style: 'kabuki_theatre', text: 'すずらん松竹座', sub: 'SUZURAN SHOCHIKUZA · 歌舞伎・演劇殿堂' },
     { style: 'modern_minimal', bgHex: '#f6f0e2', accent: '#6b4e2e', text: 'うどん 粋家 今井', sub: 'UDON SUKIYA IMAI · 創業昭和二十一年' },
+    // Additional unique hillside Shotengai flagship fascias (indices 18..39 — zero duplicates!)
+    { style: 'modern_minimal', bgHex: '#182430', accent: '#d8b46a', text: '銀座 時計サロン 天賞堂', sub: 'FINE WATCHES & HOROLOGY' },
+    { style: 'ivory_sumi', text: '炭火鰻 菊川総本店', badge: '老舗', sub: 'UNAGI KIKUKAWA · 備長炭活鰻', seal: '菊川' },
+    { style: 'modern_minimal', bgHex: '#2b1d24', accent: '#e6c28b', text: 'PÂTISSERIE CÔTE COLLINE', sub: 'SALON DE THÉ & CHOCOLATIER' },
+    { style: 'lacquer_gold', text: '黒豚とんかつ かつ源', sub: 'KATSUGEN · 薩摩黒豚ロース膳', seal: 'かつ' },
+    { style: 'modern_minimal', bgHex: '#f3efe6', accent: '#234a3c', text: '山手書林 ＆ ギャラリー', sub: 'ART BOOKS · PRINTS · STATIONERY' },
+    { style: 'crimson_gold', text: '和牛焼肉 叙々苑 別館', sub: 'SUMIBI YAKINIKU · 特選黒毛和牛', seal: '叙々' },
+    { style: 'modern_minimal', bgHex: '#1d2d27', accent: '#c9a968', text: '京呉服・染織 千總庵', sub: 'KIMONO & KYOTO TEXTILE ATELIER' },
+    { style: 'ivory_sumi', text: '天ぷら・旬彩 天政', badge: '名代', sub: 'TEMPURA TENMASA · 揚げたて江戸前', seal: '天政' },
+    { style: 'modern_minimal', bgHex: '#141923', accent: '#8cb4e8', text: 'HILLSIDE CAMERA & OPTICS', sub: 'CLASSIC LEICA · FILM · LENSES' },
+    { style: 'lacquer_gold', text: '京懐石・湯豆腐 南禅茶寮', sub: 'KYOTO KAISEKI · 四季の懐石料理', seal: '南禅' },
+    { style: 'modern_minimal', bgHex: '#f6f1e7', accent: '#9e2e24', text: '神戸ベーカリー 風見鶏', sub: 'ARTISAN BOULANGERIE & CAFE' },
+    { style: 'chibo_neon', text: '鉄板ビストロ 琥珀亭', sub: 'TEPPAN STEAK & NATURAL WINE', seal: '琥珀' },
+    { style: 'ivory_sumi', text: '御菓子司 鶴屋吉信', badge: '菓匠', sub: 'KYOTO WAGASHI · 季節の上生菓子', seal: '鶴屋' },
+    { style: 'modern_minimal', bgHex: '#231c18', accent: '#d9a85b', text: 'ROASTERY & JAZZ 坂の上珈琲', sub: 'SINGLE ORIGIN · LISTENING ROOM' },
+    { style: 'crimson_gold', text: '海鮮炉端 漁火丸', sub: 'ISARIBI-MARU · 活貝・浜焼き', seal: '漁火' },
+    { style: 'modern_minimal', bgHex: '#e9eef2', accent: '#1e3c68', text: 'SUZURAN PHARMACY & HERBS', sub: 'DISPENSING · SKINCARE · KAMPO' },
+    { style: 'lacquer_gold', text: '老舗 すき焼 しゃぶ禅', sub: 'SHABU-ZEN · 霜降り和牛鍋', seal: '禅' },
+    { style: 'modern_minimal', bgHex: '#1e241e', accent: '#c5d19b', text: 'BOTANICA 花と器の店', sub: 'FLORIST · BONSAI · CERAMICS' },
+    { style: 'ivory_sumi', text: '手打十割蕎麦 霧下庵', badge: '石臼', sub: 'JŪWARI SOBA · 鴨せいろ・地酒', seal: '霧下' },
+    { style: 'modern_minimal', bgHex: '#282030', accent: '#e0b870', text: 'MAISON DU PARFUM 薫風', sub: 'FRAGRANCE · INCENSE · APOTHECARY' },
+    { style: 'crimson_gold', text: '博多水炊き・もつ鍋 華味鳥', sub: 'HAKATA MIZUTAKI · 九州郷土料理', seal: '華味' },
+    { style: 'modern_minimal', bgHex: '#f4ece0', accent: '#3d2b1f', text: '老舗鞄・革工芸 土屋工房', sub: 'HANDCRAFTED LEATHER & TRAVEL' },
   ];
   const dotonboriFascias = dotonboriFasciaDefs.map((cfg, i) => {
     const set = createDotonboriFasciaSet(cfg);
@@ -932,6 +997,46 @@ function createMaterialLibrary() {
   const imaiFascia = dotonboriFascias[17];
 
   const towerSignDefs = [
+    [
+      { bg: '#1e362d', fg: '#f5e8c8', accent: '#d8b25c', text: '宇治銘茶', sub: '茶寮' },
+      { bg: '#f6f0e2', fg: '#23382c', accent: '#9e2820', text: '抹茶甘味', sub: '和菓子' },
+      { bg: '#2c221c', fg: '#f2dfb0', accent: '#d8b25c', text: '2F 茶房席', sub: '静寂' },
+    ],
+    [
+      { bg: '#182436', fg: '#f5e2a8', accent: '#d4ac54', text: '時計・眼鏡', sub: '天賞堂' },
+      { bg: '#f4efe4', fg: '#182436', accent: '#b8281e', text: '精密修理工房', sub: '3F' },
+      { bg: '#2b3a4a', fg: '#ffffff', accent: '#8cb4e8', text: '光学カメラ', sub: '2F' },
+    ],
+    [
+      { bg: '#6e1e1a', fg: '#fff6e4', accent: '#f0c456', text: '炭火活鰻', sub: '菊川' },
+      { bg: '#f7f1e3', fg: '#241c18', accent: '#6e1e1a', text: 'ひつまぶし', sub: '名代' },
+      { bg: '#231d1a', fg: '#f5dca0', accent: '#d9a84e', text: 'お座敷個室', sub: '予約可' },
+    ],
+    [
+      { bg: '#26384a', fg: '#f6efe0', accent: '#e0b868', text: '山手書林', sub: 'BOOKS' },
+      { bg: '#efe8d8', fg: '#222830', accent: '#2e5c48', text: '万年筆・画材', sub: '2F' },
+      { bg: '#382a22', fg: '#f5e6cc', accent: '#c99b4e', text: 'ギャラリー喫茶', sub: '3F' },
+    ],
+    [
+      { bg: '#2e1d26', fg: '#fff4e6', accent: '#e8be7b', text: '洋菓子館', sub: 'CAKE' },
+      { bg: '#f5ede2', fg: '#3b232c', accent: '#b83b48', text: '焼きたてタルト', sub: '1F' },
+      { bg: '#1e2d29', fg: '#f2e4c6', accent: '#d4af62', text: 'サロン・ド・テ', sub: '2F' },
+    ],
+    [
+      { bg: '#241b17', fg: '#f5d88c', accent: '#d44820', text: '黒豚とんかつ', sub: 'かつ源' },
+      { bg: '#b83c1c', fg: '#fff8ec', accent: '#f5d88c', text: '厚切ロース膳', sub: '名物' },
+      { bg: '#f3ebd9', fg: '#241b17', accent: '#241b17', text: 'お持ち帰り弁当', sub: '1F' },
+    ],
+    [
+      { bg: '#1c3b30', fg: '#fff8ec', accent: '#d8be74', text: '漢方・調剤', sub: '薬局' },
+      { bg: '#f2f5f3', fg: '#184a38', accent: '#267858', text: '処方箋受付', sub: '全科' },
+      { bg: '#2a4a68', fg: '#ffffff', accent: '#a8d4f0', text: '自然派コスメ', sub: '2F' },
+    ],
+    [
+      { bg: '#1c1f28', fg: '#f0c874', accent: '#c95238', text: 'JAZZ & BAR', sub: '坂の上' },
+      { bg: '#8a2b22', fg: '#fff5e2', accent: '#f0c874', text: '自家焙煎珈琲', sub: '昼営業' },
+      { bg: '#eae2d2', fg: '#1c1f28', accent: '#8a2b22', text: 'クラフトジン', sub: '夜営業' },
+    ],
     [
       { bg: '#186b42', fg: '#fff8e8', accent: '#f2c955', text: '元祖串かつ', sub: '名代' },
       { bg: '#f0be37', fg: '#181410', accent: '#9e1c14', text: '24時間\n営業', sub: '年中無休', horizontal: true },
@@ -1167,6 +1272,43 @@ function createMaterialLibrary() {
     vendWhite: std('vend_white', { color: 0xe6e3dc, roughness: 0.42, metalness: 0.16 }),
     vendFace: std('vend_face', { color: 0xdff2ff, emissive: 0xd4ecff, emissiveIntensity: 1.2, roughness: 0.28 }),
     ceramicPot: std('ceramic_pot', { color: 0x6e402b, roughness: 0.52, metalness: 0.08 }),
+    ceramicGlaze: std('ceramic_glaze', { color: 0x28495c, roughness: 0.26, metalness: 0.14 }),
+    flowerSakuraPink: std('flower_sakura_pink', { color: 0xe86b7e, roughness: 0.72 }),
+    flowerMarigold: std('flower_marigold', { color: 0xf0ad32, roughness: 0.72 }),
+    flowerHydrangea: std('flower_hydrangea', { color: 0x7b86de, roughness: 0.72 }),
+    flowerWhite: std('flower_white', { color: 0xf6f2e8, roughness: 0.70 }),
+    flowers: null,
+    terraceLampGlow: std('terrace_lamp_glow', {
+      color: 0xfff3dc,
+      emissive: 0xffbe66,
+      emissiveIntensity: 0.22,
+      roughness: 0.28,
+    }),
+    terraceHalo: new Bucket((() => {
+      const c = document.createElement('canvas');
+      c.width = 64;
+      c.height = 64;
+      const g = c.getContext('2d');
+      const grad = g.createRadialGradient(32, 32, 2, 32, 32, 31);
+      grad.addColorStop(0.0, 'rgba(255, 204, 122, 0.95)');
+      grad.addColorStop(0.42, 'rgba(255, 178, 84, 0.42)');
+      grad.addColorStop(1.0, 'rgba(255, 156, 60, 0.0)');
+      g.fillStyle = grad;
+      g.fillRect(0, 0, 64, 64);
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      return new THREE.MeshBasicMaterial({
+        name: 'terrace_halo',
+        map: tex,
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -3,
+      });
+    })()),
+    pickFascia,
     trunk,
     hedge,
     foliageFresh,
@@ -1459,26 +1601,30 @@ function addResidentialLaneEW(mats, z, x0, x1) {
 // ------------------------------------------------------------------ urban block fillers
 
 let _globalSignSeq = 0;
+let _promExtraFasciaCursor = 0;
+let _promTowerSignCursor = 0;
 
 function resolvePromenadeSlot(sideKey, blockIdx, lotInBlock, atCorner) {
   const key = `${sideKey}:${blockIdx}:${lotInBlock}`;
+  // Every flagship building on the entire Shotengai receives its own unique fasciaIdx,
+  // at most ONE occurrence of each wall posterIdx, and non-repeating vertical towerSigns!
   const UNIQUE_SLOTS = {
     // Block 4 (z = 534..590): Hilltop Promenade Approach & `street` camera foreground
     'west:4:0': { kind: 'kissaten', w: 9.6 },
     'west:4:1': { kind: 'flagship', archStyle: 1, storeys: 4, w: 10.6, fasciaIdx: 12 },
     'west:4:2': { kind: 'shotengai', storeys: 3, w: 8.4 },
-    'west:4:3': { kind: 'flagship', archStyle: 5, storeys: 4, w: 10.2, fasciaIdx: 6 },
-    'east:4:0': { kind: 'flagship', archStyle: 0, storeys: 4, w: 10.8, fasciaIdx: 11 },
+    'west:4:3': { kind: 'flagship', archStyle: 5, storeys: 4, w: 10.2, fasciaIdx: 19 },
+    'east:4:0': { kind: 'flagship', archStyle: 0, storeys: 4, w: 10.8, fasciaIdx: 18 },
     'east:4:1': { kind: 'machiya', w: 7.8 },
     'east:4:2': { kind: 'shotengai', storeys: 3, w: 8.6 },
     'east:4:3': { kind: 'flagship', archStyle: 2, storeys: 4, w: 10.2, fasciaIdx: 13 },
 
     // Block 3 (z = 444..518): Upper Hillside Curve framed inside z = 514 Grand Arch!
-    'west:3:0': { kind: 'flagship', archStyle: 3, storeys: 4, w: 10.4, fasciaIdx: 14 },
+    'west:3:0': { kind: 'flagship', archStyle: 3, storeys: 4, w: 10.4, fasciaIdx: 14, posterIdx: 5 },
     'west:3:1': { kind: 'machiya', w: 7.6 },
     'west:3:2': { kind: 'flagship', landmark: 'teppan_shrine', storeys: 4, w: 10.2 },
     'west:3:3': { kind: 'shotengai', storeys: 3, w: 8.4 },
-    'west:3:4': { kind: 'flagship', archStyle: 2, storeys: 4, w: 9.6, fasciaIdx: 13 },
+    'west:3:4': { kind: 'flagship', archStyle: 2, storeys: 4, w: 9.6, fasciaIdx: 20 },
     'west:3:5': { kind: 'flagship', landmark: 'ebisu_media', storeys: 5, w: 12.2, crown: 3 },
     'east:3:0': { kind: 'kissaten', w: 9.4 },
     'east:3:1': { kind: 'flagship', archStyle: 4, storeys: 4, w: 10.2, fasciaIdx: 5 },
@@ -1489,20 +1635,20 @@ function resolvePromenadeSlot(sideKey, blockIdx, lotInBlock, atCorner) {
 
     // Block 2 (z = 332..428): Mid-Hillside S-Bend Culinary & Lantern Colonnade Heart
     'west:2:0': { kind: 'kissaten', w: 9.4 },
-    'west:2:1': { kind: 'flagship', archStyle: 2, storeys: 4, w: 9.8, fasciaIdx: 13 },
+    'west:2:1': { kind: 'flagship', archStyle: 2, storeys: 4, w: 9.8, fasciaIdx: 27 },
     'west:2:2': { kind: 'flagship', landmark: 'genroku_sushi', storeys: 3, w: 9.8 },
     'west:2:3': { kind: 'shotengai', storeys: 3, w: 8.2 },
     'west:2:4': { kind: 'flagship', landmark: 'osaka_ohsho', storeys: 4, w: 10.6 },
-    'west:2:5': { kind: 'flagship', archStyle: 1, storeys: 4, w: 10.0, fasciaIdx: 15 },
+    'west:2:5': { kind: 'flagship', archStyle: 1, storeys: 4, w: 10.0, fasciaIdx: 30 },
     'west:2:6': { kind: 'machiya', w: 7.6 },
-    'west:2:7': { kind: 'flagship', archStyle: 5, storeys: 4, w: 10.4, fasciaIdx: 6, crown: 0 },
-    'east:2:0': { kind: 'flagship', archStyle: 4, storeys: 4, w: 10.6, fasciaIdx: 3, crown: 2 },
+    'west:2:7': { kind: 'flagship', archStyle: 5, storeys: 5, w: 10.4, fasciaIdx: 6, crown: 0 },
+    'east:2:0': { kind: 'flagship', archStyle: 4, storeys: 5, w: 10.6, fasciaIdx: 3, crown: 2 },
     'east:2:1': { kind: 'machiya', w: 7.8 },
     'east:2:2': { kind: 'flagship', landmark: 'kinryu_dragon', storeys: 3, w: 10.6 },
-    'east:2:3': { kind: 'flagship', archStyle: 0, storeys: 4, w: 10.2, fasciaIdx: 11 },
+    'east:2:3': { kind: 'flagship', archStyle: 0, storeys: 4, w: 10.2, fasciaIdx: 11, posterIdx: 4 },
     'east:2:4': { kind: 'flagship', landmark: 'imai', storeys: 3, w: 9.8 },
     'east:2:5': { kind: 'flagship', landmark: 'kani_doraku', storeys: 4, w: 10.8 },
-    'east:2:6': { kind: 'flagship', archStyle: 3, storeys: 4, w: 10.4, fasciaIdx: 14 },
+    'east:2:6': { kind: 'flagship', archStyle: 3, storeys: 4, w: 10.4, fasciaIdx: 33 },
     'east:2:7': { kind: 'shotengai', storeys: 3, w: 8.6 },
 
     // Block 1 (z = 240..316): Lower-Hill Curve Sweeping Toward The Stack
@@ -1515,16 +1661,20 @@ function resolvePromenadeSlot(sideKey, blockIdx, lotInBlock, atCorner) {
   if (atCorner && mixHash % 3 === 0) return { kind: 'kissaten', w: 9.4 };
   if (mixHash === 1) return { kind: 'machiya', w: 7.6 };
   if (mixHash === 3 || mixHash === 7) return { kind: 'shotengai', storeys: mixHash === 3 ? 3 : 4, w: 8.6 };
+
+  // Pool of 18 unused flagship fascia indices for lower/outer blocks — walked sequentially without repeats!
+  const extraPool = [21, 22, 23, 24, 25, 26, 28, 29, 31, 32, 34, 35, 36, 37, 38, 39];
+  const pickedFascia = extraPool[_promExtraFasciaCursor % extraPool.length];
+  _promExtraFasciaCursor += 1;
   const archStyle = (blockIdx * 2 + lotInBlock + (sideKey === 'east' ? 3 : 0)) % 6;
   const storeys = [4, 3, 4, 4, 4, 4][archStyle];
-  const fasciaMap = [11, 12, 13, 14, 6, 15];
   return {
     kind: 'flagship',
     archStyle,
     storeys,
     w: 9.8 + (lotInBlock % 3) * 0.6,
-    fasciaIdx: fasciaMap[archStyle],
-    crown: (atCorner && storeys >= 5) ? ((blockIdx + lotInBlock) % 5) : null,
+    fasciaIdx: pickedFascia,
+    crown: null,
   };
 }
 
@@ -1619,6 +1769,11 @@ function populateCommercialStrip(mats, rnd, {
     let lotYaw = yaw;
     let lotBaseY = 0;
     let curveStepAdvance = 0;
+    let walkYL;
+    let walkYR;
+    let rampDepth = 0;
+    let plinthStyle = 'commercial';
+    const hw = (lotW - 0.22) * 0.5;
 
     if (mode === 'dotonbori') {
       const sideSign = sideKey === 'east' ? 1 : -1;
@@ -1631,10 +1786,11 @@ function populateCommercialStrip(mats, rnd, {
       cx = roadX + sideSign * offsetAbs * cosR;
       cz = mid - sideSign * offsetAbs * sinR;
       lotYaw = (sideSign < 0 ? Math.PI * 0.5 : -Math.PI * 0.5) + roadYaw;
-      const frontWalkX = roadX + sideSign * FRONT * cosR;
-      const frontWalkZ = mid - sideSign * FRONT * sinR;
-      lotBaseY = terrainHeightAt(frontWalkX, frontWalkZ) + 0.18;
-      // Slight inner-curve breathing room so adjacent pitched eaves never clip on concave bends
+      walkYL = samplePromenadeCenter(mid - sideSign * hw).y + 0.20;
+      walkYR = samplePromenadeCenter(mid + sideSign * hw).y + 0.20;
+      lotBaseY = Math.max(walkYL, walkYR) + 0.26;
+      rampDepth = 1.18;
+      plinthStyle = 'promenade';
       if (sideSign * curv > 0) {
         curveStepAdvance = lotW * Math.min(0.10, Math.abs(curv) * (offsetAbs + 3.0));
       }
@@ -1646,22 +1802,36 @@ function populateCommercialStrip(mats, rnd, {
       cx = roadX + sideSign * offsetAbs * Math.cos(roadYaw);
       cz = mid - sideSign * offsetAbs * Math.sin(roadYaw);
       lotYaw = (sideSign < 0 ? Math.PI * 0.5 : -Math.PI * 0.5) + roadYaw;
-      lotBaseY = cz > HILL.toeZ ? terrainHeightAt(roadX + sideSign * 6.0, cz) + 0.16 : 0;
+      if (cz > HILL.toeZ) {
+        const cosL = Math.cos(lotYaw);
+        const sinL = Math.sin(lotYaw);
+        const zToe = depth * 0.5 + 0.20 + 1.12;
+        walkYL = terrainHeightAt(cx - hw * cosL + zToe * sinL, cz + hw * sinL + zToe * cosL) + 0.20;
+        walkYR = terrainHeightAt(cx + hw * cosL + zToe * sinL, cz - hw * sinL + zToe * cosL) + 0.20;
+        lotBaseY = Math.max(walkYL, walkYR) + 0.24;
+        rampDepth = 1.12;
+      }
     } else {
       cx = axis === 'z' ? fixedCoord : mid;
       cz = axis === 'z' ? mid : fixedCoord;
       if (cz > HILL.toeZ) {
-        // Keep E-W commercial strips clear of the winding Shotengai & curving secondary N-S avenues!
-        if (Math.abs(cx - promenadeCenterX(cz)) < 22.0) {
+        if (Math.abs(cx - promenadeCenterX(cz)) < 23.2) {
           cursor += lotW + 0.4;
           continue;
         }
-        if ([182, -182, 460, -460].some((ax) => Math.abs(cx - secondaryAvenueX(ax, cz)) < 19.5)) {
+        if ([182, -182, 460, -460].some((ax) => Math.abs(cx - secondaryAvenueX(ax, cz)) < 20.8)) {
           cursor += lotW + 0.4;
           continue;
         }
-        const frontZ = cz + Math.cos(yaw) * (depth * 0.5);
-        lotBaseY = terrainHeightAt(cx, frontZ) + 0.16;
+        const cosL = Math.cos(lotYaw);
+        const sinL = Math.sin(lotYaw);
+        const zToe = depth * 0.5 + 0.20 + 1.12;
+        walkYL = terrainHeightAt(cx - hw * cosL + zToe * sinL, cz + hw * sinL + zToe * cosL) + 0.19;
+        walkYR = terrainHeightAt(cx + hw * cosL + zToe * sinL, cz - hw * sinL + zToe * cosL) + 0.19;
+        const backZ = cz - cosL * (depth * 0.5);
+        const backY = Math.max(terrainHeightAt(cx - hw, backZ), terrainHeightAt(cx + hw, backZ));
+        lotBaseY = Math.max(walkYL, walkYR, backY - 0.55) + 0.24;
+        rampDepth = 1.12;
       }
     }
 
@@ -1671,25 +1841,38 @@ function populateCommercialStrip(mats, rnd, {
         addHillsideRetainingBase(lot, mats, {
           w: lotW - 0.22,
           d: depth,
-          depthDown: 3.4,
-          style: 'commercial',
+          depthDown: 4.2,
+          style: plinthStyle,
           bz: -0.10,
+          walkYL,
+          walkYR,
+          rampDepth,
         });
       }
-      _globalSignSeq = (_globalSignSeq + 5) % mats.sleeveSigns.length;
+      _globalSignSeq = (_globalSignSeq + 1) % mats.sleeveSigns.length;
       const signSeed = _globalSignSeq;
 
       if (builderType === 'flagship') {
         const crownIdx = slotSpec?.crown ?? null;
+        const stCount = slotSpec?.storeys ?? 4;
+        const aStyle = slotSpec?.archStyle ?? 0;
+        const hasTower = (slotSpec?.landmark && slotSpec.landmark !== 'osaka_ohsho' && stCount >= 4)
+          || ((aStyle === 3 || aStyle === 4) && (stripSeq % 3 === 0));
+        const assignedTowerIdx = hasTower ? (_promTowerSignCursor++) : null;
+        const assignedSleeveIdx = (!hasTower && (slotSpec?.landmark || aStyle >= 3) && (stripSeq % 2 === 1))
+          ? ((_globalSignSeq = (_globalSignSeq + 1) % mats.sleeveSigns.length)) : null;
         buildDotonboriFlagship(lot, mats, rnd, {
           w: lotW - 0.18,
           d: depth,
-          storeys: slotSpec?.storeys ?? 4,
+          storeys: stCount,
           seq: crownIdx !== null ? crownIdx : stripSeq,
           landmark: slotSpec?.landmark ?? null,
-          archStyle: slotSpec?.archStyle ?? 0,
+          archStyle: aStyle,
           fasciaIdx: slotSpec?.fasciaIdx ?? null,
           withRooftopCrown: crownIdx !== null,
+          posterIdx: slotSpec?.posterIdx ?? null,
+          towerIdx: assignedTowerIdx,
+          sleeveIdx: assignedSleeveIdx,
         });
         stripSeq += 1;
       } else if (builderType === 'konbini') {
@@ -1718,7 +1901,7 @@ function populateCommercialStrip(mats, rnd, {
           tall: true,
         });
         if (rnd() < 0.68) {
-          _globalSignSeq = (_globalSignSeq + 3) % mats.sleeveSigns.length;
+          _globalSignSeq = (_globalSignSeq + 1) % mats.sleeveSigns.length;
           addSleeveSign(lot, mats, _globalSignSeq, { x: lotW * 0.38, y: 4.45, z: frontZ - 0.1 });
         }
       }
@@ -1737,13 +1920,13 @@ function clampResidentialSpanAtZ(x0, x1, z) {
   let a = x0;
   let b = x1;
   const promX = promenadeCenterX(z);
-  const promClear = 21.5;
+  const promClear = 23.0;
   if (b > promX - promClear && a < promX) b = Math.min(b, promX - promClear);
   if (a < promX + promClear && b > promX) a = Math.max(a, promX + promClear);
 
   for (const baseAx of [-460, -182, 182, 460]) {
     const sx = secondaryAvenueX(baseAx, z);
-    const clear = z < 524 || Math.abs(baseAx) < 250 ? 19.5 : 8.0;
+    const clear = z < 524 || Math.abs(baseAx) < 250 ? 20.8 : 8.0;
     if (b > sx - clear && a < sx) b = Math.min(b, sx - clear);
     if (a < sx + clear && b > sx) a = Math.max(a, sx + clear);
   }
@@ -1753,9 +1936,16 @@ function clampResidentialSpanAtZ(x0, x1, z) {
 function placeTerracedIkkodate(mats, rnd, cx, cz, yaw, lotW, lotD, laneZ) {
   let baseY = 0;
   let retainDepth = 0;
+  let walkYL;
+  let walkYR;
   if (cz > HILL.toeZ) {
-    const hw = lotW * 0.5;
+    const hw = (lotW - 0.18) * 0.5;
     const hd = lotD * 0.5;
+    const cosL = Math.cos(yaw);
+    const sinL = Math.sin(yaw);
+    const zToe = hd - 0.06 + 0.80;
+    walkYL = terrainHeightAt(cx - hw * cosL + zToe * sinL, cz + hw * sinL + zToe * cosL) + 0.07;
+    walkYR = terrainHeightAt(cx + hw * cosL + zToe * sinL, cz - hw * sinL + zToe * cosL) + 0.07;
     const yCorners = [
       terrainHeightAt(cx - hw, cz - hd),
       terrainHeightAt(cx + hw, cz - hd),
@@ -1764,9 +1954,8 @@ function placeTerracedIkkodate(mats, rnd, cx, cz, yaw, lotW, lotD, laneZ) {
     ];
     const minY = Math.min(...yCorners);
     const maxY = Math.max(...yCorners);
-    const laneY = terrainHeightAt(cx, laneZ);
-    baseY = Math.max(laneY + 0.12, maxY - 0.30);
-    retainDepth = Math.max(1.25, baseY - minY + 0.85);
+    baseY = Math.max(walkYL + 0.28, walkYR + 0.28, maxY - 0.22);
+    retainDepth = Math.max(1.45, baseY - minY + 1.05);
   }
 
   const dist = Math.hypot(cx, cz - 310);
@@ -1778,6 +1967,9 @@ function placeTerracedIkkodate(mats, rnd, cx, cz, yaw, lotW, lotD, laneZ) {
       d: lotD,
       depthDown: retainDepth,
       style: 'residential',
+      walkYL,
+      walkYR,
+      rampDepth: Math.abs(cz - laneZ) > 1.0 ? 0.80 : 0,
     });
   }
   buildRandomIkkodate(lot, mats, rnd, { lotW, lotD, tier });
@@ -1821,10 +2013,10 @@ function populateIkkodateBlock(mats, rnd, { x0, x1, z0, z1, lampSpots = null }) 
         }
       }
 
-      const lotD = Math.min(13.2, (stripDepth - 4.8) * 0.5);
+      const lotD = Math.min(12.8, (stripDepth - 5.5) * 0.5);
       const rows = [
-        { cz: laneZ - 2.4 - lotD * 0.5, yaw: 0 },
-        { cz: laneZ + 2.4 + lotD * 0.5, yaw: Math.PI },
+        { cz: laneZ - 2.75 - lotD * 0.5, yaw: 0 },
+        { cz: laneZ + 2.75 + lotD * 0.5, yaw: Math.PI },
       ];
 
       let innerPoleIdx = 0;
@@ -1869,7 +2061,10 @@ function populateIkkodateBlock(mats, rnd, { x0, x1, z0, z1, lampSpots = null }) 
 export function buildStreet(scene, { carMode = 'instanced' } = {}) {
   const rnd = mulberry32(0x5a7c19);
   _globalSignSeq = 0;
+  _promExtraFasciaCursor = 0;
+  _promTowerSignCursor = 0;
   const mats = createMaterialLibrary();
+  mats.flowers = [mats.flowerSakuraPink, mats.flowerMarigold, mats.flowerHydrangea, mats.flowerWhite];
   const lampSpots = [
     { x: 0, y: 6.5, z: 134, groundY: 0.12, radius: 28 },
     { x: -42, y: 6.0, z: 72, groundY: 0.12, radius: 28 },
@@ -1934,7 +2129,7 @@ export function buildStreet(scene, { carMode = 'instanced' } = {}) {
   // Main Winding Hillside Shotengai Promenade (curved herringbone granite stone pavers & undergrounded utilities!)
   addCurvedNorthSouthAvenue(mats, samplePromenadeCenter, STREET.from, STREET.to + 6, {
     roadHalf: STREET.road,
-    walkW: 2.42,
+    walkW: 2.75,
     tactile: true,
     withDrainGrates: true,
     promenade: true,
@@ -1950,7 +2145,7 @@ export function buildStreet(scene, { carMode = 'instanced' } = {}) {
       598,
       {
         roadHalf: 4.4,
-        walkW: 1.8,
+        walkW: 2.05,
         tactile: Math.abs(ax) === 182,
         withDrainGrates: false,
         promenade: false,
@@ -1960,7 +2155,7 @@ export function buildStreet(scene, { carMode = 'instanced' } = {}) {
   }
 
   for (const az of [...ewCrossZs, ...northEwZs]) {
-    addEastWestAvenue(mats, az, -604, 604, 4.2, 1.8, nsAvenueXs);
+    addEastWestAvenue(mats, az, -604, 604, 4.2, 2.05, nsAvenueXs);
   }
 
   for (const cz of ewCrossZs) {
@@ -2028,7 +2223,7 @@ export function buildStreet(scene, { carMode = 'instanced' } = {}) {
   }
 
   // 4. HILLSIDE SHOTENGAI FLAGSHIP PROMENADE & COMMERCIAL DISTRICTS
-  const mainFrontX = FRONT + 5.85;
+  const mainFrontX = FRONT + 7.38;
 
   populateCommercialStrip(mats, rnd, {
     axis: 'z', fixedCoord: -mainFrontX, from: 152, to: 588, yaw: Math.PI * 0.5,
@@ -2041,14 +2236,14 @@ export function buildStreet(scene, { carMode = 'instanced' } = {}) {
 
   for (const dir of [-1, 1]) {
     const p232 = promenadeCenterX(232);
-    const xStart = dir > 0 ? p232 + 22 : secondaryAvenueX(-182, 232) + 19;
-    const xEnd = dir > 0 ? secondaryAvenueX(182, 232) - 19 : p232 - 22;
+    const xStart = dir > 0 ? p232 + 23.5 : secondaryAvenueX(-182, 232) + 20.5;
+    const xEnd = dir > 0 ? secondaryAvenueX(182, 232) - 20.5 : p232 - 23.5;
     populateCommercialStrip(mats, rnd, {
-      axis: 'x', fixedCoord: 232 - 11.8, from: xStart, to: xEnd, yaw: 0,
+      axis: 'x', fixedCoord: 232 - 12.85, from: xStart, to: xEnd, yaw: 0,
       crossCoords: [], detail: true, allowSuper: true,
     });
     populateCommercialStrip(mats, rnd, {
-      axis: 'x', fixedCoord: 232 + 11.8, from: xStart, to: xEnd, yaw: Math.PI,
+      axis: 'x', fixedCoord: 232 + 12.85, from: xStart, to: xEnd, yaw: Math.PI,
       crossCoords: [], detail: true, allowSuper: true,
     });
   }
@@ -2060,18 +2255,18 @@ export function buildStreet(scene, { carMode = 'instanced' } = {}) {
     const sW2 = secondaryAvenueX(-460, cz);
     const sE2 = secondaryAvenueX(460, cz);
     const spans = [
-      [sW2 + 19, sW1 - 19],
-      [sW1 + 19, pc - 22],
-      [pc + 22, sE1 - 19],
-      [sE1 + 19, sE2 - 19],
+      [sW2 + 20.5, sW1 - 20.5],
+      [sW1 + 20.5, pc - 23.5],
+      [pc + 23.5, sE1 - 20.5],
+      [sE1 + 20.5, sE2 - 20.5],
     ];
     for (const [xStart, xEnd] of spans) {
       populateCommercialStrip(mats, rnd, {
-        axis: 'x', fixedCoord: cz - 11.8, from: xStart, to: xEnd, yaw: 0,
+        axis: 'x', fixedCoord: cz - 12.85, from: xStart, to: xEnd, yaw: 0,
         crossCoords: [], detail: true, allowSuper: mode === 'retail', mode,
       });
       populateCommercialStrip(mats, rnd, {
-        axis: 'x', fixedCoord: cz + 11.8, from: xStart, to: xEnd, yaw: Math.PI,
+        axis: 'x', fixedCoord: cz + 12.85, from: xStart, to: xEnd, yaw: Math.PI,
         crossCoords: [], detail: true, allowSuper: mode === 'retail', mode,
       });
     }
@@ -2079,36 +2274,36 @@ export function buildStreet(scene, { carMode = 'instanced' } = {}) {
 
   for (const dir of [-1, 1]) {
     const p526 = promenadeCenterX(526);
-    const xStart = dir > 0 ? p526 + 22 : secondaryAvenueX(-182, 526) + 19;
-    const xEnd = dir > 0 ? secondaryAvenueX(182, 526) - 19 : p526 - 22;
+    const xStart = dir > 0 ? p526 + 23.5 : secondaryAvenueX(-182, 526) + 20.5;
+    const xEnd = dir > 0 ? secondaryAvenueX(182, 526) - 20.5 : p526 - 23.5;
     populateCommercialStrip(mats, rnd, {
-      axis: 'x', fixedCoord: 526 - 11.8, from: xStart, to: xEnd, yaw: 0,
+      axis: 'x', fixedCoord: 526 - 12.85, from: xStart, to: xEnd, yaw: 0,
       crossCoords: [], detail: true, mode: 'yokocho',
     });
     populateCommercialStrip(mats, rnd, {
-      axis: 'x', fixedCoord: 526 + 11.8, from: xStart, to: xEnd, yaw: Math.PI,
+      axis: 'x', fixedCoord: 526 + 12.85, from: xStart, to: xEnd, yaw: Math.PI,
       crossCoords: [], detail: true, mode: 'yokocho',
     });
   }
 
   for (const [ax, mode] of [[-182, 'yokocho'], [182, 'retail']]) {
     populateCommercialStrip(mats, rnd, {
-      axis: 'z', fixedCoord: ax - 11.9, from: -350, to: 586, yaw: Math.PI * 0.5,
+      axis: 'z', fixedCoord: ax - 13.05, from: -350, to: 586, yaw: Math.PI * 0.5,
       crossCoords: allCrossZs, detail: true, allowSuper: mode === 'retail', mode, baseAvenueX: ax,
     });
     populateCommercialStrip(mats, rnd, {
-      axis: 'z', fixedCoord: ax + 11.9, from: -350, to: 586, yaw: -Math.PI * 0.5,
+      axis: 'z', fixedCoord: ax + 13.05, from: -350, to: 586, yaw: -Math.PI * 0.5,
       crossCoords: allCrossZs, detail: true, allowSuper: mode === 'retail', mode, baseAvenueX: ax,
     });
   }
 
   for (const ax of [-460, 460]) {
     populateCommercialStrip(mats, rnd, {
-      axis: 'z', fixedCoord: ax - 11.9, from: 150, to: 520, yaw: Math.PI * 0.5,
+      axis: 'z', fixedCoord: ax - 13.05, from: 150, to: 520, yaw: Math.PI * 0.5,
       crossCoords: ewCrossZs, detail: false, allowSuper: true, mode: ax < 0 ? 'yokocho' : 'retail', baseAvenueX: ax,
     });
     populateCommercialStrip(mats, rnd, {
-      axis: 'z', fixedCoord: ax + 11.9, from: 150, to: 520, yaw: -Math.PI * 0.5,
+      axis: 'z', fixedCoord: ax + 13.05, from: 150, to: 520, yaw: -Math.PI * 0.5,
       crossCoords: ewCrossZs, detail: false, allowSuper: true, mode: ax < 0 ? 'yokocho' : 'retail', baseAvenueX: ax,
     });
   }
@@ -2184,10 +2379,10 @@ export function buildStreet(scene, { carMode = 'instanced' } = {}) {
       const innerX = Math.abs(bx0) < 176 && Math.abs(bx1) < 176;
       const midX = Math.abs(bx0) < 455 && Math.abs(bx1) < 455;
       if ((innerX && (ewCrossZs[zi] === 232 || ewCrossZs[zi] === 526)) || (midX && (ewCrossZs[zi] === 324 || ewCrossZs[zi] === 436))) {
-        rz0 += 12.5;
+        rz0 += 13.8;
       }
       if ((innerX && (ewCrossZs[zi + 1] === 232 || ewCrossZs[zi + 1] === 526)) || (midX && (ewCrossZs[zi + 1] === 324 || ewCrossZs[zi + 1] === 436))) {
-        rz1 -= 12.5;
+        rz1 -= 13.8;
       }
 
       populateIkkodateBlock(mats, rnd, { x0: bx0, x1: bx1, z0: rz0, z1: rz1, lampSpots });
@@ -2433,14 +2628,15 @@ export function buildStreet(scene, { carMode = 'instanced' } = {}) {
   buildAll(mats.shopGlass, { castShadow: false, receiveShadow: false });
   buildAll(mats.carGlass, { castShadow: false, receiveShadow: false });
   buildAll(mats.carClearLens, { castShadow: false, receiveShadow: false });
+  buildAll(mats.terraceHalo, { castShadow: false, receiveShadow: false });
 
   const skipKeys = new Set([
     'road', 'lane', 'asphaltApron', 'sidewalk', 'promenadePaver', 'plaza', 'plazaBorder', 'lotPad',
-    'roadPaint', 'tactileYellow', 'drainGrate', 'shopGlass', 'carGlass', 'carClearLens',
+    'roadPaint', 'tactileYellow', 'drainGrate', 'shopGlass', 'carGlass', 'carClearLens', 'terraceHalo',
     'houseLightBlanks', 'houseDarkBlanks', 'shikkuiBlank',
     'commUpperLight', 'windowLitList', 'konbiniLitList',
     'fasciasIzakaya', 'fasciasRamen', 'fasciasKissaten', 'fasciasPharmacy', 'fasciasBookstore',
-    'shopRetails', 'norenSets', 'awnings', 'carWhite', 'carPlacements',
+    'shopRetails', 'norenSets', 'awnings', 'carWhite', 'carPlacements', 'flowers', 'pickFascia',
     'lanternRed', 'lanternWarm', 'lanternAll',
     'kabukiFascia', 'imaiFascia', 'sprinterPoster', 'neonRingPoster', 'cosmePoster', 'kabukiPoster',
   ]);

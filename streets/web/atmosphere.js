@@ -861,6 +861,10 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
         }
       };
       boostEmissive(streetMats.warmLamp, 0.8, 6.0);
+      boostEmissive(streetMats.terraceLampGlow, 0.08, 6.8);
+      if (streetMats.terraceHalo?.material) {
+        streetMats.terraceHalo.material.opacity = glowFactor * 0.42;
+      }
       boostEmissive(streetMats.chochinCore, 0.2, 8.5);
       boostEmissive(streetMats.lanternAll, 0.0, 0.85);
       boostEmissive(streetMats.carHeadlampOn, 0.3, 4.8);

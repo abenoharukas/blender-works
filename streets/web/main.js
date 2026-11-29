@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
-import { buildStreet } from './street.js?v=20261128g';
+import { buildStreet } from './street.js?v=20261128i';
 import { MODELS, PLOTS, groundHeightAt } from './models.js?v=20261128f';
 import { createWalkController } from './walk.js?v=20261127e';
 import {
@@ -14,7 +14,7 @@ import {
   WEATHER_MODES,
   formatHour,
   phaseLabel,
-} from './atmosphere.js?v=20261128f';
+} from './atmosphere.js?v=20261128i';
 
 const viewer = document.querySelector('#viewer');
 const status = document.querySelector('#status');
