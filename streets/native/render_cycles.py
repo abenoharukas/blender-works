@@ -94,10 +94,17 @@ def base_blend_path(model_id):
     return os.path.join(OUT, name)
 
 
+def _parse_vec3(raw):
+    parts = [float(v.strip()) for v in raw.split(",")]
+    if len(parts) != 3:
+        raise ValueError(f"Expected 3 comma-separated floats, got '{raw}'")
+    return tuple(parts)
+
+
 def argv():
     args = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     opts = {"sky": "day", "view": "street", "model": DEFAULT_MODEL, "samples": None, "width": 1920,
-            "height": 1080, "tag": None}
+            "height": 1080, "tag": None, "pos": None, "target": None, "dir": None, "fov": None}
     i = 0
     while i < len(args):
         if args[i] == "--sky":
@@ -114,6 +121,14 @@ def argv():
             opts["height"] = int(args[i + 1]); i += 2
         elif args[i] == "--tag":
             opts["tag"] = args[i + 1]; i += 2
+        elif args[i] == "--pos":
+            opts["pos"] = _parse_vec3(args[i + 1]); i += 2
+        elif args[i] == "--target":
+            opts["target"] = _parse_vec3(args[i + 1]); i += 2
+        elif args[i] == "--dir":
+            opts["dir"] = _parse_vec3(args[i + 1]); i += 2
+        elif args[i] == "--fov":
+            opts["fov"] = float(args[i + 1]); i += 2
         else:
             i += 1
     return opts
@@ -259,10 +274,10 @@ def apply_emission(emissions, street_scale, tower_scale, sky="blue", tower_mater
                 node.inputs["Emission Strength"].default_value = 0.0
             elif "Mall_Glow" in mat_name:
                 factor = _stack_circuit_factor(mat_name, sky)
-                node.inputs["Emission Strength"].default_value = base * (0.75 if sky == "blue" else 0.90) * factor
+                node.inputs["Emission Strength"].default_value = base * (1.35 if sky == "blue" else 1.45) * factor
             else:
                 factor = _stack_circuit_factor(mat_name, sky)
-                node.inputs["Emission Strength"].default_value = base * (1.65 if sky == "blue" else 1.80) * factor
+                node.inputs["Emission Strength"].default_value = base * (3.0 if sky == "blue" else 3.0) * factor
         elif mat_name in tower_materials:
             if sky == "day":
                 node.inputs["Emission Strength"].default_value = 0.0
@@ -393,7 +408,7 @@ def set_world_blue():
     for pos, color in stops[1:]:
         el = els.new(pos)
         el.color = color
-    bg.inputs["Strength"].default_value = 1.55
+    bg.inputs["Strength"].default_value = 2.2
     nt.links.new(tc.outputs["Generated"], sep.inputs["Vector"])
     nt.links.new(sep.outputs["Z"], span.inputs["Value"])
     nt.links.new(span.outputs["Result"], ramp.inputs["Fac"])
@@ -410,7 +425,7 @@ def set_world_night():
     out = nt.nodes.new("ShaderNodeOutputWorld")
     bg = nt.nodes.new("ShaderNodeBackground")
     bg.inputs["Color"].default_value = (0.011, 0.016, 0.034, 1.0)
-    bg.inputs["Strength"].default_value = 1.0
+    bg.inputs["Strength"].default_value = 1.2
     nt.links.new(bg.outputs["Background"], out.inputs["Surface"])
 
 
@@ -453,7 +468,7 @@ def add_street_lights(data, watt, cam_pos=None):
                 continue
             placed.append(c)
             lamp = bpy.data.lights.new(f"LaneLamp_{len(placed)}", type="POINT")
-            lamp.energy = watt * 1.4
+            lamp.energy = watt * 0.85
             lamp.color = (1.0, 0.78, 0.48)
             lamp.shadow_soft_size = 0.22
             obj = bpy.data.objects.new(f"LaneLamp_{len(placed)}", lamp)
@@ -463,16 +478,24 @@ def add_street_lights(data, watt, cam_pos=None):
 
 def add_camera(view):
     cam = bpy.data.cameras.new("Camera")
-    cam.lens = 50.0
-    cam.sensor_fit = "AUTO"
     cam.sensor_width = 36.0
+    if view.get("vertical_fov"):
+        cam.sensor_fit = "VERTICAL"
+        cam.angle = math.radians(view["fov"])
+    else:
+        cam.lens = 50.0
+        cam.sensor_fit = "AUTO"
     cam.clip_start = 0.1
     cam.clip_end = 30000.0
     obj = bpy.data.objects.new("Camera", cam)
     bpy.context.collection.objects.link(obj)
     obj.location = to_blender(view["pos"])
-    target = to_blender(view["target"])
-    obj.rotation_euler = (target - obj.location).to_track_quat("-Z", "Y").to_euler()
+    if view.get("dir") is not None:
+        d = view["dir"]
+        forward = Vector((d[0], -d[2], d[1])).normalized()
+    else:
+        forward = (to_blender(view["target"]) - obj.location).normalized()
+    obj.rotation_euler = forward.to_track_quat("-Z", "Y").to_euler()
     bpy.context.scene.camera = obj
     return obj
 
@@ -555,7 +578,21 @@ def main():
     else:
         upgrade_tower_glass_for_cycles(tower_materials)
 
-    cam_obj = add_camera(VIEWS[opts["view"]])
+    has_custom_cam = any(opts[k] is not None for k in ("pos", "target", "dir", "fov"))
+    base_view = dict(VIEWS.get(opts["view"], VIEWS["street"]))
+    if opts["pos"] is not None:
+        base_view["pos"] = opts["pos"]
+    if opts["target"] is not None:
+        base_view["target"] = opts["target"]
+        base_view.pop("dir", None)
+    if opts["dir"] is not None:
+        base_view["dir"] = opts["dir"]
+    if opts["fov"] is not None:
+        base_view["fov"] = opts["fov"]
+        base_view["vertical_fov"] = True
+    view_label = "custom" if (has_custom_cam and opts["view"] == "street") else opts["view"]
+
+    cam_obj = add_camera(base_view)
     emissions = emission_materials()
 
     if opts["sky"] == "day":
@@ -566,26 +603,27 @@ def main():
         samples = opts["samples"] or 48
     elif opts["sky"] == "blue":
         set_world_blue()
-        add_sun((-0.75, 0.30, -0.35), 0.24, (0.58, 0.74, 1.0), angle_deg=8.0)
-        add_street_lights(data, watt=110.0, cam_pos=cam_obj.location)
-        tower_scale = 0.0010 if model_id == "stack" else 4.0
-        apply_emission(emissions, 0.0032, tower_scale, sky="blue", tower_materials=tower_materials)
-        scene.view_settings.exposure = 1.45
+        add_sun((-0.75, 0.30, -0.35), 0.35, (0.58, 0.74, 1.0), angle_deg=8.0)
+        # Clean exposure = 0.0 baseline: deeper blue-hour contrast & warm pools under each streetlamp
+        add_street_lights(data, watt=260.0, cam_pos=cam_obj.location)
+        tower_scale = 0.0018 if model_id == "stack" else 7.2
+        apply_emission(emissions, 0.0062, tower_scale, sky="blue", tower_materials=tower_materials)
+        scene.view_settings.exposure = 0.0
         samples = opts["samples"] or 128
     else:
         set_world_night()
-        add_sun((-0.25, 0.45, -0.85), 0.12, (0.55, 0.68, 1.0), angle_deg=2.0)
-        add_street_lights(data, watt=95.0, cam_pos=cam_obj.location)
-        tower_scale = 0.0009 if model_id == "stack" else 3.5
-        apply_emission(emissions, 0.0028, tower_scale, sky="night", tower_materials=tower_materials)
-        scene.view_settings.exposure = 1.05
+        add_sun((-0.25, 0.45, -0.85), 0.18, (0.55, 0.68, 1.0), angle_deg=2.0)
+        add_street_lights(data, watt=185.0, cam_pos=cam_obj.location)
+        tower_scale = 0.0016 if model_id == "stack" else 6.0
+        apply_emission(emissions, 0.0045, tower_scale, sky="night", tower_materials=tower_materials)
+        scene.view_settings.exposure = 0.0
         samples = opts["samples"] or 96
 
     configure_render(samples, opts["width"], opts["height"])
     tag = opts["tag"] or f"clear-{opts['sky']}"
     if opts["tag"] is None and model_id != DEFAULT_MODEL:
         tag += f"-{model_id}"
-    scene.render.filepath = os.path.join(OUT, f"cycles-{tag}-{opts['view']}.png")
+    scene.render.filepath = os.path.join(OUT, f"cycles-{tag}-{view_label}.png")
     print(f"[cycles] model={model_id} {tag} {opts['width']}x{opts['height']} {samples}spp -> {scene.render.filepath}")
     bpy.ops.render.render(write_still=True)
 

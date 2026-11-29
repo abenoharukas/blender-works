@@ -368,6 +368,7 @@ streets/
   web/                # Three.js procedural Japanese streetscape, 24H atmosphere & GLSL Interior Mapping
   native/             # ThreeRT WGSL path-traced streetscape & Blender Cycles offline renderer
   images/             # Presentation renders for README
+  ARCH.md             # Shared GLB pipeline & ThreeRT vs. Cycles lighting unit conversion
   INTERIOR_MAPPING.md # Analytic ray-box Interior Mapping design across Web / ThreeRT / Cycles
 optics/             # ThreeRT optical dispersion & material verification (prism/, diamond/, the-stack-final.mts)
 package.json        # Serve, glTF optimization, and ThreeRT scripts

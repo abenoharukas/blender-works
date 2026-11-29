@@ -35,8 +35,14 @@ Each work lives in its own top-level directory: `highrise_house/`, `office_tower
 
 ## Street renders
 
-- **No wide angle.** Street review images are shot at a 50 mm focal length on a 36 mm sensor (horizontal FOV ~39.6°). The scene's own 52° vertical FOV preset is a wide-angle lens: do not use it for stills; it visibly distorts the buildings. Pass the 50 mm camera explicitly to both Cycles and ThreeRT.
+- **No wide angle.** Street review images are shot at a 50 mm focal length on a 36 mm sensor (horizontal FOV ~39.6°). The scene's own 52° vertical FOV preset is a wide-angle lens: do not use it for stills; it visibly distorts the buildings. Pass the 50 mm camera explicitly to both Cycles and ThreeRT (or copy `--pos`, `--dir`, `--fov` from the Web camera HUD for matching walk views).
 - Name review images `<engine>-<weather>-<time>-<view>.png` (`cycles-clear-day-street.png`, `threert-clear-night-street.png`). Side-by-side comparisons must be full resolution, never downscaled.
+- **No automated browser/Playwright test suites.** Do not write or run Playwright or automated test suites on this repository.
+- **No glTF glass/material mutation in web viewers.** Never mutate, replace, or override loaded glTF material PBR/glass properties in `streets/web/main.js`, `streets/web/atmosphere.js`, or `model_viewer/main.js`, and never modify Three.js library files.
+- **ThreeRT vs. Cycles lighting units & shared GLB pipeline (`streets/ARCH.md`).**
+  - Both engines share `streets/native/out/playground_street_rt.glb` (exported locally via `node streets/native/export_street_glb.mjs`, which bakes `streets/native/offline_emissive.json` in physical nits and invalidates `cycles-street*-base.blend`) and `streets/native/playground-scene.json` (30 Shotengai streetlamp point lights placed 20 cm below each opaque Suzuran globe at `y = terrainY + 0.20 + 3.88 m`).
+  - ThreeRT uses physical SI units (`PointLight` in `cd`, emissives & `SkyAtmosphere.glowIntensity` in `nits`, manual `EV100 = 8.0` at blue hour / `7.5` at night) while Cycles stays at neutral `exposure = 0.0` with radiant flux (`W`) + `street_scale = 0.0062` (blue) / `0.0045` (night).
+  - Convert point lights at `exposure = 0.0` via $P_{\text{Cycles}} \approx (I_{\text{ThreeRT}} / 256) \cdot 4\pi \approx 0.049 \cdot I$ (tuned to `260 W` blue / `185 W` night for rich pools). Always update `offline_emissive.json` and re-run `node streets/native/export_street_glb.mjs` whenever adding new night-emissive street materials (such as `terrace_lamp_glow`). See `streets/ARCH.md` for the full conversion table.
 
 ## Progress logs
 

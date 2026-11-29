@@ -386,12 +386,12 @@ export default defineGame<State>({
 
     const pointLights: { obj: PointLight; baseIntensity: number }[] = [];
     for (const [i, l] of data.points.entries()) {
-      // Physical candela: ~2,935 cd per commercial double-globe streetlamp.
-      const baseIntensity = l.intensity * 22;
+      // Physical candela: ~7,340 cd downward pool per Shotengai bell-cap streetlamp; keep distant Stack fill lights modest.
+      const baseIntensity = l.intensity > 1000 ? l.intensity * 10 : l.intensity * 55;
       const p = new PointLight(parseInt(l.color, 16), baseIntensity, l.distance, 2);
       p.name = `playground_light_${i}`;
       p.position.set(l.pos[0], l.pos[1], l.pos[2]);
-      p.radius = l.intensity > 1000 ? 1.2 : 0.08;
+      p.radius = l.intensity > 1000 ? 1.2 : 0.16;
       scene.add(p);
       pointLights.push({ obj: p, baseIntensity });
     }
@@ -526,7 +526,7 @@ export default defineGame<State>({
     const pointLights = data.points
       .map((l, i) => ({
         obj: f.object(`playground_light_${i}`) as PointLight,
-        baseIntensity: l.intensity * 22,
+        baseIntensity: l.intensity > 1000 ? l.intensity * 10 : l.intensity * 55,
       }))
       .filter((p) => Boolean(p.obj));
 
