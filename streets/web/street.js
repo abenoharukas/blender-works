@@ -67,7 +67,7 @@ import {
   addUtilityPole,
   addShotengaiLamp,
   addShotengaiArch,
-} from './japanese-buildings.js?v=20261128f';
+} from './japanese-buildings.js?v=20261128g';
 import { applyInteriorMapping } from './interior-mapping.js?v=20261127e';
 
 export const STREET = { road: 4.8, walk: 2.3, from: 136, to: 596 };
@@ -1220,30 +1220,47 @@ function sampleSecondaryAvenueCenter(baseX, z) {
   };
 }
 
-function addZebraCrosswalk(mats, cx, cz, width, alongX = false, yaw = 0) {
-  const stripeCount = Math.max(3, Math.floor((width - 1.2) / 0.95));
-  const start = -((stripeCount - 1) * 0.95) * 0.5;
-  const cosY = Math.cos(yaw);
-  const sinY = Math.sin(yaw);
+/**
+ * Extrudes every zebra crosswalk stripe (and optional approaching left-lane stop line)
+ * directly on the road's 3D curve & slope function `sampleFn` so stripes stay 100% parallel
+ * to the sloped/curved pavement without stair-stepping or floating ends.
+ */
+function addRibbonCrosswalk(mats, sampleFn, centerT, roadWidth, {
+  stripeLen = 3.4,
+  yRoad = 0.10,
+  followCrossTerrain = true,
+  stopSide = 0,
+} = {}) {
+  const pitch = 0.92;
+  const stripeCount = Math.max(3, Math.floor((roadWidth - 1.1) / pitch));
+  const start = -((stripeCount - 1) * pitch) * 0.5;
+  const t0 = centerT - stripeLen * 0.5;
+  const t1 = centerT + stripeLen * 0.5;
 
   for (let i = 0; i < stripeCount; i++) {
-    const offset = start + i * 0.95;
-    if (alongX) {
-      const sx = cx;
-      const sz = cz + offset;
-      const sy = terrainHeightAt(sx, sz) + 0.112;
-      const pitchX = Math.atan2(
-        terrainHeightAt(sx + 0.8, sz) - terrainHeightAt(sx - 0.8, sz),
-        1.6,
-      );
-      mats.roadPaint.add(box(3.4, 0.022, 0.45), sx, sy, sz, 0, 0, pitchX);
-    } else {
-      const sx = cx + offset * cosY;
-      const sz = cz - offset * sinY;
-      const sy = terrainHeightAt(sx, sz) + 0.118;
-      const pitchZ = -terrainPitchZAt(sx, sz);
-      mats.roadPaint.add(box(0.45, 0.022, 3.4), sx, sy, sz, pitchZ, yaw, 0);
-    }
+    const u = start + i * pitch;
+    const g = ribbonBoxGeometry(sampleFn, t0, t1, 0.85, {
+      offset: u,
+      width: 0.44,
+      yBottom: yRoad - 0.012,
+      yTop: yRoad + 0.013,
+      followCrossTerrain,
+    });
+    if (g) mats.roadPaint.add(g);
+  }
+
+  if (stopSide !== 0) {
+    const stopT = centerT + stopSide * (stripeLen * 0.5 + 1.35);
+    const laneW = Math.max(1.8, roadWidth * 0.5 - 0.75);
+    const laneOffset = stopSide * (roadWidth * 0.25);
+    const stopGeo = ribbonBoxGeometry(sampleFn, stopT - 0.18, stopT + 0.18, 0.18, {
+      offset: laneOffset,
+      width: laneW,
+      yBottom: yRoad - 0.012,
+      yTop: yRoad + 0.013,
+      followCrossTerrain,
+    });
+    if (stopGeo) mats.roadPaint.add(stopGeo);
   }
 }
 
@@ -1321,13 +1338,17 @@ function addCurvedNorthSouthAvenue(mats, sampleFn, z0, z1, {
     if (withDrainGrates) {
       for (let gz = z0 + 12; gz < z1 - 12; gz += 15) {
         if (crossZs.some((cz) => Math.abs(gz - cz) < 6.0)) continue;
-        const c = sampleFn(gz);
         const u = s * (roadHalf - 0.16);
-        const gx = c.x + c.tz * u;
-        const gzPos = c.z - c.tx * u;
-        const gy = terrainHeightAt(gx, gzPos) + 0.116;
-        const pitch = -terrainPitchZAt(gx, gzPos);
-        mats.drainGrate.add(box(0.30, 0.02, 0.86, 0.30, 0.86), gx, gy, gzPos, pitch, c.yaw, 0);
+        const grateGeo = ribbonBoxGeometry(sampleFn, gz - 0.43, gz + 0.43, 0.43, {
+          offset: u,
+          width: 0.30,
+          yBottom: 0.104,
+          yTop: 0.120,
+          tileW: 0.30,
+          tileL: 0.86,
+          followCrossTerrain: !promenade,
+        });
+        if (grateGeo) mats.drainGrate.add(grateGeo);
       }
     }
   }
@@ -1335,9 +1356,14 @@ function addCurvedNorthSouthAvenue(mats, sampleFn, z0, z1, {
   if (!promenade) {
     for (let z = z0 + 9; z < z1 - 9; z += 9.5) {
       if (crossZs.some((cz) => Math.abs(z - cz) < 6.5)) continue;
-      const c = sampleFn(z);
-      const pitch = -terrainPitchZAt(c.x, c.z);
-      mats.roadPaint.add(box(0.14, 0.022, 3.8), c.x, c.y + 0.112, c.z, pitch, c.yaw, 0);
+      const dashGeo = ribbonBoxGeometry(sampleFn, z - 1.9, z + 1.9, 0.95, {
+        offset: 0,
+        width: 0.14,
+        yBottom: 0.092,
+        yTop: 0.113,
+        followCrossTerrain: true,
+      });
+      if (dashGeo) mats.roadPaint.add(dashGeo);
     }
   }
 }
@@ -1354,21 +1380,25 @@ function addEastWestAvenue(mats, z, x0, x1, roadHalf = 4.2, walkW = 1.9, nsAvenu
   });
   const stepLen = z > HILL.toeZ ? 5.5 : 16.0;
 
-  const roadGeo = ribbonBoxGeometry(sampleEW, x0, x1, stepLen, {
-    offset: 0, width: roadHalf * 2, yBottom: -0.22, yTop: 0.095, followCrossTerrain: true,
-  });
-  if (roadGeo) mats.road.add(roadGeo);
-
-  // Break E-W sidewalks & curbs cleanly across the winding Shotengai & secondary N-S avenues!
+  const promRoadCuts = [];
   const cuts = [];
   if (z >= STREET.from - 6 && z <= STREET.to + 8) {
     const px = promenadeCenterX(z);
+    promRoadCuts.push([px - (STREET.road - 0.15), px + (STREET.road - 0.15)]);
     cuts.push([px - (STREET.road + 0.3), px + (STREET.road + 0.3)]);
   }
   for (const ax of nsAvenueXs) {
     const sx = secondaryAvenueX(ax, z);
     cuts.push([sx - 4.6, sx + 4.6]);
   }
+
+  for (const [rx0, rx1] of subtractSpans(x0, x1, promRoadCuts)) {
+    const roadGeo = ribbonBoxGeometry(sampleEW, rx0, rx1, stepLen, {
+      offset: 0, width: roadHalf * 2, yBottom: -0.22, yTop: 0.095, followCrossTerrain: true,
+    });
+    if (roadGeo) mats.road.add(roadGeo);
+  }
+
   const walkSpans = subtractSpans(x0, x1, cuts);
 
   for (const s of [-1, 1]) {
@@ -1382,17 +1412,22 @@ function addEastWestAvenue(mats, z, x0, x1, roadHalf = 4.2, walkW = 1.9, nsAvenu
       });
       if (curb) mats.concrete.add(curb);
       const edge = ribbonBoxGeometry(sampleEW, sx0 + 1.0, sx1 - 1.0, stepLen, {
-        offset: s * (roadHalf - 0.5), width: 0.14, yBottom: 0.092, yTop: 0.108, followCrossTerrain: true,
+        offset: s * (roadHalf - 0.5), width: 0.14, yBottom: 0.088, yTop: 0.108, followCrossTerrain: true,
       });
       if (edge) mats.roadPaint.add(edge);
     }
   }
 
   for (let x = x0 + 9; x < x1 - 9; x += 9.5) {
-    if (cuts.some(([c0, c1]) => x > c0 - 2.5 && x < c1 + 2.5)) continue;
-    const y = terrainHeightAt(x, z) + 0.106;
-    const pitchX = Math.atan2(terrainHeightAt(x + 0.8, z) - terrainHeightAt(x - 0.8, z), 1.6);
-    mats.roadPaint.add(box(3.8, 0.02, 0.14), x, y, z, 0, 0, pitchX);
+    if (cuts.some(([c0, c1]) => x > c0 - 5.5 && x < c1 + 5.5)) continue;
+    const dashGeo = ribbonBoxGeometry(sampleEW, x - 1.9, x + 1.9, 0.95, {
+      offset: 0,
+      width: 0.14,
+      yBottom: 0.088,
+      yTop: 0.108,
+      followCrossTerrain: true,
+    });
+    if (dashGeo) mats.roadPaint.add(dashGeo);
   }
 }
 
@@ -1929,20 +1964,54 @@ export function buildStreet(scene, { carMode = 'instanced' } = {}) {
   }
 
   for (const cz of ewCrossZs) {
+    const sampleCrossEW = (x) => ({
+      x,
+      y: terrainHeightAt(x, cz),
+      z: cz,
+      yaw: Math.PI * 0.5,
+      tx: 1,
+      tz: 0,
+    });
     for (const dz of [-7.2, 7.2]) {
       const zCross = cz + dz;
-      addZebraCrosswalk(mats, promenadeCenterX(zCross), zCross, STREET.road * 2, false, promenadeYaw(zCross));
+      addRibbonCrosswalk(mats, samplePromenadeCenter, zCross, STREET.road * 2, {
+        yRoad: 0.105,
+        followCrossTerrain: false,
+      });
     }
     const cProm = promenadeCenterX(cz);
-    addZebraCrosswalk(mats, cProm - 8.4, cz, 8.4, true);
-    addZebraCrosswalk(mats, cProm + 8.4, cz, 8.4, true);
+    addRibbonCrosswalk(mats, sampleCrossEW, cProm - 8.6, 8.4, {
+      yRoad: 0.095,
+      followCrossTerrain: true,
+      stopSide: -1,
+    });
+    addRibbonCrosswalk(mats, sampleCrossEW, cProm + 8.6, 8.4, {
+      yRoad: 0.095,
+      followCrossTerrain: true,
+      stopSide: 1,
+    });
 
     for (const cxBase of [-182, 182]) {
+      const sampleSec = (z) => sampleSecondaryAvenueCenter(cxBase, z);
       for (const dz of [-6.8, 6.8]) {
         const zCross = cz + dz;
-        const sx = secondaryAvenueX(cxBase, zCross);
-        addZebraCrosswalk(mats, sx, zCross, 8.8, false, secondaryAvenueYaw(cxBase, zCross));
+        addRibbonCrosswalk(mats, sampleSec, zCross, 8.8, {
+          yRoad: 0.10,
+          followCrossTerrain: true,
+          stopSide: dz < 0 ? -1 : 1,
+        });
       }
+      const secX = secondaryAvenueX(cxBase, cz);
+      addRibbonCrosswalk(mats, sampleCrossEW, secX - 8.2, 8.4, {
+        yRoad: 0.095,
+        followCrossTerrain: true,
+        stopSide: -1,
+      });
+      addRibbonCrosswalk(mats, sampleCrossEW, secX + 8.2, 8.4, {
+        yRoad: 0.095,
+        followCrossTerrain: true,
+        stopSide: 1,
+      });
     }
   }
 
@@ -2165,7 +2234,7 @@ export function buildStreet(scene, { carMode = 'instanced' } = {}) {
           const c = samplePromenadeCenter(z);
           const x = c.x + c.tz * curbOff;
           const pz = c.z - c.tx * curbOff;
-          return { x, y: terrainHeightAt(x, pz), z: pz, yaw: c.yaw };
+          return { x, y: c.y, z: pz, yaw: c.yaw };
         },
       });
     }
@@ -2176,11 +2245,11 @@ export function buildStreet(scene, { carMode = 'instanced' } = {}) {
       const u = side * (STREET.road + 0.62);
       const tx = c.x + c.tz * u;
       const pz = c.z - c.tx * u;
-      const gy = terrainHeightAt(tx, pz);
+      const gy = c.y;
       const planterLot = new LotContext(tx, pz, c.yaw, gy);
-      planterLot.addBox(mats.concrete, 0.96, 0.56, 1.32, 0, 0.08, 0);
-      planterLot.addBox(mats.archGoldTrim, 1.02, 0.04, 1.38, 0, 0.37, 0);
-      const tLot = new LotContext(tx, pz, c.yaw, gy + 0.18);
+      planterLot.addBox(mats.concrete, 0.96, 0.78, 1.32, 0, -0.02, 0);
+      planterLot.addBox(mats.archGoldTrim, 1.02, 0.04, 1.38, 0, 0.38, 0);
+      const tLot = new LotContext(tx, pz, c.yaw, gy + 0.20);
       addGardenTree(tLot, mats, 0, 0, 0.92, (ti + (side > 0 ? 1 : 0)) % 4 === 0 ? 'autumn' : 'leafy', true);
     }
 
@@ -2190,11 +2259,11 @@ export function buildStreet(scene, { carMode = 'instanced' } = {}) {
       const u = side * (STREET.road + 0.52);
       const lx = c.x + c.tz * u;
       const pz = c.z - c.tx * u;
-      const gy = terrainHeightAt(lx, pz) + 0.18;
+      const gy = c.y + 0.20;
       const flagBucket = mats.streetFlags[(lampSeq + (side > 0 ? 0 : 2)) % mats.streetFlags.length];
       const breeze = Math.sin(lampSeq * 1.9 + side) * 0.04;
       addShotengaiLamp(mats, lx, pz, side, flagBucket, breeze, gy, c.yaw);
-      lampSpots.push({ x: lx, y: gy + 4.35, z: pz, groundY: gy - 0.06, radius: 25 });
+      lampSpots.push({ x: lx, y: gy + 4.35, z: pz, groundY: c.y + 0.11, radius: 25 });
       lampSeq += 1;
     }
   }
@@ -2204,8 +2273,8 @@ export function buildStreet(scene, { carMode = 'instanced' } = {}) {
       const u = side * (STREET.road + 0.5);
       const lx = c.x + c.tz * u;
       const pz = c.z - c.tx * u;
-      const gy = terrainHeightAt(lx, pz) + 0.18;
-      lampSpots.push({ x: lx, y: gy + 2.9, z: pz, groundY: gy - 0.06, radius: 22 });
+      const gy = c.y + 0.20;
+      lampSpots.push({ x: lx, y: gy + 2.9, z: pz, groundY: c.y + 0.11, radius: 22 });
     }
   }
 
@@ -2276,32 +2345,68 @@ export function buildStreet(scene, { carMode = 'instanced' } = {}) {
   const promCarUpZ = 212;
   const cDown = samplePromenadeCenter(promCarDownZ);
   const cUp = samplePromenadeCenter(promCarUpZ);
+  const promSlopeAt = (z) => {
+    const p0 = samplePromenadeCenter(z - 1.2);
+    const p1 = samplePromenadeCenter(z + 1.2);
+    return Math.atan2(p1.y - p0.y, Math.hypot(p1.x - p0.x, p1.z - p0.z));
+  };
+  const ewCarAngles = (x, z, yaw) => {
+    const fx = Math.sin(yaw);
+    const fz = Math.cos(yaw);
+    const rx = Math.cos(yaw);
+    const rz = -Math.sin(yaw);
+    const d = 1.1;
+    const dhF = terrainHeightAt(x + fx * d, z + fz * d) - terrainHeightAt(x - fx * d, z - fz * d);
+    const dhR = terrainHeightAt(x + rx * d, z + rz * d) - terrainHeightAt(x - rx * d, z - rz * d);
+    return { pitch: -Math.atan2(dhF, 2 * d), roll: Math.atan2(dhR, 2 * d) };
+  };
+  const ewCar1 = ewCarAngles(-52, 324 - 1.9, Math.PI * 0.5);
+  const ewCar2 = ewCarAngles(64, 232 + 1.9, -Math.PI * 0.5);
   const roadCars = [
     {
       x: cDown.x - 2.15 * cDown.tz,
+      y: cDown.y + 0.105,
       z: cDown.z + 2.15 * cDown.tx,
       yaw: cDown.yaw + Math.PI,
-      pitch: terrainPitchZAt(cDown.x, cDown.z),
+      pitch: promSlopeAt(promCarDownZ),
+      roll: 0,
       color: 0,
       van: false,
-      yOff: 0.11,
     },
     {
       x: cUp.x + 2.15 * cUp.tz,
+      y: cUp.y + 0.105,
       z: cUp.z - 2.15 * cUp.tx,
       yaw: cUp.yaw,
-      pitch: -terrainPitchZAt(cUp.x, cUp.z),
+      pitch: -promSlopeAt(promCarUpZ),
+      roll: 0,
       color: 2,
       van: false,
-      yOff: 0.11,
     },
-    { x: -52, z: 324 - 1.9, yaw: Math.PI * 0.5, pitch: 0, color: 1, van: true, yOff: 0.10 },
-    { x: 64, z: 232 + 1.9, yaw: -Math.PI * 0.5, pitch: 0, color: 6, van: false, yOff: 0.10 },
+    {
+      x: -52,
+      y: terrainHeightAt(-52, 324 - 1.9) + 0.096,
+      z: 324 - 1.9,
+      yaw: Math.PI * 0.5,
+      pitch: ewCar1.pitch,
+      roll: ewCar1.roll,
+      color: 1,
+      van: true,
+    },
+    {
+      x: 64,
+      y: terrainHeightAt(64, 232 + 1.9) + 0.096,
+      z: 232 + 1.9,
+      yaw: -Math.PI * 0.5,
+      pitch: ewCar2.pitch,
+      roll: ewCar2.roll,
+      color: 6,
+      van: false,
+    },
   ];
   for (const c of roadCars) {
-    const cy = terrainHeightAt(c.x, c.z) + c.yOff;
-    const carLot = new LotContext(c.x, c.z, 0, cy);
-    addKeiCar(carLot, mats, 0, 0, c.yaw, mats.carPalette[c.color], c.van, true, true, c.pitch);
+    const carLot = new LotContext(c.x, c.z, 0, c.y);
+    addKeiCar(carLot, mats, 0, 0, c.yaw, mats.carPalette[c.color], c.van, true, true, c.pitch, c.roll);
   }
 
   // 7. Build all merged static meshes into one clean `street` group

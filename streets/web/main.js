@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
-import { buildStreet } from './street.js?v=20261128f';
+import { buildStreet } from './street.js?v=20261128g';
 import { MODELS, PLOTS, groundHeightAt } from './models.js?v=20261128f';
 import { createWalkController } from './walk.js?v=20261127e';
 import {
@@ -35,6 +35,11 @@ const weatherLabel = document.querySelector('#weather-label');
 const weatherIntensityEl = document.querySelector('#weather-intensity');
 const weatherIntensityVal = document.querySelector('#weather-intensity-val');
 const intensityRow = document.querySelector('.intensity-row');
+const camPosEl = document.querySelector('#cam-pos');
+const camDirEl = document.querySelector('#cam-dir');
+const camAnglesEl = document.querySelector('#cam-angles');
+const camFovEl = document.querySelector('#cam-fov');
+const camModeEl = document.querySelector('#cam-mode');
 
 // ------------------------------------------------------------------ renderer
 // Keep Three.js library untouched; patch WebGLRenderer's transmission chunk once
@@ -496,6 +501,54 @@ timeSpeedBtn.addEventListener('click', () => {
   timeSpeedBtn.textContent = `${SPEEDS[speedIdx]}×`;
 });
 
+// ------------------------------------------------------------------ camera HUD
+const _camDir = new THREE.Vector3();
+const _camEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+const _camCache = { pos: '', dir: '', angles: '', fov: '', mode: '' };
+
+function compassCardinal(deg) {
+  const dirs = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+  return dirs[Math.round((((deg % 360) + 360) % 360) / 45) % 8];
+}
+
+function updateCameraHud() {
+  const { x, y, z } = camera.position;
+  const posText = `${x.toFixed(1)}, ${y.toFixed(1)}, ${z.toFixed(1)}`;
+  if (posText !== _camCache.pos) {
+    _camCache.pos = posText;
+    camPosEl.textContent = posText;
+  }
+
+  camera.getWorldDirection(_camDir);
+  const dirText = `${_camDir.x.toFixed(2)}, ${_camDir.y.toFixed(2)}, ${_camDir.z.toFixed(2)}`;
+  if (dirText !== _camCache.dir) {
+    _camCache.dir = dirText;
+    camDirEl.textContent = dirText;
+  }
+
+  _camEuler.setFromQuaternion(camera.quaternion, 'YXZ');
+  const pitch = THREE.MathUtils.radToDeg(_camEuler.x);
+  const heading = (THREE.MathUtils.radToDeg(Math.atan2(_camDir.x, -_camDir.z)) + 360) % 360;
+  const anglesText = `${heading.toFixed(0)}° ${compassCardinal(heading)} · ${pitch >= 0 ? '+' : ''}${pitch.toFixed(1)}°`;
+  if (anglesText !== _camCache.angles) {
+    _camCache.angles = anglesText;
+    camAnglesEl.textContent = anglesText;
+  }
+
+  const agl = Math.max(0, y - groundHeightAt(x, z));
+  const fovText = `${camera.fov.toFixed(0)}° · ${agl.toFixed(1)}m`;
+  if (fovText !== _camCache.fov) {
+    _camCache.fov = fovText;
+    camFovEl.textContent = fovText;
+  }
+
+  const modeText = walk.active ? (walk.flying ? 'Fly' : 'Walk') : 'Orbit';
+  if (modeText !== _camCache.mode) {
+    _camCache.mode = modeText;
+    camModeEl.textContent = modeText;
+  }
+}
+
 // ------------------------------------------------------------------ loop
 let lastFrame = 0;
 
@@ -541,6 +594,7 @@ renderer.setAnimationLoop((now) => {
   // itself off the ground.
   const minOrbitY = groundHeightAt(camera.position.x, camera.position.z) + 0.8;
   if (!walk.active && camera.position.y < minOrbitY) camera.position.y = minOrbitY;
+  updateCameraHud();
   renderer.render(scene, camera);
 });
 
@@ -560,6 +614,7 @@ controls.update();
 viewButtons.forEach((button) => button.classList.toggle('is-active', button.dataset.view === 'street'));
 walk.enter({ lock: false, preserveHeight: false });
 resize();
+updateCameraHud();
 setStatus('Street ready — add a model');
 
 // A first model so the playground never opens empty. Share a different starting

@@ -1233,7 +1233,7 @@ export function addHillsideRetainingBase(lot, mats, {
   }
 }
 
-export function addKeiCar(lot, mats, lx, lz, yaw = 0, bodyBucket = null, isVan = false, withWheels = true, isDriving = false, pitch = 0) {
+export function addKeiCar(lot, mats, lx, lz, yaw = 0, bodyBucket = null, isVan = false, withWheels = true, isDriving = false, pitch = 0, roll = 0) {
   const sub = lot.subContext(lx, lz, yaw, 0);
   if (!mats.carPlacements) mats.carPlacements = [];
   mats.carPlacements.push({
@@ -1242,6 +1242,7 @@ export function addKeiCar(lot, mats, lx, lz, yaw = 0, bodyBucket = null, isVan =
     z: sub.cz,
     yaw: sub.yaw,
     pitch,
+    roll,
     bodyBucket: bodyBucket ?? mats.carWhite,
     isVan: Boolean(isVan),
     withWheels: Boolean(withWheels),
@@ -1337,7 +1338,7 @@ export function buildKeiCarInstances(parent, mats, { mode = 'instanced' } = {}) 
       const mesh = new THREE.Mesh(geo, matList);
       mesh.name = `kei_${modelKey}_${i}`;
       mesh.position.set(p.x, p.y, p.z);
-      mesh.rotation.set(p.pitch || 0, p.yaw, 0, 'YXZ');
+      mesh.rotation.set(p.pitch || 0, p.yaw, p.roll || 0, 'YXZ');
       mesh.castShadow = true;
       mesh.receiveShadow = true;
       carsGroup.add(mesh);
@@ -1390,7 +1391,7 @@ export function buildKeiCarInstances(parent, mats, { mode = 'instanced' } = {}) 
     inst.receiveShadow = entry.receiveShadow;
     for (let i = 0; i < entry.list.length; i++) {
       const p = entry.list[i];
-      _euler.set(p.pitch || 0, p.yaw, 0, 'YXZ');
+      _euler.set(p.pitch || 0, p.yaw, p.roll || 0, 'YXZ');
       _quat.setFromEuler(_euler);
       _pos.set(p.x, p.y, p.z);
       _mat4.compose(_pos, _quat, _one);

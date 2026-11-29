@@ -43,6 +43,31 @@
           <button id="clear-scene" class="clear">Clear scene</button>
         </section>
 
+        <section class="block camera-block" aria-label="Camera telemetry">
+          <div class="section-head">
+            <span>Camera</span>
+            <span id="cam-mode" class="hint">Walk</span>
+          </div>
+          <div class="cam-grid">
+            <div class="cam-row">
+              <span class="cam-label">POS (X·Y·Z)</span>
+              <span id="cam-pos" class="cam-val">0.0, 0.0, 0.0</span>
+            </div>
+            <div class="cam-row">
+              <span class="cam-label">DIR (X·Y·Z)</span>
+              <span id="cam-dir" class="cam-val">0.00, 0.00, -1.00</span>
+            </div>
+            <div class="cam-cell">
+              <span class="cam-label">HDG · PITCH</span>
+              <span id="cam-angles" class="cam-val">0° N · +0.0°</span>
+            </div>
+            <div class="cam-cell">
+              <span class="cam-label">FOV · AGL</span>
+              <span id="cam-fov" class="cam-val">52° · 1.7m</span>
+            </div>
+          </div>
+        </section>
+
         <footer class="panel-footer">
           <span>Nine plots · real scale</span>
           <span>three.js / glTF</span>
@@ -100,6 +125,6 @@
         }
       }
     </script>
-    <script type="module" src="./main.js?v=20261128f"></script>
+    <script type="module" src="./main.js?v=20261128g"></script>
   </body>
 </html>
