@@ -25,6 +25,17 @@ blender --background --factory-startup --python-exit-code 1 \
 # Choose the startup tower: stack / abeno / pompidou / house / office
 blender --background --factory-startup --python-exit-code 1 \
   --python streets/native/render_cycles.py -- --model house --sky blue --view street
+
+# Offline ThreeRT path-traced renders (50 mm lens, day / blue / night)
+python3 streets/native/render_threert.py --sky blue --view street
+
+# Custom camera view from the web camera HUD (POS / DIR / FOV; omit --fov for 50 mm)
+python3 streets/native/render_threert.py \
+  --sky blue --pos 14.3,45.6,519.5 --dir 0.07,0.12,-0.99 --fov 52 --tag clear-blue-walk
+
+blender --background --factory-startup --python-exit-code 1 \
+  --python streets/native/render_cycles.py -- \
+  --sky blue --pos 14.3,45.6,519.5 --dir 0.07,0.12,-0.99 --fov 52 --tag clear-blue-walk
 ```
 
 ## Highrise House

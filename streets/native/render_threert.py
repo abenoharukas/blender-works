@@ -44,11 +44,12 @@ SKY_HOURS = {
     "night": 22.5,
 }
 
-# Physical ThreeRT luminance (nits) for the unified Stack GLB emissive materials.
+# Physical ThreeRT luminance (nits) for the unified Stack GLB emissive materials
+# (diffused LED ceiling panels & mall atrium seen through coated curtain-wall glass).
 STACK_EMISSIVE_NITS = {
-    "Stack_Light_Warm_Web": 2800.0,
-    "Stack_Light_Daylight_Web": 2400.0,
-    "Stack_Mall_Glow_Web": 480.0,
+    "Stack_Light_Warm_Web": 1400.0,
+    "Stack_Light_Daylight_Web": 1200.0,
+    "Stack_Mall_Glow_Web": 220.0,
     "Stack_Ceiling_Slab": 14.0,
 }
 
@@ -134,6 +135,13 @@ def patch_stack_emissives_to_nits(glb_path, sky):
         fh.write(out)
 
 
+def _parse_vec3(raw):
+    parts = [float(v.strip()) for v in raw.split(",")]
+    if len(parts) != 3:
+        raise argparse.ArgumentTypeError(f"Expected 3 comma-separated floats, got '{raw}'")
+    return tuple(parts)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sky", choices=("day", "blue", "night"), default="blue")
@@ -142,6 +150,10 @@ def main():
     parser.add_argument("--width", type=int, default=1920)
     parser.add_argument("--height", type=int, default=1080)
     parser.add_argument("--tag", default=None)
+    parser.add_argument("--pos", type=_parse_vec3, default=None)
+    parser.add_argument("--target", type=_parse_vec3, default=None)
+    parser.add_argument("--dir", dest="direction", type=_parse_vec3, default=None)
+    parser.add_argument("--fov", type=float, default=None)
     parser.add_argument("--no-bundle", action="store_true")
     args = parser.parse_args()
 
@@ -149,14 +161,27 @@ def main():
     if not args.no_bundle:
         subprocess.run(["npm", "run", "rt:bundle"], cwd=ROOT, check=True)
 
-    tag = args.tag or f"clear-{args.sky}"
-    out_png = os.path.join(OUT, f"threert-{tag}-{args.view}.png")
-    out_json = os.path.join(OUT, f"threert-{tag}-{args.view}.json")
+    has_custom_cam = any(v is not None for v in (args.pos, args.target, args.direction, args.fov))
     view = VIEWS[args.view]
+    pos = list(args.pos if args.pos is not None else view["pos"])
+    if args.direction is not None:
+        dx, dy, dz = args.direction
+        mag = math.sqrt(dx * dx + dy * dy + dz * dz) or 1.0
+        target = [pos[0] + (dx / mag) * 100.0, pos[1] + (dy / mag) * 100.0, pos[2] + (dz / mag) * 100.0]
+    elif args.target is not None:
+        target = list(args.target)
+    else:
+        target = list(view["target"])
+    fov = round(args.fov, 4) if args.fov is not None else round(vfov_50mm_deg(args.width, args.height), 4)
+    view_label = "custom" if (has_custom_cam and args.view == "street") else args.view
+
+    tag = args.tag or f"clear-{args.sky}"
+    out_png = os.path.join(OUT, f"threert-{tag}-{view_label}.png")
+    out_json = os.path.join(OUT, f"threert-{tag}-{view_label}.json")
     camera = {
-        "position": list(view["pos"]),
-        "target": list(view["target"]),
-        "fov": round(vfov_50mm_deg(args.width, args.height), 4),
+        "position": pos,
+        "target": target,
+        "fov": fov,
     }
     state = {
         "hour": SKY_HOURS[args.sky],

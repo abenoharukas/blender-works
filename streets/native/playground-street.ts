@@ -12,6 +12,7 @@ import {
   DirectionalLight,
   ExponentialHeightFog,
   GLTFModel,
+  MaterialFunction,
   PerspectiveCamera,
   PointLight,
   RainCurtain,
@@ -126,18 +127,18 @@ function sunAnglesAt(hour: number): { elevation: number; azimuth: number } {
   return { elevation, azimuth };
 }
 
-// Calibrated to SkyAtmosphere + 100,000 lux sun (matching games/tokyo/tokyo-tod.game.ts):
-// Noon ~13.8, Golden sunset (+1.6°) ~10.6, Blue hour (-3.2°) ~6.75, Night (-28°) ~7.2.
+// Physically-calibrated EV100 curve (ISO 100) for SkyAtmosphere + 100,000 lux sun:
+// Noon ~14.0, Golden sunset (+1.6°) ~10.8, Civil-twilight blue hour (-3.2°) ~8.0, Night (-28°) ~7.5.
 function evAt(elevation: number): number {
   return lerpKeys(elevation, [
-    [-14, 7.2],
-    [-6, 6.95],
-    [-3.2, 6.75],
+    [-14, 7.5],
+    [-6, 7.75],
+    [-3.2, 8.0],
     [0, 9.6],
-    [1.6, 10.6],
-    [5, 11.8],
-    [12, 13.0],
-    [25, 13.8],
+    [1.6, 10.8],
+    [5, 12.0],
+    [12, 13.2],
+    [25, 14.0],
   ]);
 }
 
@@ -155,6 +156,14 @@ function nightGlowFactor(hour: number, weather: WeatherId): number {
 }
 
 const data = tape as Tape;
+
+// Scale down over-bright 1F 3D storefront fixtures & cooler walls (baked at 2400-5800 nits for Cycles' 0.0032x)
+// to physical ThreeRT nits so convenience stores show crisp interior shelves instead of clipping white.
+const SHOP3D_EMISSIVE_SCALE = new MaterialFunction("shop3d_emissive_scale", {
+  params: { Scale: 0.2 },
+  code: /* wgsl */ `
+    o.emissive = base.emissive * $Scale;`,
+});
 
 // Frame-local mutable state (never mutate the frozen `f.state` inside `frame()`).
 let liveHour = DEFAULT_HOUR;
@@ -204,36 +213,38 @@ function applyLighting(
   const h = ((hour % 24) + 24) % 24;
   const blueHour = smoothstep(18.0, 18.6, h) * (1.0 - smoothstep(19.1, 20.0, h));
   if (sky) {
+    // Keep heavy Mie haze (10x) for golden sunset scattering, taper to clean twilight air (~1.5x) at blue hour.
+    sky.mieScale = 10.0 * (1.0 - 0.85 * blueHour);
+    // Real civil-twilight sky luminance is ~40-80 nits (matching Cycles' cobalt BlueHourSky dome);
+    // 0.2 nits was negligible at EV100 8.0 (middle gray = 32 nits), leaving the sky dark purple.
     sky.glow.setRGB(
-      0.85 * (1 - blueHour) + 0.36 * blueHour,
-      0.95 * (1 - blueHour) + 0.68 * blueHour,
-      1.45 * (1 - blueHour) + 1.95 * blueHour,
+      0.85 * (1 - blueHour) + 0.08 * blueHour,
+      0.95 * (1 - blueHour) + 0.24 * blueHour,
+      1.45 * (1 - blueHour) + 0.85 * blueHour,
     );
-    sky.glowIntensity = 0.08 + 0.16 * blueHour;
+    sky.glowIntensity = 0.08 * (1 - blueHour) + 52.0 * blueHour;
     sky.horizonGlow.setRGB(
-      1.25 * (1 - blueHour) + 0.42 * blueHour,
-      0.90 * (1 - blueHour) + 0.68 * blueHour,
-      0.82 * (1 - blueHour) + 1.48 * blueHour,
+      1.25 * (1 - blueHour) + 0.18 * blueHour,
+      0.90 * (1 - blueHour) + 0.34 * blueHour,
+      0.82 * (1 - blueHour) + 0.82 * blueHour,
     );
-    sky.horizonGlowIntensity = 0.55 * (1 - blueHour) + 0.28 * blueHour;
+    sky.horizonGlowIntensity = 0.55 * (1 - blueHour) + 28.0 * blueHour;
   }
 
   if (moon) {
     const moonElev = Math.max(18, -elevation * 0.85);
     moon.setSunAngles(moonElev, azimuth + 165);
-    moon.intensity = elevation < -5 ? 1.2 : (blueHour > 0.05 ? 3.5 * blueHour : 0);
+    moon.angularDiameter = blueHour > 0.05 ? 8.0 : 2.0;
+    // Soft cool-blue directional skylight fill at blue hour (~6 lux), gentle moonlight (~0.6 lux) at night.
+    moon.intensity = elevation < -5 ? 0.6 : (blueHour > 0.05 ? 6.0 * blueHour : 0);
   }
 
   const weatherEvShift = weather === "rain" ? -0.7 : weather === "cloudy" ? -0.35 : 0;
   camera.setManualExposure(evAt(elevation) + weatherEvShift);
 
   const glow = nightGlowFactor(hour, weather);
-  // Keep blue hour streetlamp punch (1.8x), and pull back in deep night (0.9x)
-  // so dense shotengai pavement stays rich dark night asphalt instead of washing out.
-  const deepNight = smoothstep(6.0, 14.0, -elevation);
-  const lampMult = 1.8 * (1.0 - 0.5 * deepNight);
   for (const pl of pointLights) {
-    pl.obj.intensity = pl.baseIntensity * (glow * lampMult);
+    pl.obj.intensity = pl.baseIntensity * glow;
   }
 }
 
@@ -352,6 +363,8 @@ export default defineGame<State>({
         window_lit_amber: windowInterior("amber_shoji"),
         window_unlit_blinds: windowInterior("unlit_blinds"),
         window_unlit: windowInterior("unlit_curtain"),
+        shop3d_lamp_: SHOP3D_EMISSIVE_SCALE.with({ Scale: 0.22 }),
+        shop3d_cooler_glow: SHOP3D_EMISSIVE_SCALE.with({ Scale: 0.18 }),
       },
     });
     street.name = "playground_street";
@@ -373,7 +386,8 @@ export default defineGame<State>({
 
     const pointLights: { obj: PointLight; baseIntensity: number }[] = [];
     for (const [i, l] of data.points.entries()) {
-      const baseIntensity = l.intensity * 90;
+      // Physical candela: ~2,935 cd per commercial double-globe streetlamp.
+      const baseIntensity = l.intensity * 22;
       const p = new PointLight(parseInt(l.color, 16), baseIntensity, l.distance, 2);
       p.name = `playground_light_${i}`;
       p.position.set(l.pos[0], l.pos[1], l.pos[2]);
@@ -423,7 +437,7 @@ export default defineGame<State>({
         preset: "cinematic" as const,
         overrides: {
           post: {
-            bloom: { intensity: 0.45, threshold: 1.2, sizeScale: 5 },
+            bloom: { intensity: 0.22, threshold: 1.5, sizeScale: 4 },
             vignette: 0.25,
           },
         },
@@ -512,7 +526,7 @@ export default defineGame<State>({
     const pointLights = data.points
       .map((l, i) => ({
         obj: f.object(`playground_light_${i}`) as PointLight,
-        baseIntensity: l.intensity * 90,
+        baseIntensity: l.intensity * 22,
       }))
       .filter((p) => Boolean(p.obj));
 

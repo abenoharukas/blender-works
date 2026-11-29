@@ -57,6 +57,26 @@ The street network, commercial hubs, residential lots, and overhead utility
 lines are generated deterministically from a fixed seed, merged per material to
 keep draw calls low.
 
+## Offline rendering (custom camera)
+
+Copy `POS`, `DIR`, and `FOV` from the bottom-left camera HUD to render any
+walk/orbit view offline with either ThreeRT or Blender Cycles (outputs go to
+`streets/native/out/`):
+
+```bash
+# ThreeRT (runs npm run rt:bundle automatically; omit --fov for default 50 mm lens)
+python3 streets/native/render_threert.py \
+  --sky blue --pos 14.3,45.6,519.5 --dir 0.07,0.12,-0.99 --fov 52 --tag clear-blue-walk
+
+# Blender Cycles (matching camera; add --model stack|abeno|pompidou|house|office)
+blender --background --factory-startup --python-exit-code 1 \
+  --python streets/native/render_cycles.py -- \
+  --sky blue --pos 14.3,45.6,519.5 --dir 0.07,0.12,-0.99 --fov 52 --tag clear-blue-walk
+```
+
+Both scripts also accept `--target X,Y,Z` instead of `--dir` and `--samples N`
+for quick preview renders.
+
 ## Notes
 
 - Loading uses `GLTFLoader` + the meshopt decoder for the optimized web GLBs.
