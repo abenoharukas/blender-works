@@ -5,8 +5,8 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
-import { buildStreet } from './street.js?v=20261128i';
-import { MODELS, PLOTS, groundHeightAt } from './models.js?v=20261128f';
+import { buildStreet } from './street.js?v=20261130g';
+import { MODELS, PLOTS, groundHeightAt } from './models.js?v=20261130g';
 import { createWalkController } from './walk.js?v=20261127e';
 import {
   createAtmosphereSystem,
@@ -14,7 +14,7 @@ import {
   WEATHER_MODES,
   formatHour,
   phaseLabel,
-} from './atmosphere.js?v=20261128i';
+} from './atmosphere.js?v=20261128m';
 
 const viewer = document.querySelector('#viewer');
 const status = document.querySelector('#status');
@@ -40,6 +40,11 @@ const camDirEl = document.querySelector('#cam-dir');
 const camAnglesEl = document.querySelector('#cam-angles');
 const camFovEl = document.querySelector('#cam-fov');
 const camModeEl = document.querySelector('#cam-mode');
+const copyPyCmdBtn = document.querySelector('#copy-py-cmd');
+const mainPanelEl = document.querySelector('#main-panel');
+const panelToggleBtn = document.querySelector('#panel-toggle');
+const envPanelEl = document.querySelector('#env-panel');
+const envToggleBtn = document.querySelector('#env-toggle');
 
 // ------------------------------------------------------------------ renderer
 // Keep Three.js library untouched; patch WebGLRenderer's transmission chunk once
@@ -139,9 +144,9 @@ const VIEWS = {
     position: new THREE.Vector3(15.4, 38.6, 448),
     target: new THREE.Vector3(-3.2, 26.5, 340),
   },
-  ikkodate: {
-    position: new THREE.Vector3(38.0, 26.6, 380.0),
-    target: new THREE.Vector3(108.0, 24.8, 372.0),
+  mall: {
+    position: new THREE.Vector3(2.0, 26.8, 76.5),
+    target: new THREE.Vector3(-4.0, 36.0, 420.0),
   },
   overview: {
     position: new THREE.Vector3(580, 425, 820),
@@ -407,7 +412,7 @@ window.addEventListener('keydown', (event) => {
   const index = Number(event.key);
   if (index >= 1 && index <= MODELS.length) addModel(MODELS[index - 1].id);
   if (key === 'm') applyView('shotengai');
-  if (key === 'h') applyView('ikkodate');
+  if (key === 'h') applyView('mall');
   if (key === 'o') applyView('overview');
   if (key === 'p') togglePlay();
   if (event.key === '[') {
@@ -548,6 +553,72 @@ function updateCameraHud() {
     camModeEl.textContent = modeText;
   }
 }
+
+function buildPythonRenderCmd() {
+  const { x, y, z } = camera.position;
+  camera.getWorldDirection(_camDir);
+  const { hour, weather } = atmosphere.state;
+  const sky = (hour >= 7.0 && hour < 17.5)
+    ? 'day'
+    : ((hour >= 5.5 && hour < 7.0) || (hour >= 17.5 && hour < 19.8) ? 'blue' : 'night');
+  const pos = `${x.toFixed(1)},${y.toFixed(1)},${z.toFixed(1)}`;
+  const dir = `${_camDir.x.toFixed(3)},${_camDir.y.toFixed(3)},${_camDir.z.toFixed(3)}`;
+  const fov = camera.fov.toFixed(0);
+  const tag = `${weather}-${sky}`;
+  const args = `--sky ${sky} --pos ${pos} --dir ${dir} --fov ${fov} --tag ${tag}`;
+  return [
+    `python3 streets/native/render_threert.py ${args}`,
+    `python3 streets/native/render_cycles.py ${args}`,
+  ].join('\n');
+}
+
+async function copyTextToClipboard(text) {
+  if (navigator.clipboard?.writeText) {
+    await navigator.clipboard.writeText(text);
+    return;
+  }
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.style.position = 'fixed';
+  ta.style.opacity = '0';
+  document.body.appendChild(ta);
+  ta.select();
+  document.execCommand('copy');
+  ta.remove();
+}
+
+if (copyPyCmdBtn) {
+  let resetTimer = null;
+  copyPyCmdBtn.addEventListener('click', async () => {
+    const cmd = buildPythonRenderCmd();
+    try {
+      await copyTextToClipboard(cmd);
+      copyPyCmdBtn.textContent = 'Copied ✓';
+      copyPyCmdBtn.classList.add('is-copied');
+      showToast('Copied ThreeRT & Cycles render commands');
+      clearTimeout(resetTimer);
+      resetTimer = setTimeout(() => {
+        copyPyCmdBtn.textContent = 'Copy Python Render Cmd';
+        copyPyCmdBtn.classList.remove('is-copied');
+      }, 1800);
+    } catch (err) {
+      console.error('Failed to copy Python command', err);
+      showToast('Clipboard copy failed');
+    }
+  });
+}
+
+function bindPanelCollapse(panelEl, toggleBtn) {
+  if (!panelEl || !toggleBtn) return;
+  toggleBtn.addEventListener('click', () => {
+    const collapsed = panelEl.classList.toggle('is-collapsed');
+    toggleBtn.textContent = collapsed ? '+' : '−';
+    toggleBtn.setAttribute('aria-expanded', String(!collapsed));
+    toggleBtn.title = collapsed ? 'Expand panel' : 'Collapse panel';
+  });
+}
+bindPanelCollapse(mainPanelEl, panelToggleBtn);
+bindPanelCollapse(envPanelEl, envToggleBtn);
 
 // ------------------------------------------------------------------ loop
 let lastFrame = 0;

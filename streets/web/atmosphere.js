@@ -11,148 +11,182 @@ export const WEATHER_MODES = [
   { id: 'fog', label: 'Fog', zh: '大雾' },
 ];
 
+// Five curated atmospheric presets: Morning Glow (朝霞), Angled Day (白天),
+// Golden Sunset (傍晚), Deep Blue Hour (蓝调), and Luminous Night (夜晚).
 export const TIME_PRESETS = [
-  { id: 'dawn', label: 'Dawn', zh: '朝阳', hour: 6.0 },
-  { id: 'morning', label: 'Morning', zh: '上午', hour: 9.5 },
-  { id: 'noon', label: 'Noon', zh: '正午', hour: 12.5 },
-  { id: 'dusk', label: 'Dusk', zh: '傍晚', hour: 17.75 },
+  { id: 'dawn', label: 'Dawn', zh: '朝霞', hour: 6.15 },
+  { id: 'day', label: 'Day', zh: '白天', hour: 13.5 },
+  { id: 'dusk', label: 'Sunset', zh: '傍晚', hour: 17.5 },
   { id: 'blue', label: 'Blue Hr', zh: '蓝调', hour: 18.75 },
-  { id: 'night', label: 'Night', zh: '黑夜', hour: 22.5 },
+  { id: 'night', label: 'Night', zh: '夜晚', hour: 22.5 },
 ];
 
 // Keyframes across a 24-hour cycle (hours 0..24)
 const TIME_KEYFRAMES = [
   {
-    hour: 0.0,
-    zenith: '#050914',
-    horizon: '#0d1629',
-    sunColor: '#9ab4e8',
-    hemiSky: '#1e2f50',
-    hemiGround: '#10131b',
-    hemiIntensity: 0.36,
-    fogColor: '#0c1424',
-    exposure: 0.80,
-    envIntensity: 0.36,
-  },
-  {
-    hour: 4.5,
-    zenith: '#091124',
-    horizon: '#1e2742',
-    sunColor: '#ff9666',
-    hemiSky: '#28385a',
-    hemiGround: '#14161e',
-    hemiIntensity: 0.38,
-    fogColor: '#1a2238',
-    exposure: 0.78,
-    envIntensity: 0.38,
-  },
-  {
-    hour: 5.75, // Sunrise / Dawn (朝阳)
-    zenith: '#26467a',
-    horizon: '#f49d68',
-    sunColor: '#ff9b54',
-    hemiSky: '#f0b892',
-    hemiGround: '#4a3d35',
-    hemiIntensity: 0.62,
-    fogColor: '#e2a37e',
-    exposure: 0.64,
+    hour: 0.0, // Luminous moonlit night (never pitch-black)
+    zenith: '#0a1836',
+    midSky: '#152b56',
+    horizon: '#243f70',
+    glowColor: '#365894',
+    sunColor: '#a8c6f8',
+    hemiSky: '#4668a6',
+    hemiGround: '#222838',
+    hemiIntensity: 0.72,
+    fogColor: '#1b2f54',
+    exposure: 0.98,
     envIntensity: 0.62,
+    tyndall: 0.04,
   },
   {
-    hour: 7.25, // Early morning
-    zenith: '#3c73b8',
-    horizon: '#e8d7c5',
-    sunColor: '#ffdfb3',
-    hemiSky: '#cbe0fa',
-    hemiGround: '#635c52',
-    hemiIntensity: 0.72,
-    fogColor: '#d3d5d8',
-    exposure: 0.56,
-    envIntensity: 0.68,
+    hour: 4.75,
+    zenith: '#0e1d44',
+    midSky: '#243568',
+    horizon: '#4e4872',
+    glowColor: '#c9686b',
+    sunColor: '#ff9668',
+    hemiSky: '#485888',
+    hemiGround: '#242634',
+    hemiIntensity: 0.66,
+    fogColor: '#2c3658',
+    exposure: 0.92,
+    envIntensity: 0.58,
+    tyndall: 0.18,
   },
   {
-    hour: 10.0,
-    zenith: '#467ec2',
-    horizon: '#dce6ee',
-    sunColor: '#fff4df',
-    hemiSky: '#dcebff',
-    hemiGround: '#6b675f',
-    hemiIntensity: 0.76,
-    fogColor: '#c3d3e4',
-    exposure: 0.55,
-    envIntensity: 0.72,
+    hour: 6.15, // Asayake / Morning Glow (朝霞 — raking rose-gold sunrise & strong Tyndall rays)
+    zenith: '#162c72',
+    midSky: '#9c4b7a',
+    horizon: '#ff9254',
+    glowColor: '#ffb56b',
+    sunColor: '#ff9d52',
+    hemiSky: '#e89d8c',
+    hemiGround: '#3b2e2c',
+    hemiIntensity: 0.44,
+    fogColor: '#df9472',
+    exposure: 0.78,
+    envIntensity: 0.52,
+    tyndall: 1.0,
   },
   {
-    hour: 12.5, // Midday
-    zenith: '#4a83c6',
-    horizon: '#dfe6ec',
-    sunColor: '#fff6e4',
-    hemiSky: '#e2eeff',
-    hemiGround: '#6e6a62',
-    hemiIntensity: 0.8,
-    fogColor: '#bfd0e2',
-    exposure: 0.54,
-    envIntensity: 0.74,
+    hour: 8.25, // Crisp morning azure
+    zenith: '#093e9c',
+    midSky: '#1e6fe0',
+    horizon: '#85c6f8',
+    glowColor: '#ffe8bd',
+    sunColor: '#ffe7bf',
+    hemiSky: '#7ab8ff',
+    hemiGround: '#33302c',
+    hemiIntensity: 0.40,
+    fogColor: '#8ec4f2',
+    exposure: 0.73,
+    envIntensity: 0.46,
+    tyndall: 0.62,
   },
   {
-    hour: 16.0,
-    zenith: '#3f76b8',
-    horizon: '#e5ddd0',
-    sunColor: '#ffe7c2',
-    hemiSky: '#d8e4f5',
-    hemiGround: '#655e54',
-    hemiIntensity: 0.72,
-    fogColor: '#c9cfd8',
-    exposure: 0.56,
-    envIntensity: 0.7,
+    hour: 11.5,
+    zenith: '#06358f',
+    midSky: '#1664d9',
+    horizon: '#72baf7',
+    glowColor: '#fff2d6',
+    sunColor: '#fff2da',
+    hemiSky: '#72b3ff',
+    hemiGround: '#2f2c29',
+    hemiIntensity: 0.37,
+    fogColor: '#86bef0',
+    exposure: 0.72,
+    envIntensity: 0.44,
+    tyndall: 0.48,
   },
   {
-    hour: 17.75, // Golden hour / Sunset (傍晚)
-    zenith: '#274375',
-    horizon: '#f0824f',
-    sunColor: '#ff7d40',
-    hemiSky: '#e8a27a',
-    hemiGround: '#45352d',
-    hemiIntensity: 0.58,
-    fogColor: '#d98863',
-    exposure: 0.65,
-    envIntensity: 0.6,
-  },
-  {
-    hour: 18.75, // Blue hour / Summer Twilight (蓝调)
-    zenith: '#20458a',
-    horizon: '#7a8fc4',
-    sunColor: '#ff8a5c',
-    hemiSky: '#7da7ec',
-    hemiGround: '#393e54',
-    hemiIntensity: 0.82,
-    fogColor: '#566b9b',
-    exposure: 0.76,
-    envIntensity: 0.78,
-  },
-  {
-    hour: 20.0, // Nightfall
-    zenith: '#060c1a',
-    horizon: '#121d33',
-    sunColor: '#9ab4e8',
-    hemiSky: '#203254',
-    hemiGround: '#10131b',
+    hour: 13.5, // Clear Cobalt Day (白天 — deep saturated blue sky + crisp diagonal shadows)
+    zenith: '#06348c',
+    midSky: '#1562d6',
+    horizon: '#74bcf7',
+    glowColor: '#fff0d2',
+    sunColor: '#fff0d4',
+    hemiSky: '#70b2ff',
+    hemiGround: '#2e2b28',
     hemiIntensity: 0.36,
-    fogColor: '#0e1728',
-    exposure: 0.80,
-    envIntensity: 0.36,
+    fogColor: '#84bcf0',
+    exposure: 0.72,
+    envIntensity: 0.44,
+    tyndall: 0.54,
+  },
+  {
+    hour: 16.0, // Slanting golden-afternoon
+    zenith: '#0d3c94',
+    midSky: '#2c6ec9',
+    horizon: '#aac9e8',
+    glowColor: '#ffd18c',
+    sunColor: '#ffd99e',
+    hemiSky: '#8bb8f0',
+    hemiGround: '#36302b',
+    hemiIntensity: 0.40,
+    fogColor: '#a8bfd9',
+    exposure: 0.74,
+    envIntensity: 0.46,
+    tyndall: 0.74,
+  },
+  {
+    hour: 17.5, // Pre-Sunset Golden Dusk (傍晚 — low raking orange shadows & blazing Tyndall shafts)
+    zenith: '#162566',
+    midSky: '#c8443c',
+    horizon: '#ff9636',
+    glowColor: '#ffb84d',
+    sunColor: '#ff782e',
+    hemiSky: '#d97e6a',
+    hemiGround: '#332420',
+    hemiIntensity: 0.40,
+    fogColor: '#d97d54',
+    exposure: 0.78,
+    envIntensity: 0.50,
+    tyndall: 1.08,
+  },
+  {
+    hour: 18.75, // Deep Royal Blue Hour (蓝调 — electric cobalt sky + rose-amber horizon afterglow)
+    zenith: '#071b56',
+    midSky: '#1444a6',
+    horizon: '#3c76cf',
+    glowColor: '#f27248',
+    sunColor: '#ff8252',
+    hemiSky: '#588cf0',
+    hemiGround: '#252c44',
+    hemiIntensity: 0.76,
+    fogColor: '#294d8f',
+    exposure: 0.88,
+    envIntensity: 0.72,
+    tyndall: 0.22,
+  },
+  {
+    hour: 20.1, // Moonlit Nightfall
+    zenith: '#0a1836',
+    midSky: '#152b56',
+    horizon: '#243f70',
+    glowColor: '#365894',
+    sunColor: '#a8c6f8',
+    hemiSky: '#4668a6',
+    hemiGround: '#222838',
+    hemiIntensity: 0.72,
+    fogColor: '#1b2f54',
+    exposure: 0.98,
+    envIntensity: 0.62,
+    tyndall: 0.05,
   },
   {
     hour: 24.0,
-    zenith: '#050914',
-    horizon: '#0d1629',
-    sunColor: '#9ab4e8',
-    hemiSky: '#1e2f50',
-    hemiGround: '#10131b',
-    hemiIntensity: 0.36,
-    fogColor: '#0c1424',
-    exposure: 0.80,
-    envIntensity: 0.36,
+    zenith: '#0a1836',
+    midSky: '#152b56',
+    horizon: '#243f70',
+    glowColor: '#365894',
+    sunColor: '#a8c6f8',
+    hemiSky: '#4668a6',
+    hemiGround: '#222838',
+    hemiIntensity: 0.72,
+    fogColor: '#1b2f54',
+    exposure: 0.98,
+    envIntensity: 0.62,
+    tyndall: 0.04,
   },
 ];
 
@@ -179,7 +213,9 @@ function sampleTimeKeyframes(hour) {
   };
   return {
     zenith: lerpHex(k0.zenith, k1.zenith),
+    midSky: lerpHex(k0.midSky, k1.midSky),
     horizon: lerpHex(k0.horizon, k1.horizon),
+    glowColor: lerpHex(k0.glowColor, k1.glowColor),
     sunColor: lerpHex(k0.sunColor, k1.sunColor),
     hemiSky: lerpHex(k0.hemiSky, k1.hemiSky),
     hemiGround: lerpHex(k0.hemiGround, k1.hemiGround),
@@ -187,6 +223,7 @@ function sampleTimeKeyframes(hour) {
     fogColor: lerpHex(k0.fogColor, k1.fogColor),
     exposure: THREE.MathUtils.lerp(k0.exposure, k1.exposure, t),
     envIntensity: THREE.MathUtils.lerp(k0.envIntensity, k1.envIntensity, t),
+    tyndall: THREE.MathUtils.lerp(k0.tyndall, k1.tyndall, t),
   };
 }
 
@@ -199,13 +236,11 @@ export function formatHour(hour) {
 
 export function phaseLabel(hour) {
   const h = ((hour % 24) + 24) % 24;
-  if (h >= 5.0 && h < 7.0) return 'Sunrise · 朝阳';
-  if (h >= 7.0 && h < 11.0) return 'Morning · 上午';
-  if (h >= 11.0 && h < 15.5) return 'Midday · 白天';
-  if (h >= 15.5 && h < 17.2) return 'Afternoon · 午后';
-  if (h >= 17.2 && h < 18.45) return 'Sunset · 傍晚';
-  if (h >= 18.45 && h < 19.6) return 'Blue Hour · 蓝调';
-  return 'Night · 黑夜';
+  if (h >= 5.0 && h < 7.3) return 'Dawn · 朝霞';
+  if (h >= 7.3 && h < 16.5) return 'Day · 白天';
+  if (h >= 16.5 && h < 18.25) return 'Sunset · 傍晚';
+  if (h >= 18.25 && h < 19.65) return 'Blue Hour · 蓝调';
+  return 'Night · 夜晚';
 }
 
 // Realistic 24-hour grouped skyscraper lighting schedule for The Stack's 64 circuits.
@@ -334,16 +369,19 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
   // ------------------------------------------------------------------ sky dome
   const skyMaterial = new THREE.ShaderMaterial({
     uniforms: {
-      uZenith: { value: new THREE.Color('#4d84c4') },
-      uHorizon: { value: new THREE.Color('#dfe6ec') },
-      uSunColor: { value: new THREE.Color('#fff6e2') },
-      uSunDirection: { value: new THREE.Vector3(0.3, 0.85, 0.4) },
-      uMoonDirection: { value: new THREE.Vector3(-0.3, 0.5, -0.4) },
+      uZenith: { value: new THREE.Color('#06348c') },
+      uMidSky: { value: new THREE.Color('#1562d6') },
+      uHorizon: { value: new THREE.Color('#74bcf7') },
+      uGlowColor: { value: new THREE.Color('#ffb56b') },
+      uSunColor: { value: new THREE.Color('#fff0d4') },
+      uSunDirection: { value: new THREE.Vector3(0.6, 0.55, -0.5) },
+      uMoonDirection: { value: new THREE.Vector3(-0.3, 0.55, -0.4) },
       uStarIntensity: { value: 0.0 },
       uMoonVisibility: { value: 0.0 },
-      uCloudCover: { value: 0.32 },
+      uCloudCover: { value: 0.30 },
       uCloudDarkness: { value: 0.0 },
       uCloudTint: { value: new THREE.Color('#ffffff') },
+      uAfterglowStrength: { value: 0.0 },
       uTime: { value: 0.0 },
     },
     vertexShader: /* glsl */ `
@@ -356,7 +394,9 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
     `,
     fragmentShader: /* glsl */ `
       uniform vec3 uZenith;
+      uniform vec3 uMidSky;
       uniform vec3 uHorizon;
+      uniform vec3 uGlowColor;
       uniform vec3 uSunColor;
       uniform vec3 uSunDirection;
       uniform vec3 uMoonDirection;
@@ -365,6 +405,7 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
       uniform float uCloudCover;
       uniform float uCloudDarkness;
       uniform vec3 uCloudTint;
+      uniform float uAfterglowStrength;
       uniform float uTime;
       varying vec3 vWorldPosition;
 
@@ -398,45 +439,61 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
       void main() {
         vec3 direction = normalize(vWorldPosition - cameraPosition);
         float up = clamp(direction.y, 0.0, 1.0);
-        vec3 color = mix(uHorizon, uZenith, pow(up, 0.55));
 
-        // Sun disc + atmospheric Mie glow (fades out smoothly below horizon)
-        float sunElev = clamp(uSunDirection.y * 4.5 + 0.35, 0.0, 1.0);
-        float sunDot = max(dot(direction, normalize(uSunDirection)), 0.0);
-        float sunClear = 1.0 - smoothstep(0.45, 0.95, uCloudCover);
-        color += uSunColor * (pow(sunDot, 2200.0) * 10.0 * sunClear + pow(sunDot, 18.0) * 0.24) * sunElev;
+        // Rich 3-band Rayleigh sky gradient (deep cobalt zenith -> vibrant cerulean mid-sky -> horizon)
+        float hCurve = pow(up, 0.44);
+        vec3 lowMid = mix(uHorizon, uMidSky, smoothstep(0.0, 0.36, hCurve));
+        vec3 color = mix(lowMid, uZenith, smoothstep(0.28, 0.94, hCurve));
+
+        vec3 sunNorm = normalize(uSunDirection);
+        float sunDot = max(dot(direction, sunNorm), 0.0);
+
+        // Directional dawn / sunset / blue-hour horizon afterglow belt
+        vec2 dirXZ = length(direction.xz) > 1e-4 ? normalize(direction.xz) : vec2(0.0, -1.0);
+        vec2 sunXZ = length(sunNorm.xz) > 1e-4 ? normalize(sunNorm.xz) : vec2(-0.8, -0.6);
+        float azimGlow = pow(max(dot(dirXZ, sunXZ), 0.0), 2.2);
+        float horizonBelt = exp(-up * 6.8) * (0.35 + 0.65 * azimGlow);
+        color = mix(color, uGlowColor, clamp(horizonBelt * uAfterglowStrength, 0.0, 0.88));
+
+        // Sun disc + warm atmospheric Mie scattering
+        float sunElev = clamp(sunNorm.y * 4.5 + 0.38, 0.0, 1.0);
+        float sunClear = 1.0 - smoothstep(0.48, 0.95, uCloudCover);
+        color += uSunColor * (pow(sunDot, 2200.0) * 11.0 * sunClear + pow(sunDot, 12.0) * 0.34 + pow(sunDot, 3.5) * 0.14) * sunElev;
 
         // Stars at night (attenuated near horizon & under heavy clouds)
         if (uStarIntensity > 0.01 && up > 0.03) {
           vec3 starCell = floor(direction * 340.0);
           float starSeed = hash3(starCell);
-          if (starSeed > 0.992) {
+          if (starSeed > 0.9915) {
             float twinkle = 0.65 + 0.35 * sin(uTime * 2.2 + starSeed * 80.0);
             float starMask = smoothstep(0.03, 0.32, up) * (1.0 - smoothstep(0.25, 0.78, uCloudCover));
-            color += vec3(0.88, 0.92, 1.0) * ((starSeed - 0.992) / 0.008) * twinkle * starMask * uStarIntensity * 1.4;
+            color += vec3(0.88, 0.93, 1.0) * ((starSeed - 0.9915) / 0.0085) * twinkle * starMask * uStarIntensity * 1.35;
           }
         }
 
-        // Moon disc + cool silver halo
+        // Moon disc + silver-blue atmospheric halo
         if (uMoonVisibility > 0.01 && up > 0.0) {
           float moonDot = max(dot(direction, normalize(uMoonDirection)), 0.0);
           float moonClear = 1.0 - smoothstep(0.55, 0.96, uCloudCover);
-          float moonDisc = smoothstep(0.99945, 0.99968, moonDot);
-          float moonHalo = pow(moonDot, 42.0) * 0.16;
-          color += vec3(0.82, 0.89, 1.0) * (moonDisc * 2.2 + moonHalo) * moonClear * uMoonVisibility;
+          float moonDisc = smoothstep(0.99942, 0.99968, moonDot);
+          float moonHalo = pow(moonDot, 36.0) * 0.24 + pow(moonDot, 6.0) * 0.06;
+          color += vec3(0.84, 0.91, 1.0) * (moonDisc * 2.4 + moonHalo) * moonClear * uMoonVisibility;
         }
 
-        // Procedural FBM clouds with weather coverage & storm darkening
+        // Sculpted procedural FBM clouds with sunlit silver/gold rims
+        float cloudMask = 0.0;
         if (up > 0.012 && uCloudCover > 0.02) {
-          vec2 windDrift = vec2(uTime * 0.008, uTime * 0.003);
-          vec2 uv = direction.xz / (up + 0.14) * 0.55 + vec2(7.3, 2.1) + windDrift;
+          vec2 windDrift = vec2(uTime * 0.007, uTime * 0.0028);
+          vec2 uv = direction.xz / (up + 0.15) * 0.52 + vec2(7.3, 2.1) + windDrift;
           float pattern = fbm(uv * 1.35);
-          float threshold = mix(0.74, 0.26, uCloudCover);
-          float coverage = smoothstep(threshold, threshold + 0.24, pattern) * smoothstep(0.015, 0.22, up);
-          vec3 litCloud = uCloudTint * (0.82 + 0.18 * pattern);
-          vec3 darkCloud = mix(uHorizon * 0.75, vec3(0.18, 0.21, 0.26), 0.65);
+          float threshold = mix(0.72, 0.26, uCloudCover);
+          float coverage = smoothstep(threshold, threshold + 0.24, pattern) * smoothstep(0.015, 0.20, up);
+          cloudMask = coverage;
+          float rim = pow(sunDot, 5.0) * (1.0 - coverage * 0.55) * sunElev;
+          vec3 litCloud = uCloudTint * (0.84 + 0.20 * pattern) + uGlowColor * rim * 0.55;
+          vec3 darkCloud = mix(uMidSky * 0.65, vec3(0.16, 0.20, 0.28), 0.62);
           vec3 cloud = mix(litCloud, darkCloud, uCloudDarkness);
-          color = mix(color, cloud, coverage * mix(0.86, 0.96, uCloudCover));
+          color = mix(color, cloud, coverage * mix(0.84, 0.95, uCloudCover));
         }
 
         gl_FragColor = vec4(color, 1.0);
@@ -454,18 +511,18 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
   scene.add(sky);
 
   // ------------------------------------------------------------------ primary lights
-  const sunLight = new THREE.DirectionalLight(0xfff2de, 3.1);
+  const sunLight = new THREE.DirectionalLight(0xfff2de, 4.4);
   sunLight.castShadow = true;
-  sunLight.shadow.mapSize.set(2048, 2048);
-  sunLight.shadow.camera.left = -760;
-  sunLight.shadow.camera.right = 760;
-  sunLight.shadow.camera.top = 760;
-  sunLight.shadow.camera.bottom = -760;
-  sunLight.shadow.camera.near = 1;
-  sunLight.shadow.camera.far = 5000;
-  sunLight.shadow.bias = -0.0008;
-  sunLight.shadow.normalBias = 0.6;
-  sunLight.target.position.set(0, 0, 100);
+  sunLight.shadow.mapSize.set(4096, 4096);
+  sunLight.shadow.camera.left = -460;
+  sunLight.shadow.camera.right = 460;
+  sunLight.shadow.camera.top = 450;
+  sunLight.shadow.camera.bottom = -450;
+  sunLight.shadow.camera.near = 10;
+  sunLight.shadow.camera.far = 4200;
+  sunLight.shadow.bias = -0.00028;
+  sunLight.shadow.normalBias = 0.14;
+  sunLight.target.position.set(0, 32, 285);
   scene.add(sunLight);
   scene.add(sunLight.target);
 
@@ -559,7 +616,7 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
         continue;
       }
       pt.position.set(item.spot.x, item.spot.y, item.spot.z);
-      pt.intensity = currentGlowFactor * 20.0;
+      pt.intensity = currentGlowFactor * 26.0;
       pt.visible = true;
     }
   }
@@ -688,11 +745,27 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
     const h = ((state.hour % 24) + 24) % 24;
     const kf = sampleTimeKeyframes(h);
 
-    // Solar angle: 05:45 sunrise (east, +X), 11:52 peak (high), 18:00 sunset (west, -X)
-    // Symmetric so Dawn (06:00) and Dusk (17:45) both sit at ~4 deg golden-hour elevation.
-    const dayProgress = (h - 5.75) / 12.25; // 0 at 05:45, 1 at 18:00
-    const sunElevDeg = Math.sin(dayProgress * Math.PI) * 64; // -64 .. +64
-    const sunAzimDeg = 92 - dayProgress * 142; // East (+92) -> South-ish (+21) -> West (-50)
+    // Sculptural raking solar trajectory:
+    // - 06:15 Dawn (朝霞): ~12.5 deg low East-Northeast (+112 deg) casting long golden-rose morning shadows
+    // - 13:30 Day (白天): ~36 deg angled cross-street sun (-62 deg West-Southwest), NEVER flat 90-deg overhead!
+    // - 17:30 Sunset (傍晚): ~12.5 deg low West-Northwest (-116 deg) casting dramatic pre-sunset shadows & Tyndall rays!
+    const dayProgress = (h - 5.45) / 12.77; // 0 at 05:27 sunrise, 1 at 18:13 sunset
+    const rawSin = Math.sin(dayProgress * Math.PI);
+    const sunElevDeg = rawSin >= 0
+      ? Math.pow(rawSin, 0.66) * 39.0
+      : -Math.pow(-rawSin, 0.85) * 48.0;
+
+    // Keep azimuth strongly cross-street throughout daytime so facades & plinths always cast bold diagonal shadows:
+    // Sweeps +118 deg (ENE morning) -> +64 deg (late morning) -> -62 deg (13:30 Day) -> -116 deg (17:30 WNW Sunset)
+    let sunAzimDeg;
+    if (dayProgress <= 0.46) {
+      sunAzimDeg = THREE.MathUtils.lerp(122, 58, THREE.MathUtils.clamp(dayProgress / 0.46, 0, 1));
+    } else if (dayProgress <= 0.60) {
+      const tMid = (dayProgress - 0.46) / 0.14;
+      sunAzimDeg = THREE.MathUtils.lerp(58, -58, tMid * tMid * (3 - 2 * tMid));
+    } else {
+      sunAzimDeg = THREE.MathUtils.lerp(-58, -118, THREE.MathUtils.clamp((dayProgress - 0.60) / 0.40, 0, 1));
+    }
 
     const sunDir = new THREE.Vector3().setFromSphericalCoords(
       1,
@@ -701,28 +774,31 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
     );
     const moonDir = new THREE.Vector3().setFromSphericalCoords(
       1,
-      THREE.MathUtils.degToRad(90 - Math.max(18, -sunElevDeg * 0.85)),
-      THREE.MathUtils.degToRad(sunAzimDeg + 165),
+      THREE.MathUtils.degToRad(90 - 34),
+      THREE.MathUtils.degToRad(-128),
     );
 
-    const sunUpFactor = THREE.MathUtils.smoothstep(sunElevDeg, -4, 14);
+    const sunUpFactor = THREE.MathUtils.smoothstep(sunElevDeg, -2.5, 11.0);
     const nightFactor = 1.0 - THREE.MathUtils.smoothstep(sunElevDeg, -6, 8);
-    const moonUpFactor = THREE.MathUtils.smoothstep(-sunElevDeg, 1, 14);
-    // Summer civil-twilight blue hour (~18:15–19:30): sky is still luminous cobalt blue with no dense starfield yet.
+    const moonUpFactor = THREE.MathUtils.smoothstep(-sunElevDeg, 1, 12);
+    // Civil-twilight Blue Hour (~18:15–19:35): electric cobalt sky + warm western afterglow
     const blueHourFactor =
-      THREE.MathUtils.smoothstep(h, 17.95, 18.55) * (1.0 - THREE.MathUtils.smoothstep(h, 19.15, 20.0));
+      THREE.MathUtils.smoothstep(h, 18.0, 18.55) * (1.0 - THREE.MathUtils.smoothstep(h, 19.15, 20.05));
+    const dawnDuskGlow =
+      THREE.MathUtils.smoothstep(h, 5.1, 6.0) * (1.0 - THREE.MathUtils.smoothstep(h, 6.6, 8.2)) +
+      THREE.MathUtils.smoothstep(h, 16.4, 17.35) * (1.0 - THREE.MathUtils.smoothstep(h, 18.85, 19.65));
     const deepNightFactor =
       (h < 5.2 ? 1.0 - THREE.MathUtils.smoothstep(h, 4.2, 5.1) : 0.0) +
-      (h > 19.1 ? THREE.MathUtils.smoothstep(h, 19.25, 20.3) : 0.0);
+      (h > 19.2 ? THREE.MathUtils.smoothstep(h, 19.3, 20.3) : 0.0);
 
     // Weather modifiers
     const w = state.weather;
     const inten = state.intensity;
-    let cloudCover = 0.3;
+    let cloudCover = 0.24;
     let cloudDarkness = 0.0;
     let sunDamp = 1.0;
-    let fogNear = 900;
-    let fogFar = 4200;
+    let fogNear = 1150;
+    let fogFar = 4800;
     let wetness = 0.0;
     let snowCover = 0.0;
     let exposureBoost = 1.0;
@@ -730,13 +806,13 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
     if (w === 'cloudy') {
       cloudCover = 0.65 + 0.25 * inten;
       cloudDarkness = 0.25 + 0.2 * inten;
-      sunDamp = 1.0 - 0.55 * inten;
-      fogNear = 520;
-      fogFar = 2800;
+      sunDamp = 1.0 - 0.48 * inten;
+      fogNear = 560;
+      fogFar = 2900;
     } else if (w === 'rain') {
       cloudCover = 0.88 + 0.1 * inten;
-      cloudDarkness = 0.58 + 0.25 * inten;
-      sunDamp = 1.0 - 0.78 * inten;
+      cloudDarkness = 0.56 + 0.24 * inten;
+      sunDamp = 1.0 - 0.74 * inten;
       fogNear = 240 - 90 * inten;
       fogFar = 1650 - 550 * inten;
       wetness = 0.65 + 0.35 * inten;
@@ -744,83 +820,93 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
     } else if (w === 'snow') {
       cloudCover = 0.78 + 0.16 * inten;
       cloudDarkness = 0.22 + 0.12 * inten;
-      sunDamp = 1.0 - 0.62 * inten;
+      sunDamp = 1.0 - 0.58 * inten;
       fogNear = 220 - 80 * inten;
       fogFar = 1400 - 450 * inten;
       snowCover = 0.45 + 0.55 * inten;
-      exposureBoost = 0.96;
+      exposureBoost = 0.98;
     } else if (w === 'fog') {
       cloudCover = 0.55 + 0.2 * inten;
       cloudDarkness = 0.15;
-      sunDamp = 1.0 - 0.65 * inten;
-      fogNear = 45 - 25 * inten;
-      fogFar = 480 - 230 * inten;
+      sunDamp = 1.0 - 0.62 * inten;
+      fogNear = 55 - 25 * inten;
+      fogFar = 520 - 230 * inten;
     }
 
     // Sky uniforms
     skyMaterial.uniforms.uZenith.value.copy(kf.zenith);
+    skyMaterial.uniforms.uMidSky.value.copy(kf.midSky);
     skyMaterial.uniforms.uHorizon.value.copy(kf.horizon);
+    skyMaterial.uniforms.uGlowColor.value.copy(kf.glowColor);
     if (w === 'rain') {
-      skyMaterial.uniforms.uZenith.value.lerp(new THREE.Color('#1f2630'), 0.55 * inten);
-      skyMaterial.uniforms.uHorizon.value.lerp(new THREE.Color('#47525e'), 0.5 * inten);
+      skyMaterial.uniforms.uZenith.value.lerp(new THREE.Color('#1f2836'), 0.55 * inten);
+      skyMaterial.uniforms.uMidSky.value.lerp(new THREE.Color('#344050'), 0.55 * inten);
+      skyMaterial.uniforms.uHorizon.value.lerp(new THREE.Color('#4d5968'), 0.5 * inten);
     } else if (w === 'snow' || w === 'fog') {
       const overcastGray = new THREE.Color().lerpColors(
-        new THREE.Color('#232c3b'),
-        new THREE.Color('#cfd8e0'),
+        new THREE.Color('#253042'),
+        new THREE.Color('#cfd8e2'),
         1.0 - nightFactor,
       );
       skyMaterial.uniforms.uZenith.value.lerp(overcastGray, 0.55 * inten);
+      skyMaterial.uniforms.uMidSky.value.lerp(overcastGray, 0.58 * inten);
       skyMaterial.uniforms.uHorizon.value.lerp(overcastGray, 0.62 * inten);
     }
     skyMaterial.uniforms.uSunColor.value.copy(kf.sunColor);
-    skyMaterial.uniforms.uSunDirection.value.copy(sunDir);
+    // Keep Blue-Hour afterglow anchored to the western sunset azimuth (-120 deg)
+    const skySunDir = sunElevDeg > -2.0
+      ? sunDir
+      : new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(92), THREE.MathUtils.degToRad(-120));
+    skyMaterial.uniforms.uSunDirection.value.copy(skySunDir);
     skyMaterial.uniforms.uMoonDirection.value.copy(moonDir);
     skyMaterial.uniforms.uStarIntensity.value =
       Math.min(1, deepNightFactor) * (1.0 - Math.min(1, cloudCover * 1.1));
-    skyMaterial.uniforms.uMoonVisibility.value = moonUpFactor * (1.0 - blueHourFactor * 0.65);
+    skyMaterial.uniforms.uMoonVisibility.value = moonUpFactor * (1.0 - blueHourFactor * 0.55);
     skyMaterial.uniforms.uCloudCover.value = cloudCover;
     skyMaterial.uniforms.uCloudDarkness.value = cloudDarkness;
+    skyMaterial.uniforms.uAfterglowStrength.value = THREE.MathUtils.clamp(dawnDuskGlow * 0.92 + blueHourFactor * 0.68, 0, 1);
 
-    // Cloud tint picks up warm sunrise/sunset glow, luminous periwinkle-rose in summer blue hour, and darkens at night
-    const warmFactor = THREE.MathUtils.clamp(1.0 - Math.abs(sunElevDeg - 5) / 18, 0, 1) * (1 - nightFactor * 0.7);
+    // Cloud tint picks up rose-gold dawn/sunset fire, electric periwinkle in blue hour, and moonlit slate at night
+    const warmFactor = THREE.MathUtils.clamp(1.0 - Math.abs(sunElevDeg - 8) / 18, 0, 1) * (1 - nightFactor * 0.7);
     skyMaterial.uniforms.uCloudTint.value
-      .set('#f6f8fc')
-      .lerp(kf.sunColor, warmFactor * 0.55)
-      .lerp(new THREE.Color('#24304a'), Math.min(1, deepNightFactor) * 0.82)
-      .lerp(new THREE.Color('#9fb0db'), blueHourFactor * 0.75);
+      .set('#f8fbff')
+      .lerp(kf.glowColor, warmFactor * 0.65)
+      .lerp(new THREE.Color('#344870'), Math.min(1, deepNightFactor) * 0.72)
+      .lerp(new THREE.Color('#8ba8e8'), blueHourFactor * 0.78);
 
-    // Directional Sun / Blue-Hour Sky Key / Moon light
-    if (sunElevDeg > -2.5) {
+    // Directional Sun / Blue-Hour Sky Key / Crisp Moonlight (strong chiaroscuro shadows!)
+    if (sunElevDeg > -1.5) {
       sunLight.position.copy(sunDir).multiplyScalar(1800);
       sunLight.color.copy(kf.sunColor);
-      sunLight.intensity = (0.4 + 2.75 * sunUpFactor) * sunDamp;
+      sunLight.intensity = (1.15 + 3.75 * sunUpFactor) * sunDamp;
     } else if (blueHourFactor > 0.05) {
-      // Soft cool-blue twilight sky key from the western horizon so facades & roofs model cleanly at 18:45
       const twilightDir = new THREE.Vector3().setFromSphericalCoords(
         1,
-        THREE.MathUtils.degToRad(90 - 24),
-        THREE.MathUtils.degToRad(-58),
+        THREE.MathUtils.degToRad(90 - 25),
+        THREE.MathUtils.degToRad(-112),
       );
       sunLight.position.copy(twilightDir).multiplyScalar(1800);
-      sunLight.color.setHex(0x88b2f2);
-      sunLight.intensity = THREE.MathUtils.lerp(0.32 * moonUpFactor, 0.78, blueHourFactor) * sunDamp;
+      sunLight.color.setHex(0x7aaeff);
+      sunLight.intensity = THREE.MathUtils.lerp(1.12 * moonUpFactor, 1.35, blueHourFactor) * sunDamp;
     } else {
-      // Moonlight
+      // Luminous silver-blue moonlight so roofs, hillside trees & stepped plinths model clearly at night
       sunLight.position.copy(moonDir).multiplyScalar(1800);
-      sunLight.color.setHex(0x8cb0e8);
-      sunLight.intensity = 0.32 * moonUpFactor * sunDamp;
+      sunLight.color.setHex(0x9bc0f5);
+      sunLight.intensity = 1.15 * moonUpFactor * sunDamp;
     }
+    sunLight.updateMatrixWorld();
+    sunLight.target.updateMatrixWorld();
 
     // Hemisphere light
     hemisphere.color.copy(kf.hemiSky);
     hemisphere.groundColor.copy(kf.hemiGround);
-    hemisphere.intensity = kf.hemiIntensity * (w === 'rain' ? 0.85 : 1.0);
+    hemisphere.intensity = kf.hemiIntensity * (w === 'rain' ? 0.88 : 1.0);
 
     // Fog
     scene.fog.color.copy(kf.fogColor);
     if (w === 'rain') scene.fog.color.lerp(new THREE.Color('#4a5562'), 0.45 * (1 - nightFactor * 0.7));
     if (w === 'snow' || w === 'fog') {
-      const fogTint = nightFactor > 0.5 ? new THREE.Color('#1d2738') : new THREE.Color('#cbd5df');
+      const fogTint = nightFactor > 0.5 ? new THREE.Color('#223048') : new THREE.Color('#cbd5df');
       scene.fog.color.lerp(fogTint, 0.55 * inten);
     }
     scene.fog.near = fogNear;
@@ -831,10 +917,10 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
     scene.environmentIntensity = kf.envIntensity * (w === 'rain' ? 1.15 : 1.0);
 
     // Realistic urban lighting schedule:
-    // - Morning (05:00 -> 06:00): night lights fade out as people wake & sun rises (0 at 06:00 Dawn)
-    // - Evening (16:45 -> 18:30): streetlamps, bars, shops & homes turn on (~0.65 at 17:45 Dusk, 1.0 by 18:30)
-    const morningFade = h < 6.5 ? 1.0 - THREE.MathUtils.smoothstep(h, 5.0, 6.0) : 0.0;
-    const eveningRamp = h >= 16.5 ? THREE.MathUtils.smoothstep(h, 16.75, 18.5) : 0.0;
+    // - Dawn (05:15 -> 06:20): lingering warm street/shop glow softly complements morning glow
+    // - Sunset (17:00 -> 18:20): shops & lanterns begin glowing warmly (~0.55 at 17:30 Sunset, 1.0 at 18:45 Blue Hour)
+    const morningFade = h < 6.6 ? 1.0 - THREE.MathUtils.smoothstep(h, 5.2, 6.35) : 0.0;
+    const eveningRamp = h >= 16.6 ? THREE.MathUtils.smoothstep(h, 16.85, 18.25) : 0.0;
     const urbanSchedule = Math.max(morningFade, eveningRamp);
     const glowFactor = Math.max(urbanSchedule, (w === 'rain' || w === 'fog') ? 0.38 * inten : 0);
     currentGlowFactor = glowFactor;
@@ -845,7 +931,7 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
     }
     if (lampPoolMesh) {
       lampPoolMesh.visible = glowFactor > 0.04;
-      lampPoolMesh.material.opacity = glowFactor * 0.18;
+      lampPoolMesh.material.opacity = glowFactor * 0.26;
     }
 
     // Update street materials for night emissives, wet rain reflections, and snow dusting

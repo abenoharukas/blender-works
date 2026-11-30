@@ -13,9 +13,11 @@ import {
   promenadeCurvature,
   secondaryAvenueX,
   secondaryAvenueYaw,
+  ewAvenueZ,
+  ewAvenueAngle,
   terrainHeightAt,
   terrainPitchZAt,
-} from './models.js?v=20261128f';
+} from './models.js?v=20261130c';
 import {
   createWallCladdingPBR,
   createBlockWallPBR,
@@ -209,7 +211,7 @@ function buildHillsideTerrainGeometry() {
     const z = zs[iz];
     for (let ix = 0; ix < nx; ix++) {
       const x = xs[ix];
-      const y = terrainHeightAt(x, z) - 0.05;
+      const y = terrainHeightAt(x, z) - 0.12;
       pos[ptr++] = x;
       pos[ptr++] = y;
       pos[ptr++] = z;
@@ -241,6 +243,39 @@ function buildHillsideTerrainGeometry() {
   geom.setIndex(new THREE.BufferAttribute(indices, 1));
   geom.computeVertexNormals();
   return geom;
+}
+
+/** Procedural simulated green lawn turf texture (mottled grass patches + fine blades). */
+function createSimulatedGrassTexture(seed = 0x2a9f41, repeat = 1) {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const g = c.getContext('2d');
+  g.fillStyle = '#4e7738';
+  g.fillRect(0, 0, 256, 256);
+  const prng = mulberry32(seed);
+  for (let i = 0; i < 90; i++) {
+    const x = prng() * 256;
+    const y = prng() * 256;
+    const r = 10 + prng() * 28;
+    g.fillStyle = prng() < 0.5 ? 'rgba(98, 146, 66, 0.24)' : 'rgba(54, 92, 38, 0.22)';
+    g.beginPath();
+    g.arc(x, y, r, 0, Math.PI * 2);
+    g.fill();
+  }
+  for (let i = 0; i < 2400; i++) {
+    const x = prng() * 256;
+    const y = prng() * 256;
+    g.fillStyle = prng() < 0.45 ? 'rgba(122, 168, 78, 0.35)' : 'rgba(42, 74, 30, 0.32)';
+    g.fillRect(x, y, 1.5, 3 + prng() * 3.5);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  if (repeat !== 1) tex.repeat.set(repeat, repeat);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
 }
 
 /**
@@ -1241,9 +1276,10 @@ function createMaterialLibrary() {
     lane: std('lane_asphalt', { color: 0x484b50, roughness: 0.85 }),
     asphaltApron: std('asphalt_apron', { color: 0x56585c, roughness: 0.86 }),
     sidewalk: std('sidewalk', { color: 0x9e9a92, roughness: 0.86 }),
-    plaza: std('plaza_granite', { color: 0x9b958c, roughness: 0.78 }),
+    plaza: std('plaza_lawn', { map: createSimulatedGrassTexture(0x3b71a2, 18), roughness: 0.92 }),
     plazaBorder: std('plaza_border', { color: 0x7e7971, roughness: 0.82 }),
-    lotPad: std('lot_pad', { color: 0x868279, roughness: 0.92 }),
+    lotPad: std('lot_pad', { map: createSimulatedGrassTexture(0x61c327, 2), roughness: 0.92 }),
+    parkGrass: std('park_grass', { map: createSimulatedGrassTexture(0x52a91b, 2), roughness: 0.90 }),
     roadPaint: std('road_paint', { color: 0xeae4d7, roughness: 0.68 }),
     tactileYellow: std('tactile_yellow', { color: 0xd9a826, roughness: 0.72 }),
     concrete: std('concrete', { color: 0xb2ada3, roughness: 0.88 }),
@@ -1362,6 +1398,56 @@ function sampleSecondaryAvenueCenter(baseX, z) {
   };
 }
 
+function sampleEWAvenueCenter(baseZ, x) {
+  const z = ewAvenueZ(baseZ, x);
+  const ang = ewAvenueAngle(baseZ, x);
+  return {
+    x,
+    y: terrainHeightAt(x, z),
+    z,
+    angle: ang,
+    yaw: Math.PI * 0.5 - ang,
+    tx: Math.cos(ang),
+    tz: Math.sin(ang),
+  };
+}
+
+function sampleCurveEW(zFn, x) {
+  const z = zFn(x);
+  const eps = 0.5;
+  const dzDx = (zFn(x + eps) - zFn(x - eps)) / (2 * eps);
+  const ang = Math.atan2(dzDx, 1);
+  return {
+    x,
+    y: terrainHeightAt(x, z),
+    z,
+    angle: ang,
+    yaw: Math.PI * 0.5 - ang,
+    tx: Math.cos(ang),
+    tz: Math.sin(ang),
+  };
+}
+
+/** Solve exact intersection Z between a curved N-S avenue and a curved E-W avenue. */
+function intersectNSWithEW(sampleNS, baseZ) {
+  let z = baseZ;
+  for (let i = 0; i < 2; i++) {
+    const x = sampleNS(z).x;
+    z = ewAvenueZ(baseZ, x);
+  }
+  return z;
+}
+
+/** Solve exact intersection X between a curved E-W avenue and a curved N-S avenue. */
+function intersectEWWithNS(baseZ, nsXFn, guessX) {
+  let x = guessX;
+  for (let i = 0; i < 2; i++) {
+    const z = ewAvenueZ(baseZ, x);
+    x = nsXFn(z);
+  }
+  return x;
+}
+
 /**
  * Extrudes every zebra crosswalk stripe (and optional approaching left-lane stop line)
  * directly on the road's 3D curve & slope function `sampleFn` so stripes stay 100% parallel
@@ -1430,8 +1516,9 @@ function addCurvedNorthSouthAvenue(mats, sampleFn, z0, z1, {
     if (g) mats.road.add(g);
   }
 
-  // Split sidewalks, curbs & tactile strips cleanly at cross-street intersections!
-  const crossCuts = crossZs.map((cz) => [cz - 4.4, cz + 4.4]);
+  // Split sidewalks, curbs & tactile strips cleanly at curved cross-street intersections!
+  const actualCrossZs = crossZs.map((cz) => intersectNSWithEW(sampleFn, cz));
+  const crossCuts = actualCrossZs.map((cz) => [cz - 4.6, cz + 4.6]);
   const walkSpans = subtractSpans(z0, z1, crossCuts);
 
   for (const s of [-1, 1]) {
@@ -1479,7 +1566,7 @@ function addCurvedNorthSouthAvenue(mats, sampleFn, z0, z1, {
 
     if (withDrainGrates) {
       for (let gz = z0 + 12; gz < z1 - 12; gz += 15) {
-        if (crossZs.some((cz) => Math.abs(gz - cz) < 6.0)) continue;
+        if (actualCrossZs.some((cz) => Math.abs(gz - cz) < 6.2)) continue;
         const u = s * (roadHalf - 0.16);
         const grateGeo = ribbonBoxGeometry(sampleFn, gz - 0.43, gz + 0.43, 0.43, {
           offset: u,
@@ -1497,7 +1584,7 @@ function addCurvedNorthSouthAvenue(mats, sampleFn, z0, z1, {
 
   if (!promenade) {
     for (let z = z0 + 9; z < z1 - 9; z += 9.5) {
-      if (crossZs.some((cz) => Math.abs(z - cz) < 6.5)) continue;
+      if (actualCrossZs.some((cz) => Math.abs(z - cz) < 6.8)) continue;
       const dashGeo = ribbonBoxGeometry(sampleFn, z - 1.9, z + 1.9, 0.95, {
         offset: 0,
         width: 0.14,
@@ -1510,28 +1597,21 @@ function addCurvedNorthSouthAvenue(mats, sampleFn, z0, z1, {
   }
 }
 
-function addEastWestAvenue(mats, z, x0, x1, roadHalf = 4.2, walkW = 1.9, nsAvenueXs = []) {
+function addEastWestAvenue(mats, baseZ, x0, x1, roadHalf = 4.2, walkW = 1.9, nsAvenueXs = []) {
   if (x1 - x0 <= 2) return;
-  const sampleEW = (x) => ({
-    x,
-    y: terrainHeightAt(x, z),
-    z,
-    yaw: Math.PI * 0.5,
-    tx: 1,
-    tz: 0,
-  });
-  const stepLen = z > HILL.toeZ ? 5.5 : 16.0;
+  const sampleEW = (x) => sampleEWAvenueCenter(baseZ, x);
+  const stepLen = 5.5;
 
   const promRoadCuts = [];
   const cuts = [];
-  if (z >= STREET.from - 6 && z <= STREET.to + 8) {
-    const px = promenadeCenterX(z);
+  if (baseZ >= STREET.from - 6 && baseZ <= STREET.to + 8) {
+    const px = intersectEWWithNS(baseZ, promenadeCenterX, promenadeCenterX(baseZ));
     promRoadCuts.push([px - (STREET.road - 0.15), px + (STREET.road - 0.15)]);
-    cuts.push([px - (STREET.road + 0.3), px + (STREET.road + 0.3)]);
+    cuts.push([px - (STREET.road + 0.5), px + (STREET.road + 0.5)]);
   }
   for (const ax of nsAvenueXs) {
-    const sx = secondaryAvenueX(ax, z);
-    cuts.push([sx - 4.6, sx + 4.6]);
+    const sx = intersectEWWithNS(baseZ, (z) => secondaryAvenueX(ax, z), secondaryAvenueX(ax, baseZ));
+    cuts.push([sx - 4.8, sx + 4.8]);
   }
 
   for (const [rx0, rx1] of subtractSpans(x0, x1, promRoadCuts)) {
@@ -1561,7 +1641,7 @@ function addEastWestAvenue(mats, z, x0, x1, roadHalf = 4.2, walkW = 1.9, nsAvenu
   }
 
   for (let x = x0 + 9; x < x1 - 9; x += 9.5) {
-    if (cuts.some(([c0, c1]) => x > c0 - 5.5 && x < c1 + 5.5)) continue;
+    if (cuts.some(([c0, c1]) => x > c0 - 5.8 && x < c1 + 5.8)) continue;
     const dashGeo = ribbonBoxGeometry(sampleEW, x - 1.9, x + 1.9, 0.95, {
       offset: 0,
       width: 0.14,
@@ -1573,18 +1653,11 @@ function addEastWestAvenue(mats, z, x0, x1, roadHalf = 4.2, walkW = 1.9, nsAvenu
   }
 }
 
-/** Narrow 4.6 m Japanese local residential street (生活道路) draping over hillside contours. */
-function addResidentialLaneEW(mats, z, x0, x1) {
+/** Narrow 4.6 m Japanese local residential street (生活道路) curving organically over terrain contours. */
+function addResidentialLaneEW(mats, laneZFn, x0, x1) {
   if (x1 - x0 <= 4) return;
-  const sampleEW = (x) => ({
-    x,
-    y: terrainHeightAt(x, z),
-    z,
-    yaw: Math.PI * 0.5,
-    tx: 1,
-    tz: 0,
-  });
-  const stepLen = z > HILL.toeZ ? 6.0 : 18.0;
+  const sampleEW = (x) => sampleCurveEW(laneZFn, x);
+  const stepLen = 5.5;
   const laneGeo = ribbonBoxGeometry(sampleEW, x0, x1, stepLen, {
     offset: 0, width: 4.6, yBottom: -0.20, yTop: 0.07, followCrossTerrain: true,
   });
@@ -1693,36 +1766,45 @@ function populateCommercialStrip(mats, rnd, {
   mode = 'retail',
   sideKey = 'west',
   baseAvenueX = null,
+  baseAvenueZ = null,
 }) {
   let cursor = from;
   const depth = mode === 'dotonbori' ? 12.2 : 11.4;
   let stripSeq = sideKey === 'east' ? 17 : 0;
   let currentBlock = -1;
   let lotInBlock = 0;
+  const resolvedCross = axis === 'z'
+    ? crossCoords.map((c) => {
+      const sampleNS = mode === 'dotonbori'
+        ? samplePromenadeCenter
+        : (baseAvenueX !== null ? (z) => sampleSecondaryAvenueCenter(baseAvenueX, z) : (z) => ({ x: fixedCoord, z }));
+      return intersectNSWithEW(sampleNS, c);
+    })
+    : crossCoords;
 
   while (cursor < to - 5.5) {
-    const nearCross = crossCoords.find((c) => cursor + 8 > c - 7.5 && cursor < c + 7.5);
+    const nearCross = resolvedCross.find((c) => cursor + 8 > c - 8.2 && cursor < c + 8.2);
     if (nearCross !== undefined) {
-      cursor = nearCross + 8.0;
+      cursor = nearCross + 8.6;
       continue;
     }
 
-    const distToNextCross = crossCoords
+    const distToNextCross = resolvedCross
       .filter((c) => c > cursor)
-      .reduce((min, c) => Math.min(min, c - 7.5 - cursor), to - cursor);
+      .reduce((min, c) => Math.min(min, c - 8.2 - cursor), to - cursor);
 
     if (distToNextCross < 6.0) {
-      cursor += distToNextCross + 15.5;
+      cursor += distToNextCross + 16.8;
       continue;
     }
 
-    const blockIdx = crossCoords.filter((c) => c < cursor).length - 1;
+    const blockIdx = resolvedCross.filter((c) => c < cursor).length - 1;
     if (blockIdx !== currentBlock) {
       currentBlock = blockIdx;
       lotInBlock = 0;
     }
 
-    const atCorner = crossCoords.some((c) => Math.abs(cursor - (c + 8.0)) < 2.2 || Math.abs((cursor + 12) - (c - 7.5)) < 3.5);
+    const atCorner = resolvedCross.some((c) => Math.abs(cursor - (c + 8.6)) < 2.2 || Math.abs((cursor + 12) - (c - 8.2)) < 3.5);
     let lotW;
     let builderType;
     let slotSpec = null;
@@ -1809,6 +1891,34 @@ function populateCommercialStrip(mats, rnd, {
         walkYL = terrainHeightAt(cx - hw * cosL + zToe * sinL, cz + hw * sinL + zToe * cosL) + 0.20;
         walkYR = terrainHeightAt(cx + hw * cosL + zToe * sinL, cz - hw * sinL + zToe * cosL) + 0.20;
         lotBaseY = Math.max(walkYL, walkYR) + 0.24;
+        rampDepth = 1.12;
+      }
+    } else if (axis === 'x' && baseAvenueZ !== null) {
+      const sideSign = fixedCoord > baseAvenueZ ? 1 : -1;
+      const roadZ = ewAvenueZ(baseAvenueZ, mid);
+      const roadAng = ewAvenueAngle(baseAvenueZ, mid);
+      const offsetAbs = Math.abs(fixedCoord - baseAvenueZ);
+      cx = mid - sideSign * offsetAbs * Math.sin(roadAng);
+      cz = roadZ + sideSign * offsetAbs * Math.cos(roadAng);
+      lotYaw = (sideSign < 0 ? 0 : Math.PI) - roadAng;
+      if (cz > HILL.toeZ && Math.abs(cx - promenadeCenterX(cz)) < 23.6) {
+        cursor += lotW + 0.4;
+        continue;
+      }
+      if ([-600, -460, -182, 182, 460, 600].some((ax) => Math.abs(cx - secondaryAvenueX(ax, cz)) < 21.2)) {
+        cursor += lotW + 0.4;
+        continue;
+      }
+      if (cz > HILL.toeZ) {
+        const cosL = Math.cos(lotYaw);
+        const sinL = Math.sin(lotYaw);
+        const zToe = depth * 0.5 + 0.20 + 1.12;
+        walkYL = terrainHeightAt(cx - hw * cosL + zToe * sinL, cz + hw * sinL + zToe * cosL) + 0.19;
+        walkYR = terrainHeightAt(cx + hw * cosL + zToe * sinL, cz - hw * sinL + zToe * cosL) + 0.19;
+        const backX = cx - sinL * (depth * 0.5);
+        const backZ = cz - cosL * (depth * 0.5);
+        const backY = Math.max(terrainHeightAt(backX - hw * cosL, backZ + hw * sinL), terrainHeightAt(backX + hw * cosL, backZ - hw * sinL));
+        lotBaseY = Math.max(walkYL, walkYR, backY - 0.55) + 0.24;
         rampDepth = 1.12;
       }
     } else {
@@ -1916,17 +2026,20 @@ function populateCommercialStrip(mats, rnd, {
  * stay cleanly outside the winding Shotengai & curving secondary N-S avenues!
  */
 function clampResidentialSpanAtZ(x0, x1, z) {
-  if (z <= HILL.toeZ) return [x0, x1];
   let a = x0;
   let b = x1;
-  const promX = promenadeCenterX(z);
-  const promClear = 23.0;
-  if (b > promX - promClear && a < promX) b = Math.min(b, promX - promClear);
-  if (a < promX + promClear && b > promX) a = Math.max(a, promX + promClear);
+  if (z > HILL.toeZ) {
+    const promX = promenadeCenterX(z);
+    const promClear = 23.2;
+    if (b > promX - promClear && a < promX) b = Math.min(b, promX - promClear);
+    if (a < promX + promClear && b > promX) a = Math.max(a, promX + promClear);
+  }
 
-  for (const baseAx of [-460, -182, 182, 460]) {
+  for (const baseAx of [-600, -460, -182, 182, 460, 600]) {
     const sx = secondaryAvenueX(baseAx, z);
-    const clear = z < 524 || Math.abs(baseAx) < 250 ? 20.8 : 8.0;
+    const hasComm = (Math.abs(baseAx) === 182 && z > -355 && z < 590)
+      || (Math.abs(baseAx) === 460 && z > 145 && z < 525);
+    const clear = hasComm ? 21.0 : 8.2;
     if (b > sx - clear && a < sx) b = Math.min(b, sx - clear);
     if (a < sx + clear && b > sx) a = Math.max(a, sx + clear);
   }
@@ -1976,81 +2089,274 @@ function placeTerracedIkkodate(mats, rnd, cx, cz, yaw, lotW, lotD, laneZ) {
 }
 
 /**
- * Subdivides a superblock `[x0..x1] x [z0..z1]` into hillside-draped East-West residential lanes
- * and stepped Japanese *hinadan* detached-house terraces (一戸建て住宅街).
+ * Builds a Japanese neighborhood pocket green space (小绿地 / 児童公園) on a
+ * hillside-terraced or lowland residential lot or leftover curved-road wedge.
  */
-function populateIkkodateBlock(mats, rnd, { x0, x1, z0, z1, lampSpots = null }) {
+function placePocketGreenSpace(mats, rnd, cx, cz, yaw, lotW, lotD, laneZ, lampSpots = null) {
+  if (lotW < 3.2 || lotD < 3.5) return;
+  let baseY = 0;
+  let retainDepth = 0;
+  let walkYL;
+  let walkYR;
+  if (cz > HILL.toeZ) {
+    const hw = (lotW - 0.18) * 0.5;
+    const hd = lotD * 0.5;
+    const cosL = Math.cos(yaw);
+    const sinL = Math.sin(yaw);
+    const zToe = hd - 0.06 + 0.80;
+    walkYL = terrainHeightAt(cx - hw * cosL + zToe * sinL, cz + hw * sinL + zToe * cosL) + 0.07;
+    walkYR = terrainHeightAt(cx + hw * cosL + zToe * sinL, cz - hw * sinL + zToe * cosL) + 0.07;
+    const yCorners = [
+      terrainHeightAt(cx - hw, cz - hd),
+      terrainHeightAt(cx + hw, cz - hd),
+      terrainHeightAt(cx - hw, cz + hd),
+      terrainHeightAt(cx + hw, cz + hd),
+    ];
+    const minY = Math.min(...yCorners);
+    const maxY = Math.max(...yCorners);
+    baseY = Math.max(walkYL + 0.24, walkYR + 0.24, maxY - 0.22);
+    retainDepth = Math.max(1.35, baseY - minY + 0.95);
+  }
+
+  const lot = new LotContext(cx, cz, yaw, baseY);
+  if (retainDepth > 0) {
+    addHillsideRetainingBase(lot, mats, {
+      w: lotW,
+      d: lotD,
+      depthDown: retainDepth,
+      style: 'residential',
+      walkYL,
+      walkYR,
+      rampDepth: Math.abs(cz - laneZ) > 1.0 ? 0.80 : 0,
+    });
+  }
+
+  const w = lotW - 0.28;
+  const d = lotD - 0.28;
+  // Low stone curb + non-overlapping lush green lawn bed
+  lot.addBox(mats.concrete, w, 0.16, d, 0, 0.08, 0);
+  lot.addBox(mats.parkGrass, w - 0.36, 0.08, d - 0.36, 0, 0.21, 0);
+
+  // Clipped perimeter hedges along back & sides (street-facing +Z side stays open)
+  lot.addBox(mats.hedge, w - 0.55, 0.72, 0.46, 0, 0.52, -d * 0.5 + 0.38);
+  if (w >= 4.4) {
+    lot.addBox(mats.hedge, 0.42, 0.68, d * 0.62, -w * 0.5 + 0.34, 0.50, -d * 0.12);
+    lot.addBox(mats.hedge, 0.42, 0.68, d * 0.62, w * 0.5 - 0.34, 0.50, -d * 0.12);
+  }
+
+  // Seasonal flowerbed strips along the sunny front edge
+  const flowerMat = mats.flowers[Math.floor(rnd() * mats.flowers.length)];
+  const bedW = Math.min(w * 0.34, 2.8);
+  if (w >= 5.2) {
+    lot.addBox(mats.hedge, bedW, 0.30, 0.62, -w * 0.27, 0.34, d * 0.5 - 0.58);
+    lot.addBox(flowerMat, bedW - 0.22, 0.14, 0.46, -w * 0.27, 0.52, d * 0.5 - 0.58);
+    lot.addBox(mats.hedge, bedW, 0.30, 0.62, w * 0.27, 0.34, d * 0.5 - 0.58);
+    lot.addBox(flowerMat, bedW - 0.22, 0.14, 0.46, w * 0.27, 0.52, d * 0.5 - 0.58);
+  } else {
+    lot.addBox(flowerMat, w - 0.85, 0.18, 0.48, 0, 0.28, d * 0.5 - 0.52);
+  }
+
+  // Pocket park footpath, wooden bench & warm bollard lamp on fuller lots
+  if (w >= 6.8 && d >= 6.5) {
+    lot.addBox(mats.sidewalk, 1.55, 0.05, d * 0.66, 0, 0.21, d * 0.14);
+    // Park bench
+    lot.addBox(mats.woodWarm, 1.65, 0.07, 0.46, 1.45, 0.58, 0.35);
+    lot.addBox(mats.woodWarm, 1.65, 0.38, 0.06, 1.45, 0.82, 0.14);
+    lot.addBox(mats.darkMetal, 0.08, 0.42, 0.42, 0.78, 0.36, 0.35);
+    lot.addBox(mats.darkMetal, 0.08, 0.42, 0.42, 2.12, 0.36, 0.35);
+    // Low warm garden bollard lamp
+    lot.addBox(mats.darkMetal, 0.12, 0.92, 0.12, -1.15, 0.64, d * 0.22);
+    lot.addBox(mats.terraceLampGlow, 0.14, 0.20, 0.14, -1.15, 1.06, d * 0.22);
+    if (lampSpots) {
+      const cosL = Math.cos(yaw);
+      const sinL = Math.sin(yaw);
+      const lx = -1.15;
+      const lz = d * 0.22;
+      const wx = cx + lx * cosL + lz * sinL;
+      const wz = cz - lx * sinL + lz * cosL;
+      lampSpots.push({ x: wx, y: baseY + 1.75, z: wz, groundY: baseY + 0.20, radius: 11 });
+    }
+  }
+
+  // 1–3 neighborhood trees (zelkova leafy, maple autumn, or pine)
+  const treeCount = w >= 8.5 ? 3 : (w >= 5.2 ? 2 : 1);
+  const styles = ['leafy', 'autumn', 'pine'];
+  for (let ti = 0; ti < treeCount; ti++) {
+    const tx = treeCount === 1 ? 0 : (-w * 0.28 + (w * 0.56 * ti) / (treeCount - 1));
+    const tz = -d * 0.16 + ((ti % 2) * 0.16 - 0.08) * d;
+    const scale = (w < 5.0 ? 0.72 : 0.88) + rnd() * 0.28;
+    const style = styles[Math.floor(rnd() * styles.length)];
+    addGardenTree(lot, mats, tx, tz, scale, style, true);
+  }
+}
+
+/**
+ * Subdivides a superblock `[x0..x1] x [z0..z1]` into bold S-curving East-West
+ * residential lanes, stepped Japanese *hinadan* detached-house terraces, and
+ * neighborhood pocket green spaces (小绿地) filling gaps and green corners.
+ */
+function populateIkkodateBlock(mats, rnd, { x0, x1, z0, z1, baseZ0 = null, baseZ1 = null, lampSpots = null }) {
   if (x1 - x0 < 10 || z1 - z0 < 12) return;
 
   const lanePitch = 28.5;
   const strips = Math.max(1, Math.round((z1 - z0) / lanePitch));
   const stripDepth = (z1 - z0) / strips;
 
+  // Expand raw search bounds so curved N-S avenues (+/-26 m swing) clamp cleanly
+  // to the actual curved road edge instead of leaving bare grey gaps.
+  const searchX0 = x0 - 30;
+  const searchX1 = x1 + 30;
   for (let s = 0; s < strips; s++) {
     const sz0 = z0 + s * stripDepth;
     const sz1 = sz0 + stripDepth;
-    const laneZ = (sz0 + sz1) * 0.5;
-    const [sx0, sx1] = clampResidentialSpanAtZ(x0, x1, laneZ);
+    const laneBaseZ = (sz0 + sz1) * 0.5;
+    const frac = (s + 0.5) / strips;
+    const [sx0, sx1] = clampResidentialSpanAtZ(searchX0, searchX1, laneBaseZ);
     if (sx1 - sx0 < 10) continue;
 
+    // Inherit the sweeping S-curve of bounding E-W avenues + crisp local S-bend inside the block
+    const spanX = Math.max(1, sx1 - sx0);
+    const sSign = ((s + Math.round((x0 + x1) * 0.01)) % 2 === 0) ? 1 : -1;
+    const localAmp = Math.min(4.6, Math.max(1.8, (stripDepth - 18) * 0.42));
+    const laneZFn = (x) => {
+      let off = 0;
+      if (baseZ0 !== null && baseZ1 !== null) {
+        const d0 = ewAvenueZ(baseZ0, x) - baseZ0;
+        const d1 = ewAvenueZ(baseZ1, x) - baseZ1;
+        off = d0 * (1 - frac) + d1 * frac;
+      }
+      const u = Math.max(0, Math.min(1, (x - sx0) / spanX));
+      const env = Math.sin(u * Math.PI);
+      return laneBaseZ + off + sSign * env * localAmp * Math.sin(u * Math.PI * 2.0);
+    };
+
     if (stripDepth >= 22) {
-      if (!insideAnyPlotPlaza((sx0 + sx1) * 0.5, laneZ, 2)) {
-        addResidentialLaneEW(mats, laneZ, sx0 + 0.5, sx1 - 0.5);
+      if (!insideAnyPlotPlaza((sx0 + sx1) * 0.5, laneZFn((sx0 + sx1) * 0.5), 2)) {
+        addResidentialLaneEW(mats, laneZFn, sx0 + 0.5, sx1 - 0.5);
         let lampIdx = 0;
         for (let lx = sx0 + 14; lx < sx1 - 12; lx += 28) {
-          if (insideAnyPlotPlaza(lx, laneZ, 4)) continue;
+          const c = sampleCurveEW(laneZFn, lx);
+          if (insideAnyPlotPlaza(c.x, c.z, 4)) continue;
           const side = (lampIdx++ % 2 === 0) ? 1 : -1;
-          const lz = laneZ + side * 2.22;
-          const gy = terrainHeightAt(lx, lz);
-          mats.darkMetal.add(box(0.09, 4.4, 0.09), lx, gy + 1.90, lz);
-          mats.darkMetal.add(box(0.08, 0.08, 0.65), lx, gy + 4.05, lz - side * 0.32);
-          mats.warmLamp.add(box(0.24, 0.14, 0.36), lx, gy + 3.98, lz - side * 0.58);
-          const poolZ = lz - side * 0.5;
-          const poolGround = terrainHeightAt(lx, poolZ);
+          const nx = -c.tz;
+          const nz = c.tx;
+          const px = c.x + side * 2.22 * nx;
+          const pz = c.z + side * 2.22 * nz;
+          const gy = terrainHeightAt(px, pz);
+          const lampLot = new LotContext(px, pz, -c.angle, gy);
+          lampLot.addBox(mats.darkMetal, 0.09, 4.4, 0.09, 0, 1.90, 0);
+          lampLot.addBox(mats.darkMetal, 0.08, 0.08, 0.65, 0, 4.05, -side * 0.32);
+          lampLot.addBox(mats.warmLamp, 0.24, 0.14, 0.36, 0, 3.98, -side * 0.58);
+          const poolX = px - side * 0.5 * nx;
+          const poolZ = pz - side * 0.5 * nz;
+          const poolGround = terrainHeightAt(poolX, poolZ);
           if (lampSpots) {
-            lampSpots.push({ x: lx, y: gy + 4.0, z: poolZ, groundY: poolGround, radius: 17 });
+            lampSpots.push({ x: poolX, y: gy + 4.0, z: poolZ, groundY: poolGround, radius: 17 });
           }
         }
       }
 
-      const lotD = Math.min(12.8, (stripDepth - 5.5) * 0.5);
-      const rows = [
-        { cz: laneZ - 2.75 - lotD * 0.5, yaw: 0 },
-        { cz: laneZ + 2.75 + lotD * 0.5, yaw: Math.PI },
+      const lotD = Math.min(12.0, (stripDepth - 6.2) * 0.5);
+      const rowDefs = [
+        { sideSign: -1, baseYaw: 0 },
+        { sideSign: 1, baseYaw: Math.PI },
       ];
 
       let innerPoleIdx = 0;
       for (let px = sx0 + 12; px < sx1 - 10; px += 52) {
-        if (Math.hypot(px, laneZ - 300) < 320 && !insideAnyPlotPlaza(px, laneZ + 2.2, 4)) {
-          const pz = laneZ + 2.25;
-          addUtilityPole(mats, px, pz, rnd() < 0.3, 0, 1, innerPoleIdx++, terrainHeightAt(px, pz), 0);
+        const c = sampleCurveEW(laneZFn, px);
+        const pz = c.z + 2.25 * c.tx;
+        const ppx = c.x - 2.25 * c.tz;
+        if (Math.hypot(ppx, pz - 300) < 320 && !insideAnyPlotPlaza(ppx, pz, 4)) {
+          addUtilityPole(mats, ppx, pz, rnd() < 0.3, 0, 1, innerPoleIdx++, terrainHeightAt(ppx, pz), -c.angle);
         }
       }
 
-      for (const row of rows) {
-        const [rx0, rx1] = clampResidentialSpanAtZ(x0, x1, row.cz);
-        let lx = rx0 + 0.6;
-        while (lx < rx1 - 8.2) {
-          const lotW = Math.min(9.6 + rnd() * 3.0, rx1 - 0.6 - lx);
-          if (lotW < 8.0) break;
-          const cx = lx + lotW * 0.5;
-          if (!insideAnyPlotPlaza(cx, row.cz, 5)) {
-            placeTerracedIkkodate(mats, rnd, cx, row.cz, row.yaw, lotW, lotD, laneZ);
+      for (const row of rowDefs) {
+        const offAbs = 2.75 + lotD * 0.5;
+        let lx = sx0 + 0.8;
+        let lastWasPark = false;
+        while (lx < sx1 - 3.6) {
+          const rem = sx1 - 0.8 - lx;
+          if (rem < 8.0) {
+            // Turn leftover curved-road end wedge into a pocket green space (小绿地)
+            if (rem >= 3.6) {
+              const midX = lx + rem * 0.5;
+              const c = sampleCurveEW(laneZFn, midX);
+              const cx = c.x - row.sideSign * offAbs * c.tz;
+              const cz = c.z + row.sideSign * offAbs * c.tx;
+              const [rx0, rx1] = clampResidentialSpanAtZ(searchX0, searchX1, cz);
+              const availW = Math.min(rem, (rx1 - 0.4) - (rx0 + 0.4));
+              if (availW >= 3.4 && cx - availW * 0.5 >= rx0 + 0.3 && cx + availW * 0.5 <= rx1 - 0.3 && !insideAnyPlotPlaza(cx, cz, 5)) {
+                placePocketGreenSpace(mats, rnd, cx, cz, row.baseYaw - c.angle, availW, lotD, c.z, lampSpots);
+              }
+            }
+            break;
           }
-          lx += lotW + 0.25;
+          const lotW = Math.min(9.6 + rnd() * 3.0, rem);
+          const midX = lx + lotW * 0.5;
+          const c = sampleCurveEW(laneZFn, midX);
+          const cx = c.x - row.sideSign * offAbs * c.tz;
+          const cz = c.z + row.sideSign * offAbs * c.tx;
+          const [rx0, rx1] = clampResidentialSpanAtZ(searchX0, searchX1, cz);
+          if (cx - lotW * 0.5 >= rx0 + 0.4 && cx + lotW * 0.5 <= rx1 - 0.4 && !insideAnyPlotPlaza(cx, cz, 5)) {
+            const makePark = !lastWasPark && rnd() < 0.14;
+            if (makePark) {
+              placePocketGreenSpace(mats, rnd, cx, cz, row.baseYaw - c.angle, lotW, lotD, c.z, lampSpots);
+              lastWasPark = true;
+            } else {
+              placeTerracedIkkodate(mats, rnd, cx, cz, row.baseYaw - c.angle, lotW, lotD, c.z);
+              lastWasPark = false;
+            }
+          } else {
+            // Leftover triangle next to curving N-S avenue -> pocket green wedge!
+            const clipL = Math.max(lx, rx0 + 0.4);
+            const clipR = Math.min(lx + lotW, rx1 - 0.4);
+            const wedgeW = clipR - clipL;
+            if (wedgeW >= 3.4) {
+              const wx = (clipL + clipR) * 0.5;
+              const wc = sampleCurveEW(laneZFn, wx);
+              const wcx = wc.x - row.sideSign * offAbs * wc.tz;
+              const wcz = wc.z + row.sideSign * offAbs * wc.tx;
+              if (!insideAnyPlotPlaza(wcx, wcz, 5)) {
+                placePocketGreenSpace(mats, rnd, wcx, wcz, row.baseYaw - wc.angle, wedgeW, lotD, wc.z, lampSpots);
+              }
+            }
+          }
+          lx += lotW + 0.35;
         }
       }
     } else {
-      const lotD = Math.min(13.0, stripDepth - 1.2);
-      let lx = sx0 + 0.6;
-      while (lx < sx1 - 8.2) {
-        const lotW = Math.min(9.8 + rnd() * 2.8, sx1 - 0.6 - lx);
-        if (lotW < 8.0) break;
-        const cx = lx + lotW * 0.5;
-        if (!insideAnyPlotPlaza(cx, laneZ, 5)) {
-          placeTerracedIkkodate(mats, rnd, cx, laneZ, 0, lotW, lotD, laneZ);
+      const lotD = Math.min(12.6, stripDepth - 1.4);
+      let lx = sx0 + 0.8;
+      let lastWasPark = false;
+      while (lx < sx1 - 3.6) {
+        const rem = sx1 - 0.8 - lx;
+        if (rem < 8.0) {
+          if (rem >= 3.6) {
+            const midX = lx + rem * 0.5;
+            const c = sampleCurveEW(laneZFn, midX);
+            const [rx0, rx1] = clampResidentialSpanAtZ(searchX0, searchX1, c.z);
+            if (midX - rem * 0.5 >= rx0 + 0.3 && midX + rem * 0.5 <= rx1 - 0.3 && !insideAnyPlotPlaza(midX, c.z, 5)) {
+              placePocketGreenSpace(mats, rnd, midX, c.z, -c.angle, rem, lotD, c.z, lampSpots);
+            }
+          }
+          break;
         }
-        lx += lotW + 0.25;
+        const lotW = Math.min(9.8 + rnd() * 2.8, rem);
+        const midX = lx + lotW * 0.5;
+        const c = sampleCurveEW(laneZFn, midX);
+        const [rx0, rx1] = clampResidentialSpanAtZ(searchX0, searchX1, c.z);
+        if (midX - lotW * 0.5 >= rx0 + 0.4 && midX + lotW * 0.5 <= rx1 - 0.4 && !insideAnyPlotPlaza(midX, c.z, 5)) {
+          if (!lastWasPark && rnd() < 0.22) {
+            placePocketGreenSpace(mats, rnd, midX, c.z, -c.angle, lotW, lotD, c.z, lampSpots);
+            lastWasPark = true;
+          } else {
+            placeTerracedIkkodate(mats, rnd, midX, c.z, -c.angle, lotW, lotD, c.z);
+            lastWasPark = false;
+          }
+        }
+        lx += lotW + 0.35;
       }
     }
   }
@@ -2071,24 +2377,29 @@ export function buildStreet(scene, { carMode = 'instanced' } = {}) {
     { x: 42, y: 6.0, z: 72, groundY: 0.12, radius: 28 },
   ];
 
-  // 1. Sculpted 3D hillside & flat lowland basin terrain mesh
+  // 1. Sculpted 3D hillside & flat lowland basin terrain mesh (simulated green grass turf)
+  const grassTex = createSimulatedGrassTexture(0x2a9f41, 1);
   const ground = new THREE.Mesh(
     buildHillsideTerrainGeometry(),
-    new THREE.MeshStandardMaterial({ name: 'ground', color: 0x5c5b55, roughness: 0.96 }),
+    new THREE.MeshStandardMaterial({ name: 'ground', map: grassTex, roughness: 0.94 }),
   );
   ground.name = 'ground';
   ground.receiveShadow = true;
   scene.add(ground);
 
-  // 2. Flat Lowland Civic Plazas for all 9 Large Architectural Plots (The Stack at the foot of the hill)
-  mats.plaza.add(box(300, 0.12, 250), 0, 0.06, 10);
-  mats.plazaBorder.add(box(304, 0.1, 4.0), 0, 0.05, 135);
-  mats.plazaBorder.add(box(304, 0.1, 4.0), 0, 0.05, -115);
+  // 2. Flat Lowland Civic Plazas for all 9 Large Architectural Plots (non-overlapping borders to prevent z-fighting)
+  mats.plaza.add(box(300, 0.14, 250), 0, 0.05, 10);
+  mats.plazaBorder.add(box(304, 0.10, 4.0), 0, 0.03, 137);
+  mats.plazaBorder.add(box(304, 0.10, 4.0), 0, 0.03, -117);
 
   for (let i = 1; i < PLOTS.length; i++) {
     const p = PLOTS[i];
-    mats.plaza.add(box(236, 0.05, 150), p.x, -0.015, p.z);
-    mats.plazaBorder.add(box(242, 0.045, 156), p.x, -0.02, p.z);
+    mats.plaza.add(box(236, 0.12, 150), p.x, 0.04, p.z);
+    // Four non-overlapping perimeter border strips (never a coplanar slab underneath!)
+    mats.plazaBorder.add(box(242, 0.10, 3.0), p.x, 0.01, p.z + 76.5);
+    mats.plazaBorder.add(box(242, 0.10, 3.0), p.x, 0.01, p.z - 76.5);
+    mats.plazaBorder.add(box(3.0, 0.10, 150), p.x + 119.5, 0.01, p.z);
+    mats.plazaBorder.add(box(3.0, 0.10, 150), p.x - 119.5, 0.01, p.z);
     for (let tx = p.x - 108; tx <= p.x + 108; tx += 27) {
       for (const tz of [p.z - 73, p.z + 73]) {
         const treeLot = new LotContext(tx, tz, 0, 0);
@@ -2159,22 +2470,15 @@ export function buildStreet(scene, { carMode = 'instanced' } = {}) {
   }
 
   for (const cz of ewCrossZs) {
-    const sampleCrossEW = (x) => ({
-      x,
-      y: terrainHeightAt(x, cz),
-      z: cz,
-      yaw: Math.PI * 0.5,
-      tx: 1,
-      tz: 0,
-    });
+    const sampleCrossEW = (x) => sampleEWAvenueCenter(cz, x);
+    const zPromInt = intersectNSWithEW(samplePromenadeCenter, cz);
     for (const dz of [-7.2, 7.2]) {
-      const zCross = cz + dz;
-      addRibbonCrosswalk(mats, samplePromenadeCenter, zCross, STREET.road * 2, {
+      addRibbonCrosswalk(mats, samplePromenadeCenter, zPromInt + dz, STREET.road * 2, {
         yRoad: 0.105,
         followCrossTerrain: false,
       });
     }
-    const cProm = promenadeCenterX(cz);
+    const cProm = promenadeCenterX(zPromInt);
     addRibbonCrosswalk(mats, sampleCrossEW, cProm - 8.6, 8.4, {
       yRoad: 0.095,
       followCrossTerrain: true,
@@ -2188,15 +2492,15 @@ export function buildStreet(scene, { carMode = 'instanced' } = {}) {
 
     for (const cxBase of [-182, 182]) {
       const sampleSec = (z) => sampleSecondaryAvenueCenter(cxBase, z);
+      const zSecInt = intersectNSWithEW(sampleSec, cz);
       for (const dz of [-6.8, 6.8]) {
-        const zCross = cz + dz;
-        addRibbonCrosswalk(mats, sampleSec, zCross, 8.8, {
+        addRibbonCrosswalk(mats, sampleSec, zSecInt + dz, 8.8, {
           yRoad: 0.10,
           followCrossTerrain: true,
           stopSide: dz < 0 ? -1 : 1,
         });
       }
-      const secX = secondaryAvenueX(cxBase, cz);
+      const secX = secondaryAvenueX(cxBase, zSecInt);
       addRibbonCrosswalk(mats, sampleCrossEW, secX - 8.2, 8.4, {
         yRoad: 0.095,
         followCrossTerrain: true,
@@ -2218,8 +2522,11 @@ export function buildStreet(scene, { carMode = 'instanced' } = {}) {
     addShotengaiArch(mats, archZ, STREET.road + 1.15, mats.shotengaiBanner, ax, ayaw, ay);
   }
   for (const side of [-1, 1]) {
-    const sx = promenadeCenterX(324) + side * 13.5;
-    addShotengaiArch(mats, 324, 4.85, mats.sideArchBanners[0], sx, Math.PI * 0.5, terrainHeightAt(sx, 324) + 0.16);
+    const z324Int = intersectNSWithEW(samplePromenadeCenter, 324);
+    const sx = promenadeCenterX(z324Int) + side * 13.5;
+    const sz = ewAvenueZ(324, sx);
+    const sAng = ewAvenueAngle(324, sx);
+    addShotengaiArch(mats, sz, 4.85, mats.sideArchBanners[0], sx, Math.PI * 0.5 - sAng, terrainHeightAt(sx, sz) + 0.16);
   }
 
   // 4. HILLSIDE SHOTENGAI FLAGSHIP PROMENADE & COMMERCIAL DISTRICTS
@@ -2235,25 +2542,27 @@ export function buildStreet(scene, { carMode = 'instanced' } = {}) {
   });
 
   for (const dir of [-1, 1]) {
-    const p232 = promenadeCenterX(232);
-    const xStart = dir > 0 ? p232 + 23.5 : secondaryAvenueX(-182, 232) + 20.5;
-    const xEnd = dir > 0 ? secondaryAvenueX(182, 232) - 20.5 : p232 - 23.5;
+    const p232 = intersectEWWithNS(232, promenadeCenterX, promenadeCenterX(232));
+    const sW = intersectEWWithNS(232, (z) => secondaryAvenueX(-182, z), -182);
+    const sE = intersectEWWithNS(232, (z) => secondaryAvenueX(182, z), 182);
+    const xStart = dir > 0 ? p232 + 23.5 : sW + 20.5;
+    const xEnd = dir > 0 ? sE - 20.5 : p232 - 23.5;
     populateCommercialStrip(mats, rnd, {
       axis: 'x', fixedCoord: 232 - 12.85, from: xStart, to: xEnd, yaw: 0,
-      crossCoords: [], detail: true, allowSuper: true,
+      crossCoords: [], detail: true, allowSuper: true, baseAvenueZ: 232,
     });
     populateCommercialStrip(mats, rnd, {
       axis: 'x', fixedCoord: 232 + 12.85, from: xStart, to: xEnd, yaw: Math.PI,
-      crossCoords: [], detail: true, allowSuper: true,
+      crossCoords: [], detail: true, allowSuper: true, baseAvenueZ: 232,
     });
   }
 
   for (const [cz, mode] of [[324, 'retail'], [436, 'yokocho']]) {
-    const pc = promenadeCenterX(cz);
-    const sW1 = secondaryAvenueX(-182, cz);
-    const sE1 = secondaryAvenueX(182, cz);
-    const sW2 = secondaryAvenueX(-460, cz);
-    const sE2 = secondaryAvenueX(460, cz);
+    const pc = intersectEWWithNS(cz, promenadeCenterX, promenadeCenterX(cz));
+    const sW1 = intersectEWWithNS(cz, (z) => secondaryAvenueX(-182, z), -182);
+    const sE1 = intersectEWWithNS(cz, (z) => secondaryAvenueX(182, z), 182);
+    const sW2 = intersectEWWithNS(cz, (z) => secondaryAvenueX(-460, z), -460);
+    const sE2 = intersectEWWithNS(cz, (z) => secondaryAvenueX(460, z), 460);
     const spans = [
       [sW2 + 20.5, sW1 - 20.5],
       [sW1 + 20.5, pc - 23.5],
@@ -2263,26 +2572,28 @@ export function buildStreet(scene, { carMode = 'instanced' } = {}) {
     for (const [xStart, xEnd] of spans) {
       populateCommercialStrip(mats, rnd, {
         axis: 'x', fixedCoord: cz - 12.85, from: xStart, to: xEnd, yaw: 0,
-        crossCoords: [], detail: true, allowSuper: mode === 'retail', mode,
+        crossCoords: [], detail: true, allowSuper: mode === 'retail', mode, baseAvenueZ: cz,
       });
       populateCommercialStrip(mats, rnd, {
         axis: 'x', fixedCoord: cz + 12.85, from: xStart, to: xEnd, yaw: Math.PI,
-        crossCoords: [], detail: true, allowSuper: mode === 'retail', mode,
+        crossCoords: [], detail: true, allowSuper: mode === 'retail', mode, baseAvenueZ: cz,
       });
     }
   }
 
   for (const dir of [-1, 1]) {
-    const p526 = promenadeCenterX(526);
-    const xStart = dir > 0 ? p526 + 23.5 : secondaryAvenueX(-182, 526) + 20.5;
-    const xEnd = dir > 0 ? secondaryAvenueX(182, 526) - 20.5 : p526 - 23.5;
+    const p526 = intersectEWWithNS(526, promenadeCenterX, promenadeCenterX(526));
+    const sW = intersectEWWithNS(526, (z) => secondaryAvenueX(-182, z), -182);
+    const sE = intersectEWWithNS(526, (z) => secondaryAvenueX(182, z), 182);
+    const xStart = dir > 0 ? p526 + 23.5 : sW + 20.5;
+    const xEnd = dir > 0 ? sE - 20.5 : p526 - 23.5;
     populateCommercialStrip(mats, rnd, {
       axis: 'x', fixedCoord: 526 - 12.85, from: xStart, to: xEnd, yaw: 0,
-      crossCoords: [], detail: true, mode: 'yokocho',
+      crossCoords: [], detail: true, mode: 'yokocho', baseAvenueZ: 526,
     });
     populateCommercialStrip(mats, rnd, {
       axis: 'x', fixedCoord: 526 + 12.85, from: xStart, to: xEnd, yaw: Math.PI,
-      crossCoords: [], detail: true, mode: 'yokocho',
+      crossCoords: [], detail: true, mode: 'yokocho', baseAvenueZ: 526,
     });
   }
 
@@ -2309,10 +2620,10 @@ export function buildStreet(scene, { carMode = 'instanced' } = {}) {
   }
 
   for (const [nz, mode] of [[-122, 'retail'], [-198, 'yokocho'], [-362, 'retail']]) {
-    for (const [xStart, xEnd] of [[-448, -192], [-172, 172], [192, 448]]) {
+    for (const [xStart, xEnd] of [[-448, -196], [-168, 168], [196, 448]]) {
       populateCommercialStrip(mats, rnd, {
         axis: 'x', fixedCoord: nz - 11.8, from: xStart, to: xEnd, yaw: 0,
-        crossCoords: [], detail: false, allowSuper: mode === 'retail', mode,
+        crossCoords: [], detail: false, allowSuper: mode === 'retail', mode, baseAvenueZ: nz,
       });
     }
   }
@@ -2324,38 +2635,58 @@ export function buildStreet(scene, { carMode = 'instanced' } = {}) {
     [-13.5, 436, Math.PI * 0.5, 1, true],
     [13.5, 436, Math.PI * 0.5, 1, true],
   ]) {
-    const ax = isPromSide ? promenadeCenterX(az) + baseAx : secondaryAvenueX(baseAx, az);
-    const archRot = isPromSide ? rot : secondaryAvenueYaw(baseAx, az);
-    const ay = terrainHeightAt(ax, az) + 0.16;
-    addShotengaiArch(mats, az, 4.85, mats.sideArchBanners[bIdx], ax, archRot, ay);
+    if (isPromSide) {
+      const zInt = intersectNSWithEW(samplePromenadeCenter, az);
+      const ax = promenadeCenterX(zInt) + baseAx;
+      const azActual = ewAvenueZ(az, ax);
+      const archRot = rot - ewAvenueAngle(az, ax);
+      const ay = terrainHeightAt(ax, azActual) + 0.16;
+      addShotengaiArch(mats, azActual, 4.85, mats.sideArchBanners[bIdx], ax, archRot, ay);
+    } else {
+      const ax = secondaryAvenueX(baseAx, az);
+      const archRot = secondaryAvenueYaw(baseAx, az);
+      const ay = terrainHeightAt(ax, az) + 0.16;
+      addShotengaiArch(mats, az, 4.85, mats.sideArchBanners[bIdx], ax, archRot, ay);
+    }
   }
 
   // Streetlamps & 3D light spots along major hillside & lowland avenues
   for (const ax of nsAvenueXs) {
+    const sampleSec = (z) => sampleSecondaryAvenueCenter(ax, z);
+    const secCrossZs = allCrossZs.map((cz) => intersectNSWithEW(sampleSec, cz));
     for (let z = -690; z <= 580; z += 34) {
-      if (allCrossZs.some((cz) => Math.abs(z - cz) < 8)) continue;
-      const cx = secondaryAvenueX(ax, z);
-      if (insideAnyPlotPlaza(cx, z, 6)) continue;
+      if (secCrossZs.some((cz) => Math.abs(z - cz) < 8.5)) continue;
+      const c = sampleSec(z);
+      if (insideAnyPlotPlaza(c.x, z, 6)) continue;
       const side = (Math.floor(z / 34) % 2 === 0) ? 1 : -1;
-      const lx = cx + side * 4.8;
-      const gy = terrainHeightAt(lx, z);
-      mats.darkMetal.add(box(0.11, 5.4, 0.11), lx, gy + 2.30, z);
-      mats.warmLamp.add(box(0.32, 0.18, 0.46), lx - side * 0.4, gy + 4.95, z);
-      const poolX = lx - side * 0.3;
-      lampSpots.push({ x: poolX, y: gy + 4.9, z, groundY: terrainHeightAt(poolX, z) + 0.12, radius: 24 });
+      const lx = c.x + side * 4.8 * c.tz;
+      const lz = c.z - side * 4.8 * c.tx;
+      const gy = terrainHeightAt(lx, lz);
+      const lLot = new LotContext(lx, lz, c.yaw, gy);
+      lLot.addBox(mats.darkMetal, 0.11, 5.4, 0.11, 0, 2.30, 0);
+      lLot.addBox(mats.warmLamp, 0.32, 0.18, 0.46, -side * 0.4, 4.95, 0);
+      const poolX = lx - side * 0.3 * c.tz;
+      const poolZ = lz + side * 0.3 * c.tx;
+      lampSpots.push({ x: poolX, y: gy + 4.9, z: poolZ, groundY: terrainHeightAt(poolX, poolZ) + 0.12, radius: 24 });
     }
   }
   for (const az of [...ewCrossZs, ...northEwZs]) {
     for (let x = -580; x <= 580; x += 36) {
-      const promX = az > HILL.toeZ ? promenadeCenterX(az) : 0;
-      if (nsAvenueXs.some((ax) => Math.abs(x - secondaryAvenueX(ax, az)) < 9) || Math.abs(x - promX) < 11 || insideAnyPlotPlaza(x, az, 6)) continue;
+      const c = sampleEWAvenueCenter(az, x);
+      const promX = c.z > HILL.toeZ ? promenadeCenterX(c.z) : 0;
+      if (nsAvenueXs.some((ax) => Math.abs(x - secondaryAvenueX(ax, c.z)) < 9.5) || Math.abs(x - promX) < 11.5 || insideAnyPlotPlaza(x, c.z, 6)) continue;
       const side = (Math.floor(x / 36) % 2 === 0) ? 1 : -1;
-      const lz = az + side * 4.6;
-      const gy = terrainHeightAt(x, lz);
-      mats.darkMetal.add(box(0.11, 5.4, 0.11), x, gy + 2.30, lz);
-      mats.warmLamp.add(box(0.46, 0.18, 0.32), x, gy + 4.95, lz - side * 0.4);
-      const poolZ = lz - side * 0.3;
-      lampSpots.push({ x, y: gy + 4.9, z: poolZ, groundY: terrainHeightAt(x, poolZ) + 0.10, radius: 24 });
+      const nx = -c.tz;
+      const nz = c.tx;
+      const lx = c.x + side * 4.6 * nx;
+      const lz = c.z + side * 4.6 * nz;
+      const gy = terrainHeightAt(lx, lz);
+      const lLot = new LotContext(lx, lz, -c.angle, gy);
+      lLot.addBox(mats.darkMetal, 0.11, 5.4, 0.11, 0, 2.30, 0);
+      lLot.addBox(mats.warmLamp, 0.46, 0.18, 0.32, 0, 4.95, -side * 0.4);
+      const poolX = lx - side * 0.3 * nx;
+      const poolZ = lz - side * 0.3 * nz;
+      lampSpots.push({ x: poolX, y: gy + 4.9, z: poolZ, groundY: terrainHeightAt(poolX, poolZ) + 0.10, radius: 24 });
     }
   }
 
@@ -2385,27 +2716,40 @@ export function buildStreet(scene, { carMode = 'instanced' } = {}) {
         rz1 -= 13.8;
       }
 
-      populateIkkodateBlock(mats, rnd, { x0: bx0, x1: bx1, z0: rz0, z1: rz1, lampSpots });
+      populateIkkodateBlock(mats, rnd, {
+        x0: bx0, x1: bx1, z0: rz0, z1: rz1,
+        baseZ0: ewCrossZs[zi], baseZ1: ewCrossZs[zi + 1], lampSpots,
+      });
     }
   }
 
   const northZBands = [
-    [-715, -546],
-    [-530, -459],
-    [-445, -380],
-    [-354, -205],
-    [-191, -140],
-    [-114, 134],
+    [-715, -546, -714, -538],
+    [-530, -459, -538, -452],
+    [-445, -380, -452, -362],
+    [-354, -205, -362, -198],
+    [-191, -140, -198, -122],
+    [-114, 134, -122, 144],
   ];
-  for (const [bz0, bz1] of northZBands) {
-    for (const [bx0, bx1] of xBands) {
+  const northXBands = [
+    [-595, -468],
+    [-452, -190],
+    [-174, 174],
+    [190, 452],
+    [468, 595],
+  ];
+  for (const [bz0, bz1, refZ0, refZ1] of northZBands) {
+    for (const [bx0, bx1] of northXBands) {
       let rx0 = bx0;
       let rx1 = bx1;
       if (Math.abs(bx1 - (-190)) < 2) rx1 -= 12.5;
       if (Math.abs(bx0 - (-174)) < 2) rx0 += 12.5;
       if (Math.abs(bx1 - 174) < 2) rx1 -= 12.5;
       if (Math.abs(bx0 - 190) < 2) rx0 += 12.5;
-      populateIkkodateBlock(mats, rnd, { x0: rx0, x1: rx1, z0: bz0, z1: rz1ForNorth(bz0, bz1), lampSpots });
+      populateIkkodateBlock(mats, rnd, {
+        x0: rx0, x1: rx1, z0: bz0, z1: rz1ForNorth(bz0, bz1),
+        baseZ0: refZ0, baseZ1: refZ1, lampSpots,
+      });
     }
   }
 
@@ -2555,8 +2899,16 @@ export function buildStreet(scene, { carMode = 'instanced' } = {}) {
     const dhR = terrainHeightAt(x + rx * d, z + rz * d) - terrainHeightAt(x - rx * d, z - rz * d);
     return { pitch: -Math.atan2(dhF, 2 * d), roll: Math.atan2(dhR, 2 * d) };
   };
-  const ewCar1 = ewCarAngles(-52, 324 - 1.9, Math.PI * 0.5);
-  const ewCar2 = ewCarAngles(64, 232 + 1.9, -Math.PI * 0.5);
+  const cEw1 = sampleEWAvenueCenter(324, -52);
+  const ew1X = cEw1.x + 1.9 * cEw1.tz;
+  const ew1Z = cEw1.z - 1.9 * cEw1.tx;
+  const ew1Yaw = Math.PI * 0.5 - cEw1.angle;
+  const ewCar1 = ewCarAngles(ew1X, ew1Z, ew1Yaw);
+  const cEw2 = sampleEWAvenueCenter(232, 64);
+  const ew2X = cEw2.x - 1.9 * cEw2.tz;
+  const ew2Z = cEw2.z + 1.9 * cEw2.tx;
+  const ew2Yaw = -Math.PI * 0.5 - cEw2.angle;
+  const ewCar2 = ewCarAngles(ew2X, ew2Z, ew2Yaw);
   const roadCars = [
     {
       x: cDown.x - 2.15 * cDown.tz,
@@ -2579,20 +2931,20 @@ export function buildStreet(scene, { carMode = 'instanced' } = {}) {
       van: false,
     },
     {
-      x: -52,
-      y: terrainHeightAt(-52, 324 - 1.9) + 0.096,
-      z: 324 - 1.9,
-      yaw: Math.PI * 0.5,
+      x: ew1X,
+      y: terrainHeightAt(ew1X, ew1Z) + 0.096,
+      z: ew1Z,
+      yaw: ew1Yaw,
       pitch: ewCar1.pitch,
       roll: ewCar1.roll,
       color: 1,
       van: true,
     },
     {
-      x: 64,
-      y: terrainHeightAt(64, 232 + 1.9) + 0.096,
-      z: 232 + 1.9,
-      yaw: -Math.PI * 0.5,
+      x: ew2X,
+      y: terrainHeightAt(ew2X, ew2Z) + 0.096,
+      z: ew2Z,
+      yaw: ew2Yaw,
       pitch: ewCar2.pitch,
       roll: ewCar2.roll,
       color: 6,
@@ -2621,7 +2973,7 @@ export function buildStreet(scene, { carMode = 'instanced' } = {}) {
 
   for (const key of [
     'road', 'lane', 'asphaltApron', 'sidewalk', 'promenadePaver', 'plaza', 'plazaBorder',
-    'lotPad', 'roadPaint', 'tactileYellow', 'drainGrate',
+    'lotPad', 'parkGrass', 'roadPaint', 'tactileYellow', 'drainGrate',
   ]) {
     buildAll(mats[key], { castShadow: false, receiveShadow: true });
   }
@@ -2631,7 +2983,7 @@ export function buildStreet(scene, { carMode = 'instanced' } = {}) {
   buildAll(mats.terraceHalo, { castShadow: false, receiveShadow: false });
 
   const skipKeys = new Set([
-    'road', 'lane', 'asphaltApron', 'sidewalk', 'promenadePaver', 'plaza', 'plazaBorder', 'lotPad',
+    'road', 'lane', 'asphaltApron', 'sidewalk', 'promenadePaver', 'plaza', 'plazaBorder', 'lotPad', 'parkGrass',
     'roadPaint', 'tactileYellow', 'drainGrate', 'shopGlass', 'carGlass', 'carClearLens', 'terraceHalo',
     'houseLightBlanks', 'houseDarkBlanks', 'shikkuiBlank',
     'commUpperLight', 'windowLitList', 'konbiniLitList',

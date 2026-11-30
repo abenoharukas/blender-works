@@ -158,9 +158,7 @@ def main():
                             if z not in refuge_levels
                             and z not in refuge_drops]
     frost_alpha = None
-    frost = (next((m for m in bpy.data.materials
-                   if m.name.startswith("Stack_Base_Rainbow_")), None)
-             or bpy.data.materials.get("Stack_Glass_Frost"))
+    frost = bpy.data.materials.get("Stack_Glass_Frost")
     if frost and frost.use_nodes:
         bsdf = frost.node_tree.nodes.get("Principled BSDF")
         if bsdf and "Alpha" in bsdf.inputs:
@@ -290,39 +288,56 @@ def main():
         and not any(hits_core(obj) for obj in bpy.data.objects
                     if obj.name.startswith("Stack_Mall_Escalator_")),
         # One continuous public escalator chain climbs the shaft between the
-        # cores from the mall top to the roof, running along the depth at the
-        # centreline so it never enters either apartment vent void.
-        "public escalator spine": len(spine_runs) >= 50
+        # cores from the mall garden deck to the roof, spiralling in a 3D helix
+        # around the central void and leaping across the 3-storey refuge gaps
+        # with super-long stairs, staying clear of both cores.
+        "public escalator spine": len(spine_runs) >= 45
         and max((z for vs in spine_centers.values() for _, _, z in vs),
                 default=0) > level_roof - 5.0,
-        "spine stays clear of the vents": all(
-            abs(x) < width / 2 for vs in spine_centers.values()
+        "spine spirals in 3D and clears cores": all(
+            abs(x) < core_inner for vs in spine_centers.values()
             for x, _, _ in vs)
-        and max((abs(x) for vs in spine_centers.values()
-                 for x, _, _ in vs), default=0.0) < 3.0,
+        and len({round(x, 1) for vs in spine_centers.values()
+                 for x, _, _ in vs}) >= 4
+        and len({round(y, 1) for vs in spine_centers.values()
+                 for _, y, _ in vs}) >= 4,
+        "refuge gaps have super-long stairs": (
+            sum(1 for o in escalators
+                if o.name.startswith("Stack_Spine_Escalator_")
+                and o.name.endswith("_Refuge_Belt")
+                and world_size(o)[2] >= 11.5) == 4),
+        "no spine landing floats on dropped refuge plates": not any(
+            abs(center_z(o) - drop) < 0.25
+            for o in escalators
+            if o.name.startswith("Stack_Spine_Escalator_")
+            and "_Landing_" in o.name
+            for drop in refuge_drops + refuge_truss_bottoms),
+        "spine stays outside the apartment voids": not any(
+            bounds(o)[0] < x1 - 0.05 and bounds(o)[1] > x0 + 0.05
+            and bounds(o)[4] < z1 - 0.1 and bounds(o)[5] > z0 + 0.1
+            for o in escalators
+            if o.name.startswith("Stack_Spine_Escalator_")
+            for x0, x1, z0, z1 in void_spans),
         # Each run is a flat inclined belt with side balustrades, handrails and a
         # landing at each end, so it reads like a stair rather than a tube.
         "escalator runs are flat bands": sum(
             o.name.endswith("_Belt") for o in escalators) > 0
+        and sum(o.name.endswith("_Steps") for o in escalators)
+        == sum(o.name.endswith("_Belt") for o in escalators)
         and sum("_Balustrade" in o.name for o in escalators)
         >= 2 * sum(o.name.endswith("_Belt") for o in escalators)
         and sum("_Handrail" in o.name for o in escalators)
         >= 2 * sum(o.name.endswith("_Belt") for o in escalators)
         and sum("_Landing_" in o.name for o in escalators)
         >= 2 * sum(o.name.endswith("_Belt") for o in escalators)
-        and not any("_Beam" in o.name or "_Tread" in o.name for o in escalators),
+        and not any("_Beam" in o.name for o in escalators),
         # The retail runs hug the ring around the atrium opening; the spine runs
-        # cross the shaft along its depth and reach the plates past the shaft
-        # hole, so neither floats over an opening.
+        # stay inside the inter-core void without floating on dropped plates.
         "escalators keep off the openings": all(
             (bounds(o)[0] >= 30.0 or bounds(o)[1] <= -30.0
              or bounds(o)[2] >= 14.0 or bounds(o)[3] <= -14.0)
             for o in escalators
-            if o.name.startswith("Stack_Mall_Escalator_"))
-        and max((max(abs(bounds(o)[2]), abs(bounds(o)[3]))
-                 for o in escalators
-                 if o.name.startswith("Stack_Spine_Escalator_")),
-                default=0.0) > 6.0,
+            if o.name.startswith("Stack_Mall_Escalator_")),
         "escalators clear the cores": not any(hits_core(o) for o in escalators),
         "escalators stay inside the envelope": all(
             abs(center(o)[0]) <= facade_half and center(o)[2] <= model_height + 0.5
@@ -333,12 +348,12 @@ def main():
         and count("Base_Glass") >= 4 and count("Base_Mullion") >= 8
         and max((max(o.dimensions.x, o.dimensions.y) for o in bpy.data.objects
                  if "Base_Mullion" in o.name), default=0.0) >= 0.25,
-        "base scalloped rainbow glazing": (
+        "base scalloped frosted glazing": (
             len(base_glass) == 4
             and all(count(f"{face}_Base_Scallop_Frame") == 1
                     for face in ("N", "S", "E", "W"))
             and sum(1 for m in bpy.data.materials
-                    if m.name.startswith("Stack_Base_Rainbow_")) >= 12
+                    if m.name.startswith("Stack_Base_Rainbow_")) == 0
             and min(bounds(o)[4] for o in base_glass)
             >= mall_ground_height - 0.05
             and max(bounds(o)[5] for o in base_glass) <= level_base + 0.05),

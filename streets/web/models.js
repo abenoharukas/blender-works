@@ -5,7 +5,7 @@ export const MODELS = [
     id: 'stack',
     label: 'The Stack',
     meta: '301.8 m',
-    asset: './assets/the_stack.optimized.glb?v=20261130b',
+    asset: './assets/the_stack.optimized.glb?v=20261130e',
     yaw: Math.PI,
   },
   {
@@ -106,18 +106,98 @@ export function promenadeYaw(z) {
   return Math.atan2(promenadeSlopeDxDz(z), 1);
 }
 
-/** Gently sympathetic hillside curve for secondary North-South avenues (`baseX` = ±182, ±460, ±600). */
+/**
+ * Bold Shotengai-style S-curve for secondary North-South avenues (`baseX` = ±182, ±460, ±600)
+ * across both the lowland plain and the ~50 m hillside, keeping safe clearance
+ * from all nine lowland architectural plazas while sweeping organically across the town.
+ */
 export function secondaryAvenueX(baseX, z) {
-  if (z <= HILL.toeZ) return baseX;
-  const weight = Math.abs(baseX) < 250 ? 0.44 : (Math.abs(baseX) < 520 ? 0.24 : 0.12);
-  return baseX + promenadeCenterX(z) * weight;
+  const absX = Math.abs(baseX);
+  const sign = baseX < 0 ? -1 : 1;
+  const phase = baseX * 0.011 + (baseX < 0 ? 0.55 : -0.35);
+  const hillBlend = smoothstep(HILL.toeZ - 28, HILL.toeZ + 88, z);
+
+  // Lowland S-curve (z <= 136): smooth S-bends sized inside each plaza-free corridor
+  const uLow = clamp01((z - (-716)) / (HILL.toeZ - (-716)));
+  const lowS = -Math.sin(uLow * Math.PI * 2.0 + phase * 0.5) * 0.78
+    + Math.sin(uLow * Math.PI * 1.0 + phase) * 0.22;
+  let lowAmp;
+  let lowBias = 0;
+  if (absX < 250) {
+    lowAmp = 7.2;
+  } else if (absX < 520) {
+    lowAmp = 6.2;
+    lowBias = sign * 3.0;
+  } else {
+    lowAmp = 22.0;
+  }
+
+  // Hillside S-curve (z > 136): bold Shotengai-scale S-bends sweeping up the 50 m hill
+  const u = clamp01((z - HILL.toeZ) / (598 - HILL.toeZ));
+  const env = smoothstep(0.0, 0.12, u) * (1.0 - 0.12 * smoothstep(0.88, 1.0, u));
+  const hillS = -Math.sin(u * Math.PI * 1.85 + phase * 0.45) * (1.0 - 0.16 * u)
+    + 0.24 * Math.sin(u * Math.PI * 0.95 - phase * 0.4);
+  const hillAmp = absX < 250 ? 21.0 : (absX < 520 ? 24.0 : 26.0);
+  const promCoupling = absX < 250 ? 0.35 : (absX < 520 ? 0.22 : 0.12);
+
+  const lowOff = lowBias + lowAmp * lowS;
+  const hillOff = env * hillAmp * hillS + promenadeCenterX(z) * promCoupling;
+  return baseX + lowOff * (1.0 - hillBlend) + hillOff * hillBlend;
 }
 
 export function secondaryAvenueYaw(baseX, z) {
-  if (z <= HILL.toeZ + 0.25) return 0;
   const eps = 0.5;
   const dxDz = (secondaryAvenueX(baseX, z + eps) - secondaryAvenueX(baseX, z - eps)) / (2 * eps);
   return Math.atan2(dxDz, 1);
+}
+
+/**
+ * Bold Shotengai-style S-curve Z centerline (metres) for all East-West avenues
+ * (both hillside `ewCrossZs` and lowland `northEwZs`). Hillside avenues share a
+ * sympathetic sweeping S-bend (~38–42 m peak-to-peak) with subtle per-avenue
+ * phase drift so neighboring blocks stay harmonious without pinching.
+ */
+export function ewAvenueZ(baseZ, x) {
+  const u = clamp01((x + 604) / 1208);
+  const drift = (baseZ % 197) * 0.0022;
+  // Primary sweeping S-curve across the full town width + subtle secondary bend
+  const sCurve = -Math.sin(u * Math.PI * 2.05 + drift) * 0.82
+    + Math.sin(u * Math.PI * 3.6 - drift * 1.4) * 0.18;
+
+  if (baseZ > 180) {
+    // Hillside E-W avenues (232, 324, 436, 526, 594): bold Shotengai-scale S-curve!
+    const amp = baseZ >= 580 ? 15.5 : 19.5;
+    return baseZ + amp * sCurve;
+  }
+  if (baseZ >= 136) {
+    // Hillside toe avenue (144): curve clearly southward clear of the z = 135 plaza border
+    return baseZ + 4.0 + 5.2 * sCurve;
+  }
+  // Lowland E-W avenues (-122, -198, -362, -452, -538, -714)
+  if (Math.abs(baseZ - (-452)) < 12) {
+    return baseZ + 17.5 * sCurve;
+  }
+  if (baseZ <= -700) {
+    return baseZ - 4.0 + 14.5 * sCurve;
+  }
+  if (Math.abs(baseZ - (-122)) < 10 || Math.abs(baseZ - (-362)) < 10) {
+    return baseZ - 3.2 + 3.6 * sCurve;
+  }
+  if (Math.abs(baseZ - (-198)) < 10 || Math.abs(baseZ - (-538)) < 10) {
+    return baseZ + 3.2 + 3.6 * sCurve;
+  }
+  return baseZ + 10.0 * sCurve;
+}
+
+/** Derivative dz/dx of an East-West avenue centerline at x. */
+export function ewAvenueSlopeDzDx(baseZ, x) {
+  const eps = 0.5;
+  return (ewAvenueZ(baseZ, x + eps) - ewAvenueZ(baseZ, x - eps)) / (2 * eps);
+}
+
+/** Angle (radians) of an East-West avenue tangent relative to +X at x. */
+export function ewAvenueAngle(baseZ, x) {
+  return Math.atan2(ewAvenueSlopeDzDx(baseZ, x), 1);
 }
 
 /** Longitudinal ~50 m hill elevation profile along Z (0 m in the northern Stack basin). */

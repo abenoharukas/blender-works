@@ -18,13 +18,40 @@ is an alias for `house`. The default remains `stack`. Add `--samples N` /
 import json
 import math
 import os
+import shutil
 import struct
 import subprocess
 import sys
 import tempfile
 
-import bpy
-from mathutils import Vector
+try:
+    import bpy
+    from mathutils import Vector
+except ModuleNotFoundError:
+    _script = os.path.abspath(__file__)
+    _blender = shutil.which("blender") or "/Applications/Blender.app/Contents/MacOS/Blender"
+    if os.path.exists(_blender):
+        _cmd = [
+            _blender,
+            "--background",
+            "--factory-startup",
+            "--python-exit-code",
+            "1",
+            "--python",
+            _script,
+            "--",
+            *sys.argv[1:],
+        ]
+        raise SystemExit(subprocess.call(_cmd))
+    _venv_py = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.dirname(_script))),
+        ".venv",
+        "bin",
+        "python",
+    )
+    if os.path.exists(_venv_py) and os.path.realpath(sys.executable) != os.path.realpath(_venv_py):
+        raise SystemExit(subprocess.call([_venv_py, _script, *sys.argv[1:]]))
+    raise
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
@@ -102,7 +129,7 @@ def _parse_vec3(raw):
 
 
 def argv():
-    args = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
+    args = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else sys.argv[1:]
     opts = {"sky": "day", "view": "street", "model": DEFAULT_MODEL, "samples": None, "width": 1920,
             "height": 1080, "tag": None, "pos": None, "target": None, "dir": None, "fov": None}
     i = 0

@@ -22,7 +22,6 @@ tower-and-podium.
 """
 
 import argparse
-import colorsys
 import math
 import os
 import random
@@ -168,19 +167,11 @@ ESCALATOR_ENTRIES = (
 # The base commercial facade uses an interlocking fish-scale (fan/scallop)
 # curtain wall from the suspended first mall plate up to the band top, with
 # one scale row per mall storey (R = MALL_H = 5 m, tile width/height = 10 m)
-# and a continuous rainbow glass gradient; the lowest double-height ground
-# hall stays openwork.
+# and frosted curtain-wall glass; the lowest double-height ground hall stays
+# openwork.
 BASE_SCALLOP_R = MALL_H
 BASE_SCALLOP_FRAME_W = 0.24
 BASE_SCALLOP_ARC_SEGS = 20
-BASE_RAINBOW_STEPS = 16
-# Warm-to-botanical gradient stops (Red -> Orange -> Yellow -> Green, no blue/purple).
-BASE_PALETTE_HSV = (
-    (0.00, 0.80, 0.90),   # red
-    (0.075, 0.82, 0.94),  # orange
-    (0.145, 0.80, 0.96),  # yellow
-    (0.34, 0.76, 0.86),   # green
-)
 
 # Office and apartment ceiling lighting: a grid of small emissive panels on
 # every storey ceiling, all lit by default in Blender (never black when off).
@@ -775,16 +766,13 @@ def _scallop_tile_2d(uc, zc, rx, rz, arc_segs):
     (uc, zc) with half-width rx and row pitch rz (width 2*rx, height 2*rz)."""
     half_segs = max(4, arc_segs // 2)
     pts = []
-    # Top semi-arch: angle 0 -> pi
     for k in range(arc_segs + 1):
         ang = math.pi * k / arc_segs
         pts.append((uc + rx * math.cos(ang), zc + rz * math.sin(ang)))
-    # Left concave quarter-arch around (uc - rx, zc - rz): angle pi/2 -> 0
     for k in range(1, half_segs + 1):
         ang = (math.pi / 2.0) * (1.0 - k / half_segs)
         pts.append((uc - rx + rx * math.cos(ang),
                     zc - rz + rz * math.sin(ang)))
-    # Right concave quarter-arch around (uc + rx, zc - rz): angle pi -> pi/2
     for k in range(1, half_segs):
         ang = math.pi - (math.pi / 2.0) * (k / half_segs)
         pts.append((uc + rx + rx * math.cos(ang),
@@ -805,7 +793,6 @@ def _append_extruded_poly(bm, face, pts_2d, outer, thick, shift_z=0.0):
     (ox, oy), (ux, uy), (nx, ny), _, bias = face_geom(face)
     out_front = outer + bias
     out_back = outer - thick + bias
-    # In 3D, (ux, uy, 0) x (0, 0, 1) = (uy, -ux, 0), dot (nx, ny, 0) = uy*nx - ux*ny.
     flip_front = (uy * nx - ux * ny) < 0.0
     front_verts = [
         bm.verts.new((ox + ux * u + nx * out_front,
@@ -840,37 +827,21 @@ def _append_extruded_poly(bm, face, pts_2d, outer, thick, shift_z=0.0):
             pass
 
 
-def _base_rainbow_index(span, u, z, z_bot, z_top):
-    """Horizontally mirror-symmetric warm gradient (Red -> Orange -> Yellow ->
-    Green from centre-bottom outward/upward to corners and sky garden), so
-    every face is left-right symmetric and all four corners match seamlessly."""
-    u_sym = min(1.0, abs(u) / max(1e-6, span / 2.0))
-    z_norm = max(0.0, min(1.0, (z - z_bot) / max(1e-6, z_top - z_bot)))
-    raw = 0.72 * u_sym + 0.28 * z_norm
-    t = min(1.0, max(0.0, (raw - 0.05) / 0.90))
-    return min(BASE_RAINBOW_STEPS - 1, int(round(t * (BASE_RAINBOW_STEPS - 1))))
-
-
 def band_base(face, z0, z1, mats):
     """Horizontally symmetric scalloped (fish-scale / fan) curtain wall over
     the commercial mall floors (10 m -> 50 m), with one scale row per mall
     storey (rz = 5 m), an exact integer count of scales across each face
-    (12 on N/S, 4 on E/W) so both corners end cleanly and symmetrically, and
-    a mirror-symmetric Red -> Orange -> Yellow -> Green glass gradient."""
+    (12 on N/S, 4 on E/W) and clean frosted curtain-wall glass."""
     _, _, (nx, ny), length, _ = face_geom(face)
     span = WIDTH if face in ("N", "S") else DEPTH
     glazed_bottom = LEVEL_MALL_FIRST
     rz = BASE_SCALLOP_R
-    # Fit an exact even-integer number of full scales across the face so
-    # even rows end on exact cusps and odd rows end on exact half-arch apexes.
     cols = max(2, int(round(span / (2.0 * rz))))
     if cols % 2 != 0:
         cols += 1
     pitch_u = span / cols
     rx = pitch_u / 2.0
 
-    # Openwork white mullions in the double-height ground hall (0 -> 10 m),
-    # aligned to every half-scale cusp/apex (2 * cols bays, 100% symmetric).
     n_cols = 2 * cols
     col_step = span / n_cols
     for i in range(n_cols + 1):
@@ -879,8 +850,6 @@ def band_base(face, z0, z1, mats):
               u + FRAME_BLADE_W / 2, z0, glazed_bottom, MULLION_OUT,
               MULLION_D, mats["apartment_frame"], pad_z=face_pad(face, 0.006))
 
-    # Perimeter corner posts and top/bottom border transoms framing the
-    # scalloped commercial curtain wall cleanly.
     for edge_u in (-length / 2.0, length / 2.0):
         panel(f"{face}_Base_Mullion", face, edge_u - FRAME_BLADE_W / 2,
               edge_u + FRAME_BLADE_W / 2, glazed_bottom, z1, MULLION_OUT,
@@ -896,11 +865,8 @@ def band_base(face, z0, z1, mats):
     c_lim = cols // 2 + 1
     u_min, u_max = -span / 2.0, span / 2.0
 
-    # 1. Interlocking symmetric scalloped glass panes merged into one
-    # multi-material mesh per face (outer warm-gradient slots + clear inner).
+    # 1. Interlocking symmetric scalloped frosted glass panes
     bm_glass = bmesh.new()
-    mat_slots = []
-    color_to_slot = {}
     glass_shift = face_pad(face, 0.0, 0.006)
     for r in range(rows + 1):
         zc = glazed_bottom + r * rz
@@ -914,38 +880,27 @@ def band_base(face, z0, z1, mats):
                                       glazed_bottom + 0.02, z1 - 0.02)
             if len(clipped) < 3 or abs(_poly_area_2d(clipped)) < 1e-3:
                 continue
-            cu = sum(p[0] for p in clipped) / len(clipped)
-            cz = sum(p[1] for p in clipped) / len(clipped)
-            c_idx = _base_rainbow_index(span, cu, cz, glazed_bottom, z1)
-            if c_idx not in color_to_slot:
-                color_to_slot[c_idx] = len(mat_slots)
-                mat_slots.append(mats[f"base_rainbow_{c_idx:02d}"])
-            slot = color_to_slot[c_idx]
             prev_faces = len(bm_glass.faces)
             _append_extruded_poly(bm_glass, face, clipped, GLASS_OUT, GLASS_D,
                                   shift_z=glass_shift)
             bm_glass.faces.ensure_lookup_table()
             for f in bm_glass.faces[prev_faces:]:
-                f.material_index = slot
+                f.material_index = 0
 
     bmesh.ops.recalc_face_normals(bm_glass, faces=bm_glass.faces)
-    inner_slot = len(mat_slots)
     out_vec = Vector((nx, ny, 0.0)).normalized()
     for f in bm_glass.faces:
         if f.normal.dot(out_vec) <= 0.5:
-            f.material_index = inner_slot
+            f.material_index = 1
     glass_mesh = bpy.data.meshes.new(f"{face}_Base_Glass")
     bm_glass.to_mesh(glass_mesh)
     bm_glass.free()
     glass_mesh.update()
-    for m in mat_slots:
-        glass_mesh.materials.append(m)
+    glass_mesh.materials.append(mats["glass_frost"])
     glass_mesh.materials.append(mats["glass_inner"])
     _link(glass_mesh, f"{face}_Base_Glass")
 
-    # 2. Curved white scallop ribs on their own depth plane (DIAGRID_OUT,
-    # depth 0.42 m), offset along exact ellipse outward normals for uniform
-    # blade width.
+    # 2. Curved white scallop ribs on their own depth plane (DIAGRID_OUT)
     bm_frame = bmesh.new()
     half_w = BASE_SCALLOP_FRAME_W / 2.0
     frame_shift = face_pad(face, 0.0, 0.004)
@@ -998,14 +953,155 @@ def base_interior(mats):
 _ESCALATOR_SEQ = [0]
 
 
-def base_escalator(name, start, end, mats):
+def _append_stair_steps(name, start, end, step_half_w, deck_t, mat):
+    """Build horizontal treads and vertical risers along an escalator/stair
+    run as one merged mesh, sitting cleanly on top of the inclined belt."""
+    delta = end - start
+    horiz = Vector((delta.x, delta.y, 0.0))
+    run_len = horiz.length
+    rise = delta.z
+    if run_len < 1e-4 or abs(rise) < 1e-4:
+        return None
+    h_dir = horiz / run_len
+    side = Vector((-h_dir.y, h_dir.x, 0.0)).normalized()
+    up = Vector((0.0, 0.0, 1.0))
+    n_steps = max(4, round(abs(rise) / 0.22))
+    dz = rise / n_steps
+    d_horiz = run_len / n_steps
+    cos_a = max(0.3, run_len / max(1e-6, delta.length))
+    belt_top_offset = (deck_t / 2.0) / cos_a
+    step_h = abs(dz) + 0.08
+    hl, hw, hh = d_horiz / 2.0, step_half_w, step_h / 2.0
+    verts, faces = [], []
+    for k in range(n_steps):
+        t_mid = (k + 0.5) / n_steps
+        t_top = (k + 1.0) / n_steps
+        z_top = start.z + rise * t_top + belt_top_offset
+        c = Vector((start.x + horiz.x * t_mid,
+                    start.y + horiz.y * t_mid,
+                    z_top - hh))
+        base = len(verts)
+        for vx, vy, vz in _CUBE_VERTS:
+            p = c + h_dir * (vx * hl) + side * (vy * hw) + up * (vz * hh)
+            verts.append((p.x, p.y, p.z))
+        faces.extend(tuple(base + idx for idx in face) for face in _CUBE_FACES)
+    mesh = bpy.data.meshes.new(name)
+    mesh.from_pydata(verts, [], faces)
+    mesh.update()
+    mesh.materials.append(mat)
+    return _link(mesh, name)
+
+
+def _extrude_profile_side(bm, origin, out_dir, side_dir, side_offset, half_thick,
+                          pts_uz):
+    """Extrude a 2D (u, z_rel) profile along `side_dir` by ±half_thick."""
+    if len(pts_uz) < 3:
+        return
+    # Ensure CCW in (u, z)
+    area = sum(pts_uz[i][0] * pts_uz[(i + 1) % len(pts_uz)][1]
+               - pts_uz[(i + 1) % len(pts_uz)][0] * pts_uz[i][1]
+               for i in range(len(pts_uz)))
+    if area < 0:
+        pts_uz = list(reversed(pts_uz))
+    v_a, v_b = [], []
+    for u, zr in pts_uz:
+        p = origin + out_dir * u + Vector((0.0, 0.0, zr))
+        v_a.append(bm.verts.new(p + side_dir * (side_offset - half_thick)))
+        v_b.append(bm.verts.new(p + side_dir * (side_offset + half_thick)))
+    try:
+        bm.faces.new(v_a)
+    except ValueError:
+        pass
+    try:
+        bm.faces.new(list(reversed(v_b)))
+    except ValueError:
+        pass
+    n = len(pts_uz)
+    for i in range(n):
+        j = (i + 1) % n
+        try:
+            bm.faces.new((v_a[i], v_a[j], v_b[j], v_b[i]))
+        except ValueError:
+            pass
+
+
+def _append_escalator_newel(name, point, out_dir, side, normal, half_w, deck_t,
+                            rail_h, trim, mats):
+    """Add semicircular escalator newel ends (rounded balustrade + wraparound
+    handrail loop) at the entry/exit of a run."""
+    z_bot = (deck_t / 2.0) * normal.z
+    z_top = (deck_t / 2.0 + rail_h) * normal.z
+    r_arc = max(0.20, (z_top - z_bot) / 2.0)
+    z_mid = (z_bot + z_top) / 2.0
+    u_bot = (normal * (deck_t / 2.0)).dot(out_dir)
+    u_top = (normal * (deck_t / 2.0 + rail_h)).dot(out_dir)
+    u_arc = max(u_bot, u_top) + 0.55
+    segs = 12
+
+    # 1. Rounded balustrade newel (4 mm thinner & 5 mm inset to avoid coplanar z-fighting)
+    u_bot_in = u_bot - 0.005
+    u_top_in = u_top - 0.005
+    bal_pts = [(u_bot_in, z_bot), (u_arc, z_bot)]
+    for k in range(1, segs):
+        ang = -math.pi / 2.0 + math.pi * k / segs
+        bal_pts.append((u_arc + r_arc * math.cos(ang),
+                        z_mid + r_arc * math.sin(ang)))
+    bal_pts.extend([(u_arc, z_top), (u_top_in, z_top)])
+
+    bm_bal = bmesh.new()
+    for s in (-1, 1):
+        _extrude_profile_side(bm_bal, point, out_dir, side,
+                              s * (half_w - 0.12 - trim), 0.116, bal_pts)
+    bmesh.ops.recalc_face_normals(bm_bal, faces=bm_bal.faces)
+    bal_mesh = bpy.data.meshes.new(f"{name}_Balustrade_Newel")
+    bm_bal.to_mesh(bal_mesh)
+    bm_bal.free()
+    bal_mesh.materials.append(mats["frame"])
+    _link(bal_mesh, f"{name}_Balustrade_Newel")
+
+    # 2. Wraparound semicircular handrail (4 mm clearance from balustrade newel)
+    t_rail = 0.12
+    gap = 0.004
+    r_in = r_arc + gap
+    r_out = r_in + t_rail
+    u_ret = max(u_bot, u_arc - 0.35)
+    hr_pts = [(u_top_in, z_top + gap), (u_arc, z_top + gap)]
+    for k in range(1, segs + 1):
+        ang = math.pi / 2.0 - math.pi * k / segs
+        hr_pts.append((u_arc + r_in * math.cos(ang),
+                       z_mid + r_in * math.sin(ang)))
+    hr_pts.extend([
+        (u_ret, z_bot - gap),
+        (u_ret, z_bot - gap - t_rail),
+        (u_arc, z_bot - gap - t_rail),
+    ])
+    for k in range(1, segs + 1):
+        ang = -math.pi / 2.0 + math.pi * k / segs
+        hr_pts.append((u_arc + r_out * math.cos(ang),
+                       z_mid + r_out * math.sin(ang)))
+    hr_pts.append((u_top_in, z_top + gap + t_rail))
+
+    bm_hr = bmesh.new()
+    for s in (-1, 1):
+        _extrude_profile_side(bm_hr, point, out_dir, side,
+                              s * (half_w - 0.12 - trim), 0.096, hr_pts)
+    bmesh.ops.recalc_face_normals(bm_hr, faces=bm_hr.faces)
+    hr_mesh = bpy.data.meshes.new(f"{name}_Handrail_Newel")
+    bm_hr.to_mesh(hr_mesh)
+    bm_hr.free()
+    hr_mesh.materials.append(mats["core"])
+    _link(hr_mesh, f"{name}_Handrail_Newel")
+
+
+def base_escalator(name, start, end, mats, deck_t=0.30):
     """One escalator run, read as a flat inclined band rather than a tube: a
-    thin belt deck on two side balustrades with handrails, and a horizontal
-    landing at each end so the run visibly meets the floor it serves. Shared by
-    the hall escalators, the retail-atrium helix and the spine chain, so
-    every run in the building is the same component. Each run's balustrades are
-    nudged a hair inboard by a per-run step, so two flights meeting at a landing
-    never share a side-face plane."""
+    thin belt deck with modelled horizontal steps/treads, two side balustrades
+    with semicircular newel handrails, and a horizontal landing at each end so
+    the run visibly meets the floor it serves. Shared by the hall escalators,
+    the retail-atrium helix and the spine chain, so every run in the building
+    is the same component. Each run's balustrades are nudged a hair inboard by
+    a per-run step, so two flights meeting at a landing never share a side-face
+    plane."""
     seq = _ESCALATOR_SEQ[0]
     _ESCALATOR_SEQ[0] += 1
     trim = (seq % 24) * 0.002
@@ -1013,6 +1109,7 @@ def base_escalator(name, start, end, mats):
     start, end = Vector(start), Vector(end)
     delta = end - start
     horiz = Vector((delta.x, delta.y, 0.0))
+    h_dir = horiz.normalized() if horiz.length > 1e-6 else Vector((1.0, 0.0, 0.0))
     side = Vector((-horiz.y, horiz.x, 0.0))
     if side.length < 1e-6:
         side = Vector((0.0, 1.0, 0.0))
@@ -1021,9 +1118,11 @@ def base_escalator(name, start, end, mats):
     normal.normalize()
     if normal.z < 0:
         normal = -normal
-    half_w, deck_t, rail_h = 1.7, 0.30, 1.10
+    half_w, rail_h = 1.7, 1.10
     slab_band(f"{name}_Belt", start, end, 2 * (half_w - trim - 0.02), deck_t,
               mats["core"])
+    _append_stair_steps(f"{name}_Steps", start, end, half_w - 0.25 - trim,
+                        deck_t, mats["slab"])
     for s in (-1, 1):
         edge = side * (s * (half_w - 0.12 - trim))
         base = edge + normal * (deck_t / 2 + rail_h / 2)
@@ -1033,8 +1132,10 @@ def base_escalator(name, start, end, mats):
         slab_band(f"{name}_Handrail", start + top, end + top, 0.20, 0.12,
                   mats["core"])
     for tag, point, step in (("Bottom", start, -1.0), ("Top", end, 1.0)):
-        far = Vector(point) + side * 0.0 + horiz.normalized() * (
-            (1.4 + lstep) * step)
+        _append_escalator_newel(
+            f"{name}_{tag}", point, h_dir * step, side, normal, half_w,
+            deck_t, rail_h, trim, mats)
+        far = Vector(point) + side * 0.0 + h_dir * ((1.4 + lstep) * step)
         # A run that starts between the cores must not bury its landing in the
         # concrete, so clamp the extension to the core-free central zone.
         if abs(point.x) <= CORE_INNER + 0.01:
@@ -1042,7 +1143,7 @@ def base_escalator(name, start, end, mats):
             far.x = max(-limit, min(limit, far.x))
         # Pull the landing's storey-line cap back by the same per-run step, so
         # the two flights that meet at a turn do not share a cap plane.
-        p0 = Vector(point) + horiz.normalized() * trim
+        p0 = Vector(point) + h_dir * trim
         lw = 2 * half_w - (0.02 if tag == "Bottom" else 0.005)
         slab_band(f"{name}_Landing_{tag}", p0, far, lw, 0.14,
                   mats["frame"])
@@ -1093,21 +1194,70 @@ def mall_escalators(mats):
 
 
 def spine_escalators(mats):
-    """The public route above the retail base: one escalator run per storey,
-    running along the building's depth (Y) in the middle of the shaft between
-    the cores and alternating direction each storey, so the chain climbs as one
-    continuous switchback. Because every run stays on the centreline in X, the
-    route never enters the two apartment vent voids — the openings sit either
-    side of it."""
-    levels = [z for z in storey_levels() if z >= LEVEL_BASE]
-    reach = SPINE_HALF_Y - 1.0
+    """The public route above the retail base: a 3D rectangular helix spiralling
+    up inside the central shaft between the two cores, plus super-long
+    monumental stairs leaping across the 3-storey sky-garden refuge voids
+    (where intermediate slabs are dropped). Inside the two apartment void bands
+    (VOIDS), the helix shifts into the enclosed half of the central shaft so
+    no stair ever protrudes outside the building envelope."""
+    levels = [REFUGE_DECK_LEVELS[0]] + [
+        z for z in storey_levels()
+        if z > LEVEL_BASE and z not in REFUGE_DROP_LEVELS
+    ]
+    # Full-width helical legs hugging the four edges of [-10,10]x[-6,6]
+    hx, hy = 4.5, 4.3
+    x_lane, y_lane = 8.2, 4.3
+    full_legs = (
+        ((-hx, -y_lane), (hx, -y_lane)),
+        ((x_lane, -hy), (x_lane, hy)),
+        ((hx, y_lane), (-hx, y_lane)),
+        ((-x_lane, hy), (-x_lane, -hy)),
+    )
+    # Shifted helical legs when VOID_LOW (x in [-20, -2.5], z in [175, 211])
+    # cuts the west half: keep all stairs strictly in x >= -2.4 (enclosed).
+    east_legs = (
+        ((-0.8, -y_lane), (5.7, -y_lane)),
+        ((x_lane, -4.0), (x_lane, 4.0)),
+        ((5.7, y_lane), (-0.8, y_lane)),
+        ((-0.7, 4.0), (-0.7, -4.0)),
+    )
+    # Shifted helical legs when VOID_HIGH (x in [2.5, 20], z in [235, 271])
+    # cuts the east half: keep all stairs strictly in x <= +2.4 (enclosed).
+    west_legs = (
+        ((-5.7, -y_lane), (0.8, -y_lane)),
+        ((0.7, -4.0), (0.7, 4.0)),
+        ((0.8, y_lane), (-5.7, y_lane)),
+        ((-x_lane, 4.0), (-x_lane, -4.0)),
+    )
+    # Super-long stairs spanning the 3-storey refuge gaps (12-15 m rise)
+    # diagonally across the inter-core void, clear of both cores (|x| <= 13.5).
+    refuge_spans = (
+        ((-13.5, -15.5), (13.5, -7.5)),   # Mall refuge: 40 -> 55
+        ((13.5, -7.5), (-13.5, 7.5)),     # Office refuge: 110 -> 125
+        ((-13.5, 7.5), (13.5, 7.5)),      # Apartment base refuge: 160 -> 175
+        ((13.5, 7.5), (-13.5, -7.5)),     # Mid-apartment refuge: 223 -> 235
+    )
+    helix_idx = 0
+    refuge_idx = 0
     for i in range(len(levels) - 1):
         z0, z1 = levels[i], levels[i + 1]
-        if i % 2 == 0:
-            start, end = (0.0, -reach, z0), (0.0, reach, z1)
+        if z1 - z0 > 6.0:
+            (x0, y0), (x1, y1) = refuge_spans[refuge_idx % len(refuge_spans)]
+            base_escalator(f"Stack_Spine_Escalator_{i}_Refuge",
+                           (x0, y0, z0), (x1, y1, z1), mats, deck_t=0.50)
+            refuge_idx += 1
         else:
-            start, end = (0.0, reach, z0), (0.0, -reach, z1)
-        base_escalator(f"Stack_Spine_Escalator_{i}", start, end, mats)
+            z_mid = (z0 + z1) / 2.0
+            if VOID_LOW_Z0 <= z_mid <= VOID_LOW_Z1:
+                legs = east_legs
+            elif VOID_HIGH_Z0 <= z_mid <= VOID_HIGH_Z1:
+                legs = west_legs
+            else:
+                legs = full_legs
+            (x0, y0), (x1, y1) = legs[helix_idx % 4]
+            base_escalator(f"Stack_Spine_Escalator_{i}",
+                           (x0, y0, z0), (x1, y1, z1), mats)
+            helix_idx += 1
 
 
 def room_light_state(zc):
@@ -1889,7 +2039,8 @@ def setup_scene(args, mats):
         sum(1 for z in storey_levels()
             if LEVEL_MALL_FIRST <= z <= LEVEL_BASE
             and z not in REFUGE_DROP_LEVELS) - 1
-        + sum(1 for z in storey_levels() if z >= LEVEL_BASE) - 1)
+        + sum(1 for z in storey_levels()
+              if z > LEVEL_BASE and z not in REFUGE_DROP_LEVELS))
     scene["structural_scheme"] = (
         "Two service cores on the long axis, X-braced on their inner faces, "
         "with one public escalator shaft and three planted refuge gardens "
@@ -2156,36 +2307,6 @@ def build_materials():
             materials.CEILING_LIGHT_WARM,
             ROOM_LIGHT_STRENGTH,
             web_roughness=0.400 + 0.002 * g,
-        )
-    stops = BASE_PALETTE_HSV
-    n_seg = len(stops) - 1
-    for i in range(BASE_RAINBOW_STEPS):
-        pos = (i / max(1, BASE_RAINBOW_STEPS - 1)) * n_seg
-        seg = min(n_seg - 1, int(pos))
-        frac = pos - seg
-        h0, s0, v0 = stops[seg]
-        h1, s1, v1 = stops[seg + 1]
-        hue = h0 + (h1 - h0) * frac
-        sat = s0 + (s1 - s0) * frac
-        val = v0 + (v1 - v0) * frac
-        srgb = colorsys.hsv_to_rgb(hue, sat, val)
-        lin = tuple(c ** 2.2 for c in srgb)
-        eevee_trans = tuple(0.75 * c + 0.25 for c in lin)
-        reflect_tint = tuple(0.55 * c + 0.45 for c in lin)
-        mats[f"base_rainbow_{i:02d}"] = make_oneway_glass_outer(
-            f"Stack_Base_Rainbow_{i:02d}",
-            tint=lin,
-            reflect_tint=reflect_tint,
-            eevee_trans_tint=eevee_trans,
-            web_transmission=1.0,
-            web_roughness=0.0,
-            web_ior=1.80,
-            coat_weight=0.85,
-            coat_roughness=0.0,
-            coat_ior=1.70,
-            eevee_reflect_min=0.30,
-            eevee_reflect_max=0.62,
-            principled_alpha=0.58,
         )
     return mats
 
