@@ -16,11 +16,18 @@ const modelIntro = document.querySelector('#model-intro');
 const metricHeight = document.querySelector('#metric-height');
 const metricStoreys = document.querySelector('#metric-storeys');
 const metricFootprint = document.querySelector('#metric-footprint');
+const sectionToggle = document.querySelector('#section-toggle');
+const sectionSlider = document.querySelector('#section-slider');
+const sectionReadout = document.querySelector('#section-readout');
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color('#8e9d93');
 
-const camera = new THREE.PerspectiveCamera(34, 1, 0.5, 2500);
+const perspCamera = new THREE.PerspectiveCamera(34, 1, 0.5, 2500);
+const orthoCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, -2000, 3000);
+let activeCamera = perspCamera;
+let activeViewName = 'overview';
+
 const devicePixelRatio = window.devicePixelRatio || 1;
 // Full device resolution at all times. Orbiting used to drop to one device
 // pixel per CSS pixel and come back 120 ms after release, which blurred the
@@ -34,7 +41,14 @@ await renderer.init();
 renderer.setPixelRatio(pixelRatio);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.sortObjects = true;
-window.__stackDebug = { renderer, scene, camera, renderFrames: 0 };
+window.__stackDebug = {
+  renderer,
+  scene,
+  camera: activeCamera,
+  perspCamera,
+  orthoCamera,
+  renderFrames: 0,
+};
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 0.82;
 viewer.appendChild(renderer.domElement);
@@ -260,11 +274,13 @@ function collectLampMaterials() {
   });
 }
 
-const controls = new OrbitControls(camera, renderer.domElement);
+const controls = new OrbitControls(activeCamera, renderer.domElement);
 controls.enableDamping = true;
 controls.dampingFactor = 0.06;
 controls.minDistance = 95;
 controls.maxDistance = 720;
+controls.minZoom = 0.35;
+controls.maxZoom = 8;
 // glTF is Y-up: Blender Z becomes Three.js Y after export.
 controls.target.set(0, 145, 0);
 
@@ -278,10 +294,62 @@ function renderFrame() {
   renderQueued = false;
   const dampingActive = controls.update();
   window.__stackDebug.renderFrames += 1;
-  renderer.render(scene, camera);
+  renderer.render(scene, activeCamera);
   if (dampingActive) requestRender();
 }
 controls.addEventListener('change', requestRender);
+
+// Section cutter: clips anything above sectionHeight (y > cutY) without mutating materials.
+const sectionPlane = new THREE.Plane(new THREE.Vector3(0, -1, 0), 305);
+const modelGroup = new THREE.ClippingGroup();
+modelGroup.clippingPlanes = [sectionPlane];
+modelGroup.enabled = false;
+scene.add(modelGroup);
+
+const sectionGuide = new THREE.Group();
+const sectionFill = new THREE.Mesh(
+  new THREE.PlaneGeometry(1, 1),
+  new THREE.MeshBasicMaterial({
+    color: '#86bd56',
+    transparent: true,
+    opacity: 0.08,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  })
+);
+sectionFill.rotation.x = -Math.PI / 2;
+const sectionBorderGeo = new THREE.BufferGeometry().setFromPoints([
+  new THREE.Vector3(-0.5, 0, -0.5),
+  new THREE.Vector3(0.5, 0, -0.5),
+  new THREE.Vector3(0.5, 0, 0.5),
+  new THREE.Vector3(-0.5, 0, 0.5),
+]);
+const sectionBorder = new THREE.LineLoop(
+  sectionBorderGeo,
+  new THREE.LineBasicMaterial({ color: '#202421', transparent: true, opacity: 0.45 })
+);
+sectionGuide.add(sectionFill, sectionBorder);
+sectionGuide.visible = false;
+scene.add(sectionGuide);
+
+let sectionEnabled = false;
+let sectionHeight = 150;
+
+function syncSectionCut() {
+  sectionPlane.constant = sectionHeight;
+  modelGroup.enabled = sectionEnabled;
+  sectionGuide.visible = sectionEnabled;
+  sectionGuide.position.y = sectionHeight;
+  if (sectionToggle) {
+    sectionToggle.textContent = sectionEnabled ? 'On' : 'Off';
+    sectionToggle.classList.toggle('is-active', sectionEnabled);
+    sectionToggle.setAttribute('aria-pressed', String(sectionEnabled));
+  }
+  if (sectionReadout) {
+    sectionReadout.textContent = sectionEnabled ? `${sectionHeight.toFixed(1)} m` : 'Off';
+  }
+  requestRender();
+}
 
 const hemiLight = new THREE.HemisphereLight('#f4f7ed', '#7e8d83', 0.9);
 scene.add(hemiLight);
@@ -372,7 +440,32 @@ let activeModelId = 'stack';
 let modelBounds;
 let defaultView;
 
+function updateOrthoFrustum() {
+  const width = Math.max(1, viewer.clientWidth);
+  const height = Math.max(1, viewer.clientHeight);
+  const aspect = width / height;
+  const halfHeight = modelBounds ? Math.max(40, modelBounds.maxSize * 0.58) : 185;
+  orthoCamera.left = -halfHeight * aspect;
+  orthoCamera.right = halfHeight * aspect;
+  orthoCamera.top = halfHeight;
+  orthoCamera.bottom = -halfHeight;
+  orthoCamera.updateProjectionMatrix();
+}
+
 function getView(name) {
+  if (name === 'axon') {
+    const target = (activeModelId === 'stack' && views.overview)
+      ? views.overview.target.clone()
+      : (modelBounds ? modelBounds.center.clone() : new THREE.Vector3(0, 145, 0));
+    const dist = modelBounds ? Math.max(modelBounds.maxSize * 1.6, 380) : 520;
+    const isoDir = new THREE.Vector3(1, 0.78, -1).normalize();
+    return {
+      position: target.clone().addScaledVector(isoDir, dist),
+      target,
+      ortho: true,
+      zoom: 1,
+    };
+  }
   if (activeModelId === 'stack' && views[name]) return views[name];
   if (!modelBounds || name === 'overview') return defaultView;
   const { center, size, distance } = modelBounds;
@@ -389,30 +482,54 @@ function getView(name) {
   };
 }
 
+let viewAnimId = 0;
 function applyView(name, instant = false) {
   const view = getView(name);
   if (!view) return;
+  activeViewName = name;
   viewButtons.forEach((button) => button.classList.toggle('is-active', button.dataset.view === name));
+
+  const prevPosition = activeCamera.position.clone();
+  const prevTarget = controls.target.clone();
+  activeCamera = view.ortho ? orthoCamera : perspCamera;
+  controls.object = activeCamera;
+  window.__stackDebug.camera = activeCamera;
+  if (view.ortho) {
+    orthoCamera.zoom = view.zoom ?? 1;
+    updateOrthoFrustum();
+  }
+
+  if (viewAnimId) {
+    cancelAnimationFrame(viewAnimId);
+    viewAnimId = 0;
+  }
+
   if (instant) {
-    camera.position.copy(view.position);
+    activeCamera.position.copy(view.position);
     controls.target.copy(view.target);
     controls.update();
+    requestRender();
     return;
   }
-  const startPosition = camera.position.clone();
-  const startTarget = controls.target.clone();
+
+  const startPosition = prevPosition;
+  const startTarget = prevTarget;
   const started = performance.now();
   const duration = 700;
   function animateView(now) {
     const progress = Math.min((now - started) / duration, 1);
     const eased = 1 - Math.pow(1 - progress, 3);
-    camera.position.lerpVectors(startPosition, view.position, eased);
+    activeCamera.position.lerpVectors(startPosition, view.position, eased);
     controls.target.lerpVectors(startTarget, view.target, eased);
     controls.update();
     requestRender();
-    if (progress < 1) requestAnimationFrame(animateView);
+    if (progress < 1) {
+      viewAnimId = requestAnimationFrame(animateView);
+    } else {
+      viewAnimId = 0;
+    }
   }
-  requestAnimationFrame(animateView);
+  viewAnimId = requestAnimationFrame(animateView);
 }
 
 function frameModel(object) {
@@ -420,18 +537,38 @@ function frameModel(object) {
   const size = box.getSize(new THREE.Vector3());
   const center = box.getCenter(new THREE.Vector3());
   const maxSize = Math.max(size.x, size.y, size.z);
-  const distance = maxSize / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))) * 1.45;
-  modelBounds = { center, size, maxSize, distance };
+  const distance = maxSize / (2 * Math.tan(THREE.MathUtils.degToRad(perspCamera.fov / 2))) * 1.45;
+  modelBounds = { center, size, maxSize, distance, minY: box.min.y, maxY: box.max.y };
   controls.target.copy(center);
-  camera.position.set(
+  perspCamera.position.set(
     center.x + distance * 0.72,
     center.y + distance * 0.26,
     center.z - distance * 0.92
   );
   controls.maxDistance = maxSize * 2.4;
   controls.minDistance = maxSize * 0.24;
-  controls.update();
-  defaultView = { position: camera.position.clone(), target: center.clone() };
+  defaultView = { position: perspCamera.position.clone(), target: center.clone() };
+  updateOrthoFrustum();
+
+  const minY = Math.floor(box.min.y);
+  const maxY = Math.ceil(box.max.y);
+  if (sectionSlider) {
+    sectionSlider.min = String(minY);
+    sectionSlider.max = String(maxY);
+    if (sectionHeight < minY || sectionHeight > maxY) {
+      sectionHeight = Math.round((minY + maxY) * 0.5);
+    }
+    sectionSlider.value = String(sectionHeight);
+  }
+  sectionGuide.scale.set(size.x + 18, 1, size.z + 18);
+  sectionGuide.position.set(center.x, sectionHeight, center.z);
+  syncSectionCut();
+
+  if (activeViewName === 'axon') {
+    applyView('axon', true);
+  } else {
+    controls.update();
+  }
 }
 
 const loader = new GLTFLoader();
@@ -445,7 +582,7 @@ function disposeModel(root) {
     const materials = Array.isArray(object.material) ? object.material : [object.material];
     materials.forEach((material) => material?.dispose());
   });
-  scene.remove(root);
+  modelGroup.remove(root);
 }
 
 function updateModelMeta(config) {
@@ -492,7 +629,7 @@ function loadModel(id) {
         return;
       }
       model = gltf.scene;
-      scene.add(model);
+      modelGroup.add(model);
       frameModel(model);
       collectLampMaterials();
       setSunHour(sunHour, true);
@@ -516,8 +653,15 @@ function loadModel(id) {
 
 viewButtons.forEach((button) => button.addEventListener('click', () => applyView(button.dataset.view)));
 resetButton.addEventListener('click', () => {
+  if (activeViewName === 'axon') {
+    applyView('axon', true);
+    return;
+  }
   if (defaultView) {
-    camera.position.copy(defaultView.position);
+    activeCamera = perspCamera;
+    controls.object = perspCamera;
+    window.__stackDebug.camera = perspCamera;
+    perspCamera.position.copy(defaultView.position);
     controls.target.copy(defaultView.target);
     controls.update();
     requestRender();
@@ -525,6 +669,24 @@ resetButton.addEventListener('click', () => {
     applyView('overview', true);
   }
 });
+
+if (sectionToggle) {
+  sectionToggle.addEventListener('click', () => {
+    sectionEnabled = !sectionEnabled;
+    if (sectionEnabled && sectionSlider && sectionHeight >= Number(sectionSlider.max) - 1) {
+      sectionHeight = Math.round((Number(sectionSlider.min) + Number(sectionSlider.max)) * 0.5);
+      sectionSlider.value = String(sectionHeight);
+    }
+    syncSectionCut();
+  });
+}
+if (sectionSlider) {
+  sectionSlider.addEventListener('input', () => {
+    sectionHeight = parseFloat(sectionSlider.value);
+    if (!sectionEnabled) sectionEnabled = true;
+    syncSectionCut();
+  });
+}
 
 const sunDial = document.querySelector('#sun-dial');
 const sunHandle = document.querySelector('#sun-handle');
@@ -703,6 +865,7 @@ window.addEventListener('keydown', (event) => {
   if (event.key === '1') applyView('overview');
   if (event.key === '2') applyView('garden');
   if (event.key === '3') applyView('base');
+  if (event.key === '4') applyView('axon');
 });
 
 renderModelList();
@@ -710,10 +873,11 @@ updateModelMeta(models[activeModelId]);
 loadModel(activeModelId);
 
 function resize() {
-  const width = viewer.clientWidth;
-  const height = viewer.clientHeight;
-  camera.aspect = width / height;
-  camera.updateProjectionMatrix();
+  const width = Math.max(1, viewer.clientWidth);
+  const height = Math.max(1, viewer.clientHeight);
+  perspCamera.aspect = width / height;
+  perspCamera.updateProjectionMatrix();
+  updateOrthoFrustum();
   renderer.setSize(width, height, false);
 }
 window.addEventListener('resize', () => {

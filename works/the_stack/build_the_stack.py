@@ -1904,43 +1904,23 @@ def add_interior(mats):
 
 def _void_split_spans_and_walls(x_min, x_max, void_holes_z):
     """Split [x_min, x_max] around any active apartment voids on this floor,
-    and generate 4 m-pitched partition X-positions for each enclosed wing."""
+    and filter a single global 4 m-pitched wall grid so every partition wall
+    aligns vertically from bottom to top across all apartment storeys."""
+    global_walls = [0.0]
+    x = APARTMENT_ROOM_PITCH
+    while x <= x_max - 2.0:
+        global_walls.extend((-x, x))
+        x += APARTMENT_ROOM_PITCH
+    global_walls.sort()
+
     if not void_holes_z:
-        walls = [0.0]
-        x = APARTMENT_ROOM_PITCH
-        while x <= x_max - 2.0:
-            walls.extend((-x, x))
-            x += APARTMENT_ROOM_PITCH
-        return [(x_min, x_max, sorted(walls))]
+        return [(x_min, x_max, global_walls)]
 
     spans = u_intervals(x_min, x_max, sorted(void_holes_z))
     out = []
     for sx0, sx1 in spans:
-        walls = []
-        # Step 4 m outward from each void boundary so middle rooms stay 4 m
-        # wide and only the outermost end rooms may be wider.
-        if sx0 <= x_min + 1e-4 and sx1 < x_max - 1e-4:
-            x = sx1 - APARTMENT_ROOM_PITCH
-            while x >= sx0 + 2.0:
-                walls.append(x)
-                x -= APARTMENT_ROOM_PITCH
-        elif sx1 >= x_max - 1e-4 and sx0 > x_min + 1e-4:
-            x = sx0 + APARTMENT_ROOM_PITCH
-            while x <= sx1 - 2.0:
-                walls.append(x)
-                x += APARTMENT_ROOM_PITCH
-        else:
-            xc = 0.5 * (sx0 + sx1)
-            walls.append(xc)
-            step = APARTMENT_ROOM_PITCH
-            while xc - step >= sx0 + 2.0:
-                walls.append(xc - step)
-                step += APARTMENT_ROOM_PITCH
-            step = APARTMENT_ROOM_PITCH
-            while xc + step <= sx1 - 2.0:
-                walls.append(xc + step)
-                step += APARTMENT_ROOM_PITCH
-        out.append((sx0, sx1, sorted(walls)))
+        walls = [wx for wx in global_walls if sx0 + 1.5 < wx < sx1 - 1.5]
+        out.append((sx0, sx1, walls))
     return out
 
 
