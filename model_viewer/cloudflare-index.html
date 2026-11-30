@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="Blender Works 的交互式建筑模型与街道场景。" />
+    <meta name="theme-color" content="#edf0e9" />
+    <title>Blender Works / 建筑实验室</title>
+    <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+    <style>
+      @import url('https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Space+Grotesk:wght@400;500;600;700&display=swap');
+
+      :root {
+        --ink: #202421;
+        --muted: #758078;
+        --line: #d7ddd6;
+        --paper: #edf0e9;
+        --panel: #f5f6f0;
+        --acid: #c8f36b;
+      }
+
+      * { box-sizing: border-box; }
+      html { min-width: 320px; background: var(--paper); }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        color: var(--ink);
+        font-family: 'Space Grotesk', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+        background:
+          linear-gradient(rgba(32, 36, 33, .045) 1px, transparent 1px),
+          linear-gradient(90deg, rgba(32, 36, 33, .045) 1px, transparent 1px),
+          var(--paper);
+        background-size: 48px 48px;
+      }
+
+      a { color: inherit; }
+      .page { width: min(1180px, calc(100% - 64px)); margin: 0 auto; }
+      .topbar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        min-height: 76px;
+        border-bottom: 1px solid var(--ink);
+      }
+      .brand { display: flex; align-items: center; gap: 12px; text-decoration: none; }
+      .brand-mark {
+        display: grid;
+        place-items: center;
+        width: 34px;
+        height: 34px;
+        background: var(--ink);
+        color: var(--acid);
+        font: 500 11px 'DM Mono', monospace;
+        letter-spacing: -.08em;
+      }
+      .brand strong { font-size: 13px; letter-spacing: .01em; }
+      .topbar-meta, .eyebrow, .card-number, .card-link, .footer {
+        font: 10px 'DM Mono', monospace;
+        letter-spacing: .06em;
+        text-transform: uppercase;
+      }
+      .topbar-meta { color: var(--muted); }
+
+      main { padding: clamp(64px, 10vw, 132px) 0 72px; }
+      .eyebrow { display: flex; align-items: center; gap: 10px; margin-bottom: 25px; color: var(--muted); }
+      .eyebrow::before { content: ''; width: 28px; height: 8px; background: var(--acid); border: 1px solid var(--ink); }
+      h1 {
+        max-width: 900px;
+        margin: 0;
+        font-size: clamp(44px, 7.6vw, 104px);
+        font-weight: 600;
+        line-height: .96;
+        letter-spacing: -.07em;
+      }
+      h1 span { color: #829a79; }
+      .lede { max-width: 580px; margin: 30px 0 0; color: #69736b; font-size: 15px; line-height: 1.75; }
+
+      .cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; margin-top: clamp(52px, 8vw, 96px); }
+      .card {
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        min-height: 330px;
+        padding: 30px;
+        overflow: hidden;
+        border: 1px solid var(--ink);
+        background: var(--panel);
+        text-decoration: none;
+        transition: transform .2s ease, box-shadow .2s ease, background .2s ease;
+        animation: rise .55s both;
+      }
+      .card:nth-child(2) { animation-delay: .1s; }
+      .card::after {
+        content: '';
+        position: absolute;
+        right: -58px;
+        bottom: -58px;
+        width: 190px;
+        height: 190px;
+        border: 1px solid var(--line);
+        transform: rotate(45deg);
+        transition: transform .3s ease, background .3s ease;
+      }
+      .card:hover { transform: translate(-4px, -4px); box-shadow: 8px 8px 0 var(--ink); background: #fff; }
+      .card:hover::after { transform: rotate(45deg) scale(1.25); background: var(--acid); }
+      .card:focus-visible { outline: 3px solid var(--acid); outline-offset: 4px; }
+      .card-number { color: var(--muted); }
+      .card h2 { margin: auto 0 12px; font-size: clamp(28px, 3vw, 42px); line-height: 1; letter-spacing: -.05em; }
+      .card p { max-width: 390px; margin: 0 0 30px; color: #69736b; font-size: 13px; line-height: 1.65; }
+      .card-link { display: flex; align-items: center; justify-content: space-between; padding-top: 16px; border-top: 1px solid var(--line); }
+      .card-link b { color: #829a79; font-size: 18px; font-weight: 400; }
+
+      .footer { display: flex; justify-content: space-between; gap: 20px; padding: 22px 0 30px; border-top: 1px solid var(--ink); color: var(--muted); }
+      @keyframes rise { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: translateY(0); } }
+
+      @media (max-width: 720px) {
+        .page { width: min(100% - 36px, 1180px); }
+        .topbar { min-height: 66px; }
+        .topbar-meta { display: none; }
+        main { padding-top: 64px; }
+        .cards { grid-template-columns: 1fr; }
+        .card { min-height: 285px; padding: 24px; }
+        .footer { flex-direction: column; gap: 8px; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .card { animation: none; }
+        .card, .card::after { transition: none; }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="page">
+      <header class="topbar">
+        <a class="brand" href="./" aria-label="Blender Works 首页">
+          <span class="brand-mark">BW</span>
+          <strong>BLENDER WORKS</strong>
+        </a>
+        <span class="topbar-meta">Procedural architecture / 2026</span>
+      </header>
+
+      <main>
+        <div class="eyebrow">Interactive archive · 交互式建筑档案</div>
+        <h1>从 Blender 场景，<br /><span>走进浏览器。</span></h1>
+        <p class="lede">两组实时 3D 体验：近距离检查建筑模型，或进入 1:1 的街道场景自由漫游。无需安装插件，打开即用。</p>
+
+        <section class="cards" aria-label="选择 Web 体验">
+          <a class="card" href="./model_viewer/">
+            <span class="card-number">01 / Model viewer</span>
+            <h2>模型查看器</h2>
+            <p>五个建筑研究模型，轨道视角、预设机位与 24 小时光照。适合观察立面、结构和空间层次。</p>
+            <span class="card-link">进入模型 <b aria-hidden="true">↗</b></span>
+          </a>
+          <a class="card" href="./streets/web/">
+            <span class="card-number">02 / Street playground</span>
+            <h2>街道漫游</h2>
+            <p>把建筑放入真实尺度的日式街区。第一人称行走、昼夜与天气切换，探索城市公共空间。</p>
+            <span class="card-link">进入街道 <b aria-hidden="true">↗</b></span>
+          </a>
+        </section>
+      </main>
+
+      <footer class="footer">
+        <span>Three.js · glTF · Cloudflare Workers</span>
+        <span>Blender Works / Lumixraku</span>
+      </footer>
+    </div>
+  </body>
+</html>

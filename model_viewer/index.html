@@ -74,8 +74,20 @@
             <button class="view-button is-active" data-view="overview">Overview <span>01</span></button>
             <button class="view-button" data-view="garden">Garden band <span>02</span></button>
             <button class="view-button" data-view="base">Retail base <span>03</span></button>
+            <button class="view-button" data-view="axon">Axonometric <span>04</span></button>
           </div>
           <button id="reset-view" class="reset-button">Reset orbit <span>R</span></button>
+        </div>
+
+        <div class="controls-block section-cut-block">
+          <div class="section-heading">
+            <span>Section cut</span>
+            <span class="section-readout" id="section-readout">Off</span>
+          </div>
+          <div class="section-controls">
+            <button id="section-toggle" class="section-toggle" type="button" aria-pressed="false">Off</button>
+            <input id="section-slider" class="section-slider" type="range" min="0" max="305" step="0.5" value="150" aria-label="Section cut height" />
+          </div>
         </div>
 
         <div class="legend">
@@ -99,6 +111,6 @@
         }
       }
     </script>
-    <script type="module" src="./main.js?v=20261128b"></script>
+    <script type="module" src="./main.js?v=20261130a"></script>
   </body>
 </html>

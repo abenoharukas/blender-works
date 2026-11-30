@@ -2028,11 +2028,15 @@ function populateCommercialStrip(mats, rnd, {
 function clampResidentialSpanAtZ(x0, x1, z) {
   let a = x0;
   let b = x1;
+  const mid = (x0 + x1) * 0.5;
   if (z > HILL.toeZ) {
     const promX = promenadeCenterX(z);
     const promClear = 23.2;
-    if (b > promX - promClear && a < promX) b = Math.min(b, promX - promClear);
-    if (a < promX + promClear && b > promX) a = Math.max(a, promX + promClear);
+    if (mid < promX) {
+      b = Math.min(b, promX - promClear);
+    } else {
+      a = Math.max(a, promX + promClear);
+    }
   }
 
   for (const baseAx of [-600, -460, -182, 182, 460, 600]) {
@@ -2040,8 +2044,11 @@ function clampResidentialSpanAtZ(x0, x1, z) {
     const hasComm = (Math.abs(baseAx) === 182 && z > -355 && z < 590)
       || (Math.abs(baseAx) === 460 && z > 145 && z < 525);
     const clear = hasComm ? 21.0 : 8.2;
-    if (b > sx - clear && a < sx) b = Math.min(b, sx - clear);
-    if (a < sx + clear && b > sx) a = Math.max(a, sx + clear);
+    if (mid < sx) {
+      b = Math.min(b, sx - clear);
+    } else {
+      a = Math.max(a, sx + clear);
+    }
   }
   return [a, b];
 }
@@ -2841,28 +2848,30 @@ export function buildStreet(scene, { carMode = 'instanced' } = {}) {
     addUtilityPole(mats, px, snappedZ, leftPoles.length % 2 === 0, 0, -1, leftPoles.length + 1, py, c.yaw);
   }
 
+  const polePin = (pole, localX, localY, localZ = 0.18) => {
+    const cos = Math.cos(pole.yaw);
+    const sin = Math.sin(pole.yaw);
+    return [
+      pole.x + localX * cos + localZ * sin,
+      pole.y + localY,
+      pole.z - localX * sin + localZ * cos,
+    ];
+  };
   for (let i = 0; i < rightPoles.length - 1; i++) {
     const A = rightPoles[i];
     const B = rightPoles[i + 1];
     const span = Math.hypot(B.x - A.x, B.z - A.z);
-    for (const [dx, y, sagScale] of [[-0.75, 9.05, 0.016], [0, 9.05, 0.016], [0.75, 9.05, 0.016], [-0.52, 8.2, 0.02], [0.35, 6.9, 0.024]]) {
-      mats.wire.add(wireGeometry([A.x + dx, A.y + y, A.z], [B.x + dx, B.y + y, B.z], span * sagScale, 0.022));
+    for (const [dx, y, sagScale] of [[-0.75, 9.04, 0.016], [0, 9.04, 0.016], [0.75, 9.04, 0.016], [-0.52, 8.24, 0.02], [0.35, 6.94, 0.024]]) {
+      mats.wire.add(wireGeometry(polePin(A, dx, y), polePin(B, dx, y), span * sagScale, 0.022));
     }
   }
   for (let i = 0; i < leftPoles.length - 1; i++) {
     const A = leftPoles[i];
     const B = leftPoles[i + 1];
     const span = Math.hypot(B.x - A.x, B.z - A.z);
-    for (const [dx, y] of [[-0.55, 8.95], [0.55, 8.95], [0.25, 6.9]]) {
-      mats.wire.add(wireGeometry([A.x + dx, A.y + y, A.z], [B.x + dx, B.y + y, B.z], span * 0.019, 0.02));
+    for (const [dx, y] of [[-0.75, 9.04], [0.75, 9.04], [0.35, 6.94]]) {
+      mats.wire.add(wireGeometry(polePin(A, dx, y), polePin(B, dx, y), span * 0.019, 0.02));
     }
-  }
-  for (const [zCross, yCross] of [[402, 7.6], [398, 8.3], [348, 7.8], [282, 8.1], [204, 7.9]]) {
-    const cL = secondaryAvenueX(secAvenueX, zCross) + leftOff;
-    const cR = secondaryAvenueX(secAvenueX, zCross + 2.5) + rightOff;
-    const yL = terrainHeightAt(cL, zCross) + 0.16 + yCross;
-    const yR = terrainHeightAt(cR, zCross + 2.5) + 0.16 + yCross + 0.25;
-    mats.wire.add(wireGeometry([cL, yL, zCross], [cR, yR, zCross + 2.5], 0.42, 0.02));
   }
 
   // Street-side Vending Machine Corners along secondary hillside commercial street

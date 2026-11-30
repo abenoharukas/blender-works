@@ -86,6 +86,11 @@ h1 i { color: #829a79; font-style: normal; }
 .view-button:hover span, .view-button.is-active span { color: #a5c85d; }
 .reset-button { width: 100%; margin-top: 10px; padding: 9px 12px; border: 0; color: var(--muted); font-size: 11px; }
 .reset-button:hover { color: var(--ink); background: #e5e9e0; }
+.section-readout { color: var(--ink); font: 500 10px 'DM Mono', monospace; letter-spacing: .04em; text-transform: none; }
+.section-controls { display: grid; grid-template-columns: 56px 1fr; align-items: center; gap: 10px; }
+.section-toggle { padding: 7px 8px; border: 1px solid var(--line); background: transparent; color: var(--muted); font: 500 10px 'DM Mono', monospace; text-transform: uppercase; transition: background .18s, border-color .18s, color .18s; }
+.section-toggle:hover, .section-toggle.is-active { border-color: var(--ink); background: var(--ink); color: var(--acid); }
+.section-slider { width: 100%; margin: 0; accent-color: var(--ink); cursor: pointer; }
 .legend { margin-top: auto; }
 .legend-row { display: grid; grid-template-columns: 12px 1fr auto; align-items: center; gap: 8px; margin: 11px 0; color: #667069; font-size: 11px; }
 .legend-row b { font-size: 9px; font-weight: 400; }

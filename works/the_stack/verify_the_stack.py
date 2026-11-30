@@ -583,6 +583,16 @@ def main():
         "apartment band is vertical strips": (
             len({round(obj.location.x, 3) for obj in bpy.data.objects
                  if obj.name.startswith("N_Brick_Mullion")}) > 80),
+        "apartment interior room partitions": (
+            bpy.data.objects.get("Stack_Apartment_Partitions") is not None
+            and len(bpy.data.objects["Stack_Apartment_Partitions"].data.vertices) > 1000),
+        "office desks, partitions and meeting rooms": (
+            bpy.data.objects.get("Stack_Office_Desks") is not None
+            and bpy.data.objects.get("Stack_Office_Partitions") is not None
+            and bpy.data.objects.get("Stack_Office_Meeting_Rooms") is not None),
+        "mall apple-store long tables": (
+            bpy.data.objects.get("Stack_Mall_Tables") is not None
+            and len(bpy.data.objects["Stack_Mall_Tables"].data.vertices) > 100),
         "apartment band is glazed": count("Brick_Glass") > 0
         and count("Brick_Back") == 0,
         "apartment spandrel is light blue": count("Brick_Spandrel") > 0

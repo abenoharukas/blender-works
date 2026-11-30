@@ -9,6 +9,8 @@
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1",
     "serve": "python3 works/shared/serve_web.py",
+    "web:build": "python3 model_viewer/build_cloudflare_site.py",
+    "web:deploy": "npm run web:build && wrangler deploy --config model_viewer/wrangler.jsonc",
     "plateau:build": "node plateau/scripts/build_plateau_tokyo.mjs",
     "optimize:web": "gltf-transform optimize",
     "rt:build": "bun /Users/raku/repos/others/ThreeRT/renderer/build.ts",

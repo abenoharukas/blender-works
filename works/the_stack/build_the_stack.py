@@ -191,6 +191,13 @@ LIGHT_DIFFUSER_BASE = (0.90, 0.90, 0.88)
 # value keeps the cool-white / warm-white difference readable while still lit.
 ROOM_LIGHT_STRENGTH = 8.0
 
+# Apartment hotel-style room layout: 4 m pitch long narrow rooms expanding
+# outward from the building middle (or void edges), with slightly wider end
+# rooms and a longitudinal corridor along Y = +/-11.8 m.
+APARTMENT_ROOM_PITCH = 4.0
+APARTMENT_WALL_T = 0.20
+APARTMENT_CORRIDOR_Y = 11.8
+
 # The mall ceilings are continuous cool luminous rings that follow each ring
 # slab around the escalator atrium, all lit and bright rather than fragmented.
 MALL_GLOW_CLEAR = 0.3
@@ -1895,8 +1902,333 @@ def add_interior(mats):
                          ceiling_mat=mats["ceiling_slab"])
 
 
+def _void_split_spans_and_walls(x_min, x_max, void_holes_z):
+    """Split [x_min, x_max] around any active apartment voids on this floor,
+    and generate 4 m-pitched partition X-positions for each enclosed wing."""
+    if not void_holes_z:
+        walls = [0.0]
+        x = APARTMENT_ROOM_PITCH
+        while x <= x_max - 2.0:
+            walls.extend((-x, x))
+            x += APARTMENT_ROOM_PITCH
+        return [(x_min, x_max, sorted(walls))]
+
+    spans = u_intervals(x_min, x_max, sorted(void_holes_z))
+    out = []
+    for sx0, sx1 in spans:
+        walls = []
+        # Step 4 m outward from each void boundary so middle rooms stay 4 m
+        # wide and only the outermost end rooms may be wider.
+        if sx0 <= x_min + 1e-4 and sx1 < x_max - 1e-4:
+            x = sx1 - APARTMENT_ROOM_PITCH
+            while x >= sx0 + 2.0:
+                walls.append(x)
+                x -= APARTMENT_ROOM_PITCH
+        elif sx1 >= x_max - 1e-4 and sx0 > x_min + 1e-4:
+            x = sx0 + APARTMENT_ROOM_PITCH
+            while x <= sx1 - 2.0:
+                walls.append(x)
+                x += APARTMENT_ROOM_PITCH
+        else:
+            xc = 0.5 * (sx0 + sx1)
+            walls.append(xc)
+            step = APARTMENT_ROOM_PITCH
+            while xc - step >= sx0 + 2.0:
+                walls.append(xc - step)
+                step += APARTMENT_ROOM_PITCH
+            step = APARTMENT_ROOM_PITCH
+            while xc + step <= sx1 - 2.0:
+                walls.append(xc + step)
+                step += APARTMENT_ROOM_PITCH
+        out.append((sx0, sx1, sorted(walls)))
+    return out
+
+
+def apartment_partitions(mats):
+    """Hotel-style 4 m-wide long narrow rooms across every enclosed apartment
+    storey, separated by longitudinal corridor walls at Y = +/-11.8 m and
+    split cleanly around the two offset apartment voids."""
+    slab_half_x = WIDTH / 2 + FACADE - GLASS_BACK - GLASS_T
+    slab_half_y = DEPTH / 2 + FACADE - GLASS_BACK - GLASS_T
+    x_min, x_max = -slab_half_x + 0.05, slab_half_x - 0.05
+    y_inner = APARTMENT_CORRIDOR_Y + APARTMENT_WALL_T / 2 + 0.02
+    y_outer = slab_half_y - 0.05
+    room_depth = y_outer - y_inner
+    y_room_c = (y_inner + y_outer) / 2.0
+
+    boxes = []
+    for zc in storey_levels():
+        if zc <= LEVEL_APARTMENT or is_refuge(zc) or zc in REFUGE_DROP_LEVELS:
+            continue
+        z_bot = zc - APARTMENT_H
+        if z_bot in REFUGE_DROP_LEVELS:
+            continue
+        z0 = z_bot + 0.145
+        z1 = zc - 0.145
+        wall_h = z1 - z0
+        z_mid = (z0 + z1) / 2.0
+        active_voids = [
+            (vx0, vx1) for vx0, vx1, vz0, vz1 in VOIDS
+            if vz0 - 1e-6 <= z_bot < vz1 - 1e-6
+        ]
+        for sx0, sx1, walls in _void_split_spans_and_walls(
+                x_min, x_max, active_voids):
+            span_len = sx1 - sx0
+            span_cx = (sx0 + sx1) / 2.0
+            for sy in (-1, 1):
+                boxes.append((
+                    (span_cx, sy * APARTMENT_CORRIDOR_Y, z_mid),
+                    (span_len, APARTMENT_WALL_T, wall_h),
+                ))
+            for wx in walls:
+                for sy in (-1, 1):
+                    boxes.append((
+                        (wx, sy * y_room_c, z_mid),
+                        (APARTMENT_WALL_T, room_depth, wall_h),
+                    ))
+    if boxes:
+        merged_boxes("Stack_Apartment_Partitions", boxes,
+                     mats["interior_wall"])
+
+
+def _append_cylinder(verts, faces, center, radius, z0, z1, segs=16):
+    """Append a vertical closed cylinder to `verts`/`faces`."""
+    cx, cy = center
+    base = len(verts)
+    for z in (z0, z1):
+        for k in range(segs):
+            ang = 2.0 * math.pi * k / segs
+            verts.append((cx + radius * math.cos(ang),
+                          cy + radius * math.sin(ang), z))
+    faces.append(tuple(base + k for k in range(segs - 1, -1, -1)))
+    faces.append(tuple(base + segs + k for k in range(segs)))
+    for k in range(segs):
+        kn = (k + 1) % segs
+        faces.append((base + k, base + kn, base + segs + kn, base + segs + k))
+
+
+def _append_oriented_box(verts, faces, center, axis_u, dims):
+    """Append an XY-rotated box centered at `center` along unit `axis_u`."""
+    ux, uy = axis_u
+    vx, vy = -uy, ux
+    hx, hy, hz = dims[0] / 2.0, dims[1] / 2.0, dims[2] / 2.0
+    cx, cy, cz = center
+    base = len(verts)
+    for sx, sy, sz in _CUBE_VERTS:
+        verts.append((
+            cx + ux * (sx * hx) + vx * (sy * hy),
+            cy + uy * (sx * hx) + vy * (sy * hy),
+            cz + sz * hz,
+        ))
+    faces.extend(tuple(base + idx for idx in face) for face in _CUBE_FACES)
+
+
+def office_furniture(mats):
+    """Staggered circular 3-sector workstations across open office floors,
+    plus framed meeting rooms with conference tables wrapped around both
+    service cores."""
+    desk_verts, desk_faces = [], []
+    part_verts, part_faces = [], []
+    leg_boxes = []
+    wall_boxes = []
+
+    r_desk = 1.55
+    desk_h = 0.74
+    desk_t = 0.06
+    part_h = 0.46
+    part_t = 0.06
+    dx, dy = 5.4, 4.6
+    margin = 2.1
+
+    for zc in storey_levels():
+        if zc <= LEVEL_BASE or zc > LEVEL_APARTMENT:
+            continue
+        if is_refuge(zc) or zc in REFUGE_DROP_LEVELS:
+            continue
+        z_bot = zc - OFFICE_H
+        if z_bot in REFUGE_DROP_LEVELS:
+            continue
+        z_floor = z_bot + 0.14
+        z_ceil = zc - 0.14
+        wall_h = z_ceil - z_floor - 0.01
+        wall_zm = (z_floor + z_ceil) / 2.0
+
+        # 1. Meeting rooms wrapped around the North, South & inner core faces
+        #    (framed portal walls so conference tables remain visible inside).
+        for core_s in (-1, 1):
+            # N/S core-side rooms: 2 rooms per side per core
+            for side_y in (-1, 1):
+                y_in = side_y * 10.05
+                y_out = side_y * 14.35
+                y_c = (y_in + y_out) / 2.0
+                r_depth = abs(y_out - y_in)
+                for x0, x1 in ((20.3, 31.6), (31.8, 43.2)):
+                    rx0, rx1 = (core_s * x0, core_s * x1)
+                    if rx0 > rx1:
+                        rx0, rx1 = rx1, rx0
+                    rcx = (rx0 + rx1) / 2.0
+                    rw = rx1 - rx0
+                    # Side walls + outer wall with 3.2 m glass-portal opening
+                    for wx in (rx0 + 0.08, rx1 - 0.08):
+                        wall_boxes.append(((wx, y_c, wall_zm),
+                                           (0.14, r_depth - 0.16, wall_h)))
+                    pier_w = (rw - 3.2) / 2.0
+                    for sx in (-1, 1):
+                        wall_boxes.append((
+                            (rcx + sx * (rw / 2.0 - pier_w / 2.0), y_out, wall_zm),
+                            (pier_w, 0.14, wall_h),
+                        ))
+                    wall_boxes.append((
+                        (rcx, y_out, z_ceil - 0.35),
+                        (3.2, 0.14, 0.68),
+                    ))
+                    # Conference table inside
+                    _append_oriented_box(
+                        desk_verts, desk_faces,
+                        (rcx, y_c, z_floor + desk_h + desk_t / 2.0),
+                        (1.0, 0.0), (5.6, 1.5, desk_t),
+                    )
+                    for lx in (-1.8, 1.8):
+                        leg_boxes.append((
+                            (rcx + lx, y_c, z_floor + desk_h / 2.0),
+                            (0.22, 0.70, desk_h),
+                        ))
+            # Inner core-flank boardroom
+            bx0, bx1 = sorted((core_s * 13.6, core_s * 19.9))
+            bcx = (bx0 + bx1) / 2.0
+            bw = bx1 - bx0
+            for wy in (-7.4, 7.4):
+                wall_boxes.append(((bcx, wy, wall_zm),
+                                   (bw - 0.16, 0.14, wall_h)))
+            bx_front = core_s * 13.6
+            for sy in (-1, 1):
+                wall_boxes.append((
+                    (bx_front, sy * 5.2, wall_zm),
+                    (0.14, 4.4, wall_h),
+                ))
+            wall_boxes.append((
+                (bx_front, 0.0, z_ceil - 0.35),
+                (0.14, 6.0, 0.68),
+            ))
+            _append_oriented_box(
+                desk_verts, desk_faces,
+                (bcx, 0.0, z_floor + desk_h + desk_t / 2.0),
+                (0.0, 1.0), (7.2, 2.0, desk_t),
+            )
+            for ly in (-2.4, 2.4):
+                leg_boxes.append((
+                    (bcx, ly, z_floor + desk_h / 2.0),
+                    (0.80, 0.24, desk_h),
+                ))
+
+        # 2. Staggered circular 3-sector desks across the remaining open floor
+        row = 0
+        y = -17.2
+        while y <= 17.2 + 1e-4:
+            x_off = (dx / 2.0) if (row % 2 == 1) else 0.0
+            x = -54.0 + x_off
+            while x <= 54.0 + 1e-4:
+                in_core_zone = (19.9 - margin < abs(x) < 43.6 + margin
+                                and abs(y) < 14.4 + margin)
+                in_flank_room = (13.5 - margin < abs(x) < 20.1 + margin
+                                 and abs(y) < 7.5 + margin)
+                in_shaft = (abs(x) < SPINE_HALF_X + margin
+                            and abs(y) < SPINE_HALF_Y + margin)
+                in_outrigger = (abs(abs(x) - OUTRIGGER_COL_X) < 1.2 + margin
+                                and abs(abs(y) - OUTRIGGER_COL_Y) < 1.2 + margin)
+                if not (in_core_zone or in_flank_room or in_shaft or in_outrigger):
+                    _append_cylinder(
+                        desk_verts, desk_faces, (x, y), r_desk,
+                        z_floor + desk_h, z_floor + desk_h + desk_t, segs=16,
+                    )
+                    leg_boxes.append((
+                        (x, y, z_floor + desk_h / 2.0),
+                        (0.45, 0.45, desk_h),
+                    ))
+                    base_ang = (math.pi / 3.0) if (row % 2 == 1) else 0.0
+                    pz = z_floor + desk_h + desk_t + 0.005 + part_h / 2.0
+                    for k in range(3):
+                        ang = base_ang + k * (2.0 * math.pi / 3.0)
+                        ux, uy = math.cos(ang), math.sin(ang)
+                        pr = r_desk - 0.02
+                        _append_oriented_box(
+                            part_verts, part_faces,
+                            (x + ux * (pr / 2.0), y + uy * (pr / 2.0), pz),
+                            (ux, uy), (pr, part_t, part_h),
+                        )
+                x += dx
+            y += dy
+            row += 1
+
+    for obj_name, verts, faces, mat in (
+        ("Stack_Office_Desks", desk_verts, desk_faces, mats["desk_wood"]),
+        ("Stack_Office_Partitions", part_verts, part_faces, mats["desk_partition"]),
+    ):
+        if verts:
+            mesh = bpy.data.meshes.new(obj_name)
+            mesh.from_pydata(verts, [], faces)
+            mesh.update()
+            mesh.materials.append(mat)
+            _link(mesh, obj_name)
+    if leg_boxes:
+        merged_boxes("Stack_Office_Desk_Legs", leg_boxes, mats["desk_metal"])
+    if wall_boxes:
+        merged_boxes("Stack_Office_Meeting_Rooms", wall_boxes,
+                     mats["interior_wall"])
+
+
+def mall_tables(mats):
+    """Apple Store-style long oak display tables arranged in crisp rows
+    across the retail mall ring slabs."""
+    top_boxes = []
+    leg_boxes = []
+    table_h = 0.85
+    table_t = 0.08
+
+    for zc in storey_levels():
+        if zc >= LEVEL_BASE:
+            break
+        if zc < LEVEL_MALL_FIRST or zc in REFUGE_DROP_LEVELS:
+            continue
+        z_floor = zc + 0.14
+        z_top = z_floor + table_h + table_t / 2.0
+        z_leg = z_floor + table_h / 2.0
+
+        # North & South atrium galleries (clear of MALL_HELIX_Y = +/-16.4 at |X| < 8)
+        for sy in (-1, 1):
+            for cx in (-22.0, -13.5, 13.5, 22.0):
+                top_boxes.append(((cx, sy * 17.0, z_top), (5.2, 1.35, table_t)))
+                for lx in (-2.1, 2.1):
+                    leg_boxes.append(((cx + lx, sy * 17.0, z_leg),
+                                      (0.10, 1.15, table_h)))
+
+        # East & West retail wings (between core & helix, and outer window bay)
+        for sx in (-1, 1):
+            for cx in (sx * 45.8, sx * 54.0):
+                for cy in (-12.5, -4.5, 4.5, 12.5):
+                    if abs(abs(cx) - OUTRIGGER_COL_X) < 2.2 and abs(abs(cy) - OUTRIGGER_COL_Y) < 3.2:
+                        continue
+                    top_boxes.append(((cx, cy, z_top), (1.35, 5.0, table_t)))
+                    for ly in (-2.0, 2.0):
+                        leg_boxes.append(((cx, cy + ly, z_leg),
+                                          (1.15, 0.10, table_h)))
+            for sy in (-1, 1):
+                top_boxes.append(((sx * 36.5, sy * 15.2, z_top),
+                                  (6.0, 1.35, table_t)))
+                for lx in (-2.4, 2.4):
+                    leg_boxes.append(((sx * 36.5 + lx, sy * 15.2, z_leg),
+                                      (0.10, 1.15, table_h)))
+
+    if top_boxes:
+        merged_boxes("Stack_Mall_Tables", top_boxes, mats["desk_wood"])
+    if leg_boxes:
+        merged_boxes("Stack_Mall_Table_Legs", leg_boxes, mats["desk_metal"])
+
+
 def ground(mats):
-    return cube("Ground_Site", (0, 0, -0.45), (WIDTH + 24, DEPTH + 24, 0.8),
+    # Top face at z = +0.04 m: embeds column/core feet cleanly without z=0 coplanar
+    # z-fighting and rises 6 cm proud above the y=0.12 m plaza lawn in streets/web.
+    return cube("Ground_Site", (0, 0, -0.36), (WIDTH + 24, DEPTH + 24, 0.8),
                 mats["ground"])
 
 
@@ -2283,6 +2615,14 @@ def build_materials():
         "apartment_frame": materials.make_wall("Stack_Apartment_Frame",
                                                color=(0.95, 0.95, 0.94)),
         "slab": materials.make_concrete("Stack_Slabs", color=(0.92, 0.89, 0.82)),
+        "interior_wall": materials.make_wall("Stack_Interior_Wall",
+                                             color=(0.88, 0.87, 0.84)),
+        "desk_wood": materials.make_wall("Stack_Desk_Wood",
+                                         color=(0.76, 0.62, 0.44)),
+        "desk_partition": materials.make_wall("Stack_Desk_Partition",
+                                              color=(0.42, 0.50, 0.48)),
+        "desk_metal": materials.make_metal("Stack_Desk_Metal",
+                                           color=(0.18, 0.19, 0.20)),
         "ceiling_slab": make_cream_ceiling("Stack_Ceiling_Slab"),
         "core": materials.make_concrete("Stack_Core", color=(0.20, 0.23, 0.25)),
         "steel": materials.make_metal("Stack_Core_Steel", color=(0.65, 0.68, 0.66)),
@@ -2316,6 +2656,9 @@ def build(args):
     mats = build_materials()
     ground(mats)
     add_interior(mats)
+    apartment_partitions(mats)
+    office_furniture(mats)
+    mall_tables(mats)
     outrigger_columns(mats)
     outrigger_trusses(mats)
     base_interior(mats)
