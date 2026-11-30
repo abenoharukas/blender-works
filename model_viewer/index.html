@@ -6,7 +6,7 @@
     <meta name="description" content="Interactive Three.js viewer for The Stack architectural study." />
     <title>The Stack / Interactive Model</title>
     <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
-    <link rel="stylesheet" href="./styles.css" />
+    <link rel="stylesheet" href="./styles.css?v=20261130b" />
   </head>
   <body>
     <main class="app-shell">
@@ -34,6 +34,16 @@
           <div class="sun-readout">
             <strong id="sun-time">10:00</strong>
             <span id="sun-phase">morning</span>
+          </div>
+        </div>
+        <div class="section-hud" id="section-hud">
+          <div class="section-hud-head">
+            <span>Section cut</span>
+            <span class="section-readout" id="section-readout">Off</span>
+          </div>
+          <div class="section-controls">
+            <button id="section-toggle" class="section-toggle" type="button" aria-pressed="false">Off</button>
+            <input id="section-slider" class="section-slider" type="range" min="0" max="305" step="0.5" value="150" aria-label="Section cut height" />
           </div>
         </div>
         <div class="viewer-label">
@@ -79,17 +89,6 @@
           <button id="reset-view" class="reset-button">Reset orbit <span>R</span></button>
         </div>
 
-        <div class="controls-block section-cut-block">
-          <div class="section-heading">
-            <span>Section cut</span>
-            <span class="section-readout" id="section-readout">Off</span>
-          </div>
-          <div class="section-controls">
-            <button id="section-toggle" class="section-toggle" type="button" aria-pressed="false">Off</button>
-            <input id="section-slider" class="section-slider" type="range" min="0" max="305" step="0.5" value="150" aria-label="Section cut height" />
-          </div>
-        </div>
-
         <div class="legend">
           <div class="section-heading"><span>Program bands</span><span>scroll to explore</span></div>
           <div class="legend-row"><span class="legend-swatch retail"></span><span>Retail / public hall</span><b>00—10</b></div>
@@ -111,6 +110,6 @@
         }
       }
     </script>
-    <script type="module" src="./main.js?v=20261130a"></script>
+    <script type="module" src="./main.js?v=20261130b"></script>
   </body>
 </html>

@@ -160,8 +160,8 @@ class OnDemandGLBHandler(SimpleHTTPRequestHandler):
 
     def end_headers(self):
         path = urlsplit(self.path).path
-        if path.endswith((".glb", ".js", ".html", ".css")):
-            self.send_header("Cache-Control", "no-cache")
+        if path.endswith(("/", ".glb", ".js", ".html", ".css")):
+            self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
         super().end_headers()
 
 
