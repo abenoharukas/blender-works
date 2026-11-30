@@ -2004,9 +2004,10 @@ def _append_oriented_box(verts, faces, center, axis_u, dims):
 
 
 def office_furniture(mats):
-    """Staggered circular 3-sector workstations across open office floors,
-    plus framed meeting rooms with conference tables wrapped around both
-    service cores."""
+    """Meeting rooms aligned strictly along the long X-axis on the inner and
+    outer flanks of both service cores (within Y in [-9.9, +9.9]), leaving the
+    entire North and South strips plus the E/W window bays as one continuous
+    open-plan workspace filled with staggered circular 3-sector desks."""
     desk_verts, desk_faces = [], []
     part_verts, part_faces = [], []
     leg_boxes = []
@@ -2017,8 +2018,8 @@ def office_furniture(mats):
     desk_t = 0.06
     part_h = 0.46
     part_t = 0.06
-    dx, dy = 5.4, 4.6
-    margin = 2.1
+    dx = 5.4
+    margin = 2.0
 
     for zc in storey_levels():
         if zc <= LEVEL_BASE or zc > LEVEL_APARTMENT:
@@ -2033,90 +2034,66 @@ def office_furniture(mats):
         wall_h = z_ceil - z_floor - 0.01
         wall_zm = (z_floor + z_ceil) / 2.0
 
-        # 1. Meeting rooms wrapped around the North, South & inner core faces
-        #    (framed portal walls so conference tables remain visible inside).
+        # 1. Meeting rooms along the long axis (inner & outer X flanks of both
+        #    cores), flush with the core depth (Y in [-9.9, +9.9]) so the
+        #    North/South open workstation strips stay completely uninterrupted.
         for core_s in (-1, 1):
-            # N/S core-side rooms: 2 rooms per side per core
-            for side_y in (-1, 1):
-                y_in = side_y * 10.05
-                y_out = side_y * 14.35
-                y_c = (y_in + y_out) / 2.0
-                r_depth = abs(y_out - y_in)
-                for x0, x1 in ((20.3, 31.6), (31.8, 43.2)):
-                    rx0, rx1 = (core_s * x0, core_s * x1)
-                    if rx0 > rx1:
-                        rx0, rx1 = rx1, rx0
-                    rcx = (rx0 + rx1) / 2.0
-                    rw = rx1 - rx0
-                    # Side walls + outer wall with 3.2 m glass-portal opening
-                    for wx in (rx0 + 0.08, rx1 - 0.08):
-                        wall_boxes.append(((wx, y_c, wall_zm),
-                                           (0.14, r_depth - 0.16, wall_h)))
-                    pier_w = (rw - 3.2) / 2.0
-                    for sx in (-1, 1):
+            for x_a, x_b, portal_at in (
+                (12.8, 19.9, 12.8),   # Inner X flank (facing central shaft)
+                (43.6, 51.6, 51.6),   # Outer X flank (facing E/W window bay)
+            ):
+                rx0, rx1 = sorted((core_s * x_a, core_s * x_b))
+                rcx = (rx0 + rx1) / 2.0
+                rw = rx1 - rx0
+                x_portal = core_s * portal_at
+                # Top, bottom and central dividing walls along X
+                for wy in (-9.9, 0.0, 9.9):
+                    wall_boxes.append((
+                        (rcx, wy, wall_zm),
+                        (rw - 0.14, 0.14, wall_h),
+                    ))
+                # Two symmetric meeting rooms per flank (South & North halves)
+                for sy in (-1, 1):
+                    ry0, ry1 = sorted((sy * 0.07, sy * 9.83))
+                    rcy = (ry0 + ry1) / 2.0
+                    rd = ry1 - ry0
+                    open_w = 3.6
+                    pier_d = (rd - open_w) / 2.0
+                    for s_end in (-1, 1):
                         wall_boxes.append((
-                            (rcx + sx * (rw / 2.0 - pier_w / 2.0), y_out, wall_zm),
-                            (pier_w, 0.14, wall_h),
+                            (x_portal, rcy + s_end * (rd / 2.0 - pier_d / 2.0), wall_zm),
+                            (0.14, pier_d, wall_h),
                         ))
                     wall_boxes.append((
-                        (rcx, y_out, z_ceil - 0.35),
-                        (3.2, 0.14, 0.68),
+                        (x_portal, rcy, z_ceil - 0.35),
+                        (0.14, open_w, 0.68),
                     ))
-                    # Conference table inside
+                    # Conference table inside each meeting room
                     _append_oriented_box(
                         desk_verts, desk_faces,
-                        (rcx, y_c, z_floor + desk_h + desk_t / 2.0),
-                        (1.0, 0.0), (5.6, 1.5, desk_t),
+                        (rcx, rcy, z_floor + desk_h + desk_t / 2.0),
+                        (0.0, 1.0), (5.2, 1.7, desk_t),
                     )
-                    for lx in (-1.8, 1.8):
+                    for ly in (-1.7, 1.7):
                         leg_boxes.append((
-                            (rcx + lx, y_c, z_floor + desk_h / 2.0),
-                            (0.22, 0.70, desk_h),
+                            (rcx, rcy + ly, z_floor + desk_h / 2.0),
+                            (0.70, 0.22, desk_h),
                         ))
-            # Inner core-flank boardroom
-            bx0, bx1 = sorted((core_s * 13.6, core_s * 19.9))
-            bcx = (bx0 + bx1) / 2.0
-            bw = bx1 - bx0
-            for wy in (-7.4, 7.4):
-                wall_boxes.append(((bcx, wy, wall_zm),
-                                   (bw - 0.16, 0.14, wall_h)))
-            bx_front = core_s * 13.6
-            for sy in (-1, 1):
-                wall_boxes.append((
-                    (bx_front, sy * 5.2, wall_zm),
-                    (0.14, 4.4, wall_h),
-                ))
-            wall_boxes.append((
-                (bx_front, 0.0, z_ceil - 0.35),
-                (0.14, 6.0, 0.68),
-            ))
-            _append_oriented_box(
-                desk_verts, desk_faces,
-                (bcx, 0.0, z_floor + desk_h + desk_t / 2.0),
-                (0.0, 1.0), (7.2, 2.0, desk_t),
-            )
-            for ly in (-2.4, 2.4):
-                leg_boxes.append((
-                    (bcx, ly, z_floor + desk_h / 2.0),
-                    (0.80, 0.24, desk_h),
-                ))
 
-        # 2. Staggered circular 3-sector desks across the remaining open floor
-        row = 0
-        y = -17.2
-        while y <= 17.2 + 1e-4:
+        # 2. Staggered circular 3-sector desks across the continuous N/S strips
+        #    and the E/W end window bays.
+        y_rows = (-17.2, -12.6, -4.6, 0.0, 4.6, 12.6, 17.2)
+        for row, y in enumerate(y_rows):
             x_off = (dx / 2.0) if (row % 2 == 1) else 0.0
             x = -54.0 + x_off
             while x <= 54.0 + 1e-4:
-                in_core_zone = (19.9 - margin < abs(x) < 43.6 + margin
-                                and abs(y) < 14.4 + margin)
-                in_flank_room = (13.5 - margin < abs(x) < 20.1 + margin
-                                 and abs(y) < 7.5 + margin)
-                in_shaft = (abs(x) < SPINE_HALF_X + margin
-                            and abs(y) < SPINE_HALF_Y + margin)
+                in_core_band = (12.8 - margin < abs(x) < 51.6 + margin
+                                and abs(y) < 10.0 + margin)
+                in_shaft_lobby = (abs(x) < 12.8 + margin
+                                  and abs(y) < 10.0 + margin)
                 in_outrigger = (abs(abs(x) - OUTRIGGER_COL_X) < 1.2 + margin
                                 and abs(abs(y) - OUTRIGGER_COL_Y) < 1.2 + margin)
-                if not (in_core_zone or in_flank_room or in_shaft or in_outrigger):
+                if not (in_core_band or in_shaft_lobby or in_outrigger):
                     _append_cylinder(
                         desk_verts, desk_faces, (x, y), r_desk,
                         z_floor + desk_h, z_floor + desk_h + desk_t, segs=16,
@@ -2137,8 +2114,6 @@ def office_furniture(mats):
                             (ux, uy), (pr, part_t, part_h),
                         )
                 x += dx
-            y += dy
-            row += 1
 
     for obj_name, verts, faces, mat in (
         ("Stack_Office_Desks", desk_verts, desk_faces, mats["desk_wood"]),
