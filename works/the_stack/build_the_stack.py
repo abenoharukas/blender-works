@@ -22,6 +22,7 @@ tower-and-podium.
 """
 
 import argparse
+import colorsys
 import math
 import os
 import random
@@ -29,7 +30,7 @@ import sys
 
 import bpy
 import bmesh
-from mathutils import Matrix, Vector
+from mathutils import Matrix, Vector, geometry
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "shared"))
@@ -164,11 +165,22 @@ ESCALATOR_ENTRIES = (
     ((-50.0, -9.0), (0.0, 1.0)),
 )
 
-# The base curtain wall groups its frosted glass two storeys high, on the
-# floor plates, running from the suspended first mall plate up to the band top
-# (the mall plus the garden storeys it wraps); the lowest storeys are left as
-# openwork, per the client direction.
-BASE_GROUP_H = 2 * MALL_H
+# The base commercial facade uses an interlocking fish-scale (fan/scallop)
+# curtain wall from the suspended first mall plate up to the band top, with
+# one scale row per mall storey (R = MALL_H = 5 m, tile width/height = 10 m)
+# and a continuous rainbow glass gradient; the lowest double-height ground
+# hall stays openwork.
+BASE_SCALLOP_R = MALL_H
+BASE_SCALLOP_FRAME_W = 0.24
+BASE_SCALLOP_ARC_SEGS = 20
+BASE_RAINBOW_STEPS = 16
+# Warm-to-botanical gradient stops (Red -> Orange -> Yellow -> Green, no blue/purple).
+BASE_PALETTE_HSV = (
+    (0.00, 0.80, 0.90),   # red
+    (0.075, 0.82, 0.94),  # orange
+    (0.145, 0.80, 0.96),  # yellow
+    (0.34, 0.76, 0.86),   # green
+)
 
 # Office and apartment ceiling lighting: a grid of small emissive panels on
 # every storey ceiling, all lit by default in Blender (never black when off).
@@ -705,48 +717,274 @@ def rects_outside(u0, u1, z0, z1, holes):
 # The band builders
 # ---------------------------------------------------------------------------
 
+def _clip_poly_rect(pts, umin, umax, zmin, zmax):
+    """Clip a 2D (u, z) polygon against an axis-aligned rectangle."""
+    def clip_edge(poly, inside_fn, intersect_fn):
+        if not poly:
+            return []
+        out = []
+        prev = poly[-1]
+        prev_in = inside_fn(prev)
+        for cur in poly:
+            cur_in = inside_fn(cur)
+            if cur_in:
+                if not prev_in:
+                    out.append(intersect_fn(prev, cur))
+                out.append(cur)
+            elif prev_in:
+                out.append(intersect_fn(prev, cur))
+            prev, prev_in = cur, cur_in
+        return out
+
+    def lerp_u(a, b, u_lim):
+        du = b[0] - a[0]
+        t = 0.0 if abs(du) < 1e-12 else (u_lim - a[0]) / du
+        return (u_lim, a[1] + t * (b[1] - a[1]))
+
+    def lerp_z(a, b, z_lim):
+        dz = b[1] - a[1]
+        t = 0.0 if abs(dz) < 1e-12 else (z_lim - a[1]) / dz
+        return (a[0] + t * (b[0] - a[0]), z_lim)
+
+    poly = list(pts)
+    poly = clip_edge(poly, lambda p: p[0] >= umin, lambda a, b: lerp_u(a, b, umin))
+    poly = clip_edge(poly, lambda p: p[0] <= umax, lambda a, b: lerp_u(a, b, umax))
+    poly = clip_edge(poly, lambda p: p[1] >= zmin, lambda a, b: lerp_z(a, b, zmin))
+    poly = clip_edge(poly, lambda p: p[1] <= zmax, lambda a, b: lerp_z(a, b, zmax))
+    cleaned = []
+    for p in poly:
+        if not cleaned or (p[0] - cleaned[-1][0]) ** 2 + (p[1] - cleaned[-1][1]) ** 2 > 1e-8:
+            cleaned.append(p)
+    if len(cleaned) >= 2 and (cleaned[0][0] - cleaned[-1][0]) ** 2 + (cleaned[0][1] - cleaned[-1][1]) ** 2 <= 1e-8:
+        cleaned.pop()
+    return cleaned
+
+
+def _poly_area_2d(pts):
+    area = 0.0
+    n = len(pts)
+    for i in range(n):
+        x0, y0 = pts[i]
+        x1, y1 = pts[(i + 1) % n]
+        area += x0 * y1 - x1 * y0
+    return 0.5 * area
+
+
+def _scallop_tile_2d(uc, zc, rx, rz, arc_segs):
+    """CCW 2D polygon of one interlocking fish-scale/fan tile centred at
+    (uc, zc) with half-width rx and row pitch rz (width 2*rx, height 2*rz)."""
+    half_segs = max(4, arc_segs // 2)
+    pts = []
+    # Top semi-arch: angle 0 -> pi
+    for k in range(arc_segs + 1):
+        ang = math.pi * k / arc_segs
+        pts.append((uc + rx * math.cos(ang), zc + rz * math.sin(ang)))
+    # Left concave quarter-arch around (uc - rx, zc - rz): angle pi/2 -> 0
+    for k in range(1, half_segs + 1):
+        ang = (math.pi / 2.0) * (1.0 - k / half_segs)
+        pts.append((uc - rx + rx * math.cos(ang),
+                    zc - rz + rz * math.sin(ang)))
+    # Right concave quarter-arch around (uc + rx, zc - rz): angle pi -> pi/2
+    for k in range(1, half_segs):
+        ang = math.pi - (math.pi / 2.0) * (k / half_segs)
+        pts.append((uc + rx + rx * math.cos(ang),
+                    zc - rz + rz * math.sin(ang)))
+    return pts
+
+
+def _append_extruded_poly(bm, face, pts_2d, outer, thick, shift_z=0.0):
+    """Extrude a 2D (u, z) polygon (possibly concave) along the face normal
+    into `bm`, triangulating front/back caps with outward-facing normals."""
+    if len(pts_2d) < 3 or abs(_poly_area_2d(pts_2d)) < 1e-5:
+        return
+    if _poly_area_2d(pts_2d) < 0.0:
+        pts_2d = list(reversed(pts_2d))
+    tris = geometry.tessellate_polygon([[Vector((p[0], p[1], 0.0)) for p in pts_2d]])
+    if not tris:
+        return
+    (ox, oy), (ux, uy), (nx, ny), _, bias = face_geom(face)
+    out_front = outer + bias
+    out_back = outer - thick + bias
+    # In 3D, (ux, uy, 0) x (0, 0, 1) = (uy, -ux, 0), dot (nx, ny, 0) = uy*nx - ux*ny.
+    flip_front = (uy * nx - ux * ny) < 0.0
+    front_verts = [
+        bm.verts.new((ox + ux * u + nx * out_front,
+                      oy + uy * u + ny * out_front,
+                      z + shift_z))
+        for u, z in pts_2d
+    ]
+    back_verts = [
+        bm.verts.new((ox + ux * u + nx * out_back,
+                      oy + uy * u + ny * out_back,
+                      z + shift_z))
+        for u, z in pts_2d
+    ]
+    for i0, i1, i2 in tris:
+        tri_f = (front_verts[i0], front_verts[i2], front_verts[i1]) if flip_front else (front_verts[i0], front_verts[i1], front_verts[i2])
+        tri_b = (back_verts[i0], back_verts[i1], back_verts[i2]) if flip_front else (back_verts[i0], back_verts[i2], back_verts[i1])
+        try:
+            bm.faces.new(tri_f)
+        except ValueError:
+            pass
+        try:
+            bm.faces.new(tri_b)
+        except ValueError:
+            pass
+    n = len(pts_2d)
+    for i in range(n):
+        j = (i + 1) % n
+        quad = (front_verts[i], front_verts[j], back_verts[j], back_verts[i]) if flip_front else (front_verts[j], front_verts[i], back_verts[i], back_verts[j])
+        try:
+            bm.faces.new(quad)
+        except ValueError:
+            pass
+
+
+def _base_rainbow_index(span, u, z, z_bot, z_top):
+    """Horizontally mirror-symmetric warm gradient (Red -> Orange -> Yellow ->
+    Green from centre-bottom outward/upward to corners and sky garden), so
+    every face is left-right symmetric and all four corners match seamlessly."""
+    u_sym = min(1.0, abs(u) / max(1e-6, span / 2.0))
+    z_norm = max(0.0, min(1.0, (z - z_bot) / max(1e-6, z_top - z_bot)))
+    raw = 0.72 * u_sym + 0.28 * z_norm
+    t = min(1.0, max(0.0, (raw - 0.05) / 0.90))
+    return min(BASE_RAINBOW_STEPS - 1, int(round(t * (BASE_RAINBOW_STEPS - 1))))
+
+
 def band_base(face, z0, z1, mats):
-    """Frosted glass curtain wall over the base hall, framed like the apartment
-    band: white blade mullions of the same section, with the glass grouped two
-    storeys high and aligned to the floor plates. The glazing runs from the
-    suspended first mall plate up to the band top, which is the top of the
-    garden it carries; the lowest storeys are left as openwork. The glass is
-    translucent, so the hall and the garden behind it read as a lit volume
-    rather than a hole. Extending z1 adds whole two-storey groups, so the same
-    style wraps the mall garden without changing the mall glazing below."""
-    length = face_geom(face)[3]
+    """Horizontally symmetric scalloped (fish-scale / fan) curtain wall over
+    the commercial mall floors (10 m -> 50 m), with one scale row per mall
+    storey (rz = 5 m), an exact integer count of scales across each face
+    (12 on N/S, 4 on E/W) so both corners end cleanly and symmetrically, and
+    a mirror-symmetric Red -> Orange -> Yellow -> Green glass gradient."""
+    _, _, (nx, ny), length, _ = face_geom(face)
+    span = WIDTH if face in ("N", "S") else DEPTH
     glazed_bottom = LEVEL_MALL_FIRST
-    groups = max(1, int(round((z1 - glazed_bottom) / BASE_GROUP_H)))
-    # White blade mullions on the base module, running the full height so the
-    # unglazed lowest storeys read as openwork.
-    n = max(1, round(length / 4.2))
-    step = length / n
-    for i in range(n + 1):
-        u = -length / 2 + i * step
+    rz = BASE_SCALLOP_R
+    # Fit an exact even-integer number of full scales across the face so
+    # even rows end on exact cusps and odd rows end on exact half-arch apexes.
+    cols = max(2, int(round(span / (2.0 * rz))))
+    if cols % 2 != 0:
+        cols += 1
+    pitch_u = span / cols
+    rx = pitch_u / 2.0
+
+    # Openwork white mullions in the double-height ground hall (0 -> 10 m),
+    # aligned to every half-scale cusp/apex (2 * cols bays, 100% symmetric).
+    n_cols = 2 * cols
+    col_step = span / n_cols
+    for i in range(n_cols + 1):
+        u = -span / 2.0 + i * col_step
         panel(f"{face}_Base_Mullion", face, u - FRAME_BLADE_W / 2,
-              u + FRAME_BLADE_W / 2, z0, z1, MULLION_OUT, MULLION_D,
-              mats["apartment_frame"], pad_z=face_pad(face, 0.006))
-    # A transom on every glazed group line, on the floor plates.
-    for k in range(groups + 1):
-        zb = glazed_bottom + k * BASE_GROUP_H
-        if zb > z1 + 0.01:
-            break
-        a, b = bar_span(zb, z0, z1, FRAME_BLADE_W, SEAM)
-        panel(f"{face}_Base_Transom", face, -length / 2, length / 2, a, b,
-              TRANSOM_OUT, TRANSOM_D, mats["apartment_frame"],
+              u + FRAME_BLADE_W / 2, z0, glazed_bottom, MULLION_OUT,
+              MULLION_D, mats["apartment_frame"], pad_z=face_pad(face, 0.006))
+
+    # Perimeter corner posts and top/bottom border transoms framing the
+    # scalloped commercial curtain wall cleanly.
+    for edge_u in (-length / 2.0, length / 2.0):
+        panel(f"{face}_Base_Mullion", face, edge_u - FRAME_BLADE_W / 2,
+              edge_u + FRAME_BLADE_W / 2, glazed_bottom, z1, MULLION_OUT,
+              MULLION_D, mats["apartment_frame"], pad_z=face_pad(face, 0.006))
+    for zb in (glazed_bottom, z1):
+        a, b = bar_span(zb, z0, z1, BASE_SCALLOP_FRAME_W, SEAM)
+        panel(f"{face}_Base_Transom", face, -length / 2.0, length / 2.0,
+              a, b, TRANSOM_OUT, TRANSOM_D, mats["apartment_frame"],
               pad_u=face_pad(face, 0.012, 0.004),
               pad_z=face_pad(face, 0.012, 0.004))
-    # Frosted glass, one two-storey panel per group.
-    # Frosted glass, one two-storey panel per group. The glass stops on the
-    # building dimension, not the corner-extended length, so two faces' glass
-    # never overlaps in the corner zone.
-    span = WIDTH if face in ("N", "S") else DEPTH
-    for k in range(groups):
-        za = glazed_bottom + k * BASE_GROUP_H
-        panel(f"{face}_Base_Glass", face, -span / 2, span / 2, za,
-              min(za + BASE_GROUP_H, z1), GLASS_OUT, GLASS_D,
-              mats["glass_frost"], shift_z=face_pad(face, 0.0, 0.006),
-              inner_mat=mats["glass_inner"])
+
+    rows = max(1, int(round((z1 - glazed_bottom) / rz)))
+    c_lim = cols // 2 + 1
+    u_min, u_max = -span / 2.0, span / 2.0
+
+    # 1. Interlocking symmetric scalloped glass panes merged into one
+    # multi-material mesh per face (outer warm-gradient slots + clear inner).
+    bm_glass = bmesh.new()
+    mat_slots = []
+    color_to_slot = {}
+    glass_shift = face_pad(face, 0.0, 0.006)
+    for r in range(rows + 1):
+        zc = glazed_bottom + r * rz
+        u_off = 0.5 * pitch_u if (r % 2 == 0) else 0.0
+        for c in range(-c_lim, c_lim + 1):
+            uc = c * pitch_u + u_off
+            if uc + rx <= u_min + 1e-4 or uc - rx >= u_max - 1e-4:
+                continue
+            raw_poly = _scallop_tile_2d(uc, zc, rx, rz, BASE_SCALLOP_ARC_SEGS)
+            clipped = _clip_poly_rect(raw_poly, u_min + 0.02, u_max - 0.02,
+                                      glazed_bottom + 0.02, z1 - 0.02)
+            if len(clipped) < 3 or abs(_poly_area_2d(clipped)) < 1e-3:
+                continue
+            cu = sum(p[0] for p in clipped) / len(clipped)
+            cz = sum(p[1] for p in clipped) / len(clipped)
+            c_idx = _base_rainbow_index(span, cu, cz, glazed_bottom, z1)
+            if c_idx not in color_to_slot:
+                color_to_slot[c_idx] = len(mat_slots)
+                mat_slots.append(mats[f"base_rainbow_{c_idx:02d}"])
+            slot = color_to_slot[c_idx]
+            prev_faces = len(bm_glass.faces)
+            _append_extruded_poly(bm_glass, face, clipped, GLASS_OUT, GLASS_D,
+                                  shift_z=glass_shift)
+            bm_glass.faces.ensure_lookup_table()
+            for f in bm_glass.faces[prev_faces:]:
+                f.material_index = slot
+
+    bmesh.ops.recalc_face_normals(bm_glass, faces=bm_glass.faces)
+    inner_slot = len(mat_slots)
+    out_vec = Vector((nx, ny, 0.0)).normalized()
+    for f in bm_glass.faces:
+        if f.normal.dot(out_vec) <= 0.5:
+            f.material_index = inner_slot
+    glass_mesh = bpy.data.meshes.new(f"{face}_Base_Glass")
+    bm_glass.to_mesh(glass_mesh)
+    bm_glass.free()
+    glass_mesh.update()
+    for m in mat_slots:
+        glass_mesh.materials.append(m)
+    glass_mesh.materials.append(mats["glass_inner"])
+    _link(glass_mesh, f"{face}_Base_Glass")
+
+    # 2. Curved white scallop ribs on their own depth plane (DIAGRID_OUT,
+    # depth 0.42 m), offset along exact ellipse outward normals for uniform
+    # blade width.
+    bm_frame = bmesh.new()
+    half_w = BASE_SCALLOP_FRAME_W / 2.0
+    frame_shift = face_pad(face, 0.0, 0.004)
+    for r in range(rows):
+        zc = glazed_bottom + r * rz
+        u_off = 0.5 * pitch_u if (r % 2 == 0) else 0.0
+        for c in range(-c_lim, c_lim + 1):
+            uc = c * pitch_u + u_off
+            if uc + rx + half_w <= u_min + 1e-4 or uc - rx - half_w >= u_max - 1e-4:
+                continue
+            inner_pts = []
+            outer_pts = []
+            for k in range(BASE_SCALLOP_ARC_SEGS + 1):
+                ang = math.pi * k / BASE_SCALLOP_ARC_SEGS
+                ca, sa = math.cos(ang), math.sin(ang)
+                px, pz = uc + rx * ca, zc + rz * sa
+                nx_e, nz_e = rz * ca, rx * sa
+                nlen = math.hypot(nx_e, nz_e) or 1.0
+                nx_e /= nlen
+                nz_e /= nlen
+                inner_pts.append((px - half_w * nx_e, pz - half_w * nz_e))
+                outer_pts.append((px + half_w * nx_e, pz + half_w * nz_e))
+            for k in range(BASE_SCALLOP_ARC_SEGS):
+                seg_quad = [inner_pts[k], outer_pts[k],
+                            outer_pts[k + 1], inner_pts[k + 1]]
+                clipped = _clip_poly_rect(seg_quad, u_min + 0.035,
+                                          u_max - 0.035,
+                                          glazed_bottom + 0.035, z1 - 0.035)
+                if len(clipped) >= 3 and abs(_poly_area_2d(clipped)) > 1e-4:
+                    _append_extruded_poly(bm_frame, face, clipped,
+                                          DIAGRID_OUT, 0.42,
+                                          shift_z=frame_shift)
+    bmesh.ops.recalc_face_normals(bm_frame, faces=bm_frame.faces)
+    frame_mesh = bpy.data.meshes.new(f"{face}_Base_Scallop_Frame")
+    bm_frame.to_mesh(frame_mesh)
+    bm_frame.free()
+    frame_mesh.update()
+    frame_mesh.materials.append(mats["apartment_frame"])
+    _link(frame_mesh, f"{face}_Base_Scallop_Frame")
 
 
 def base_interior(mats):
@@ -1918,6 +2156,36 @@ def build_materials():
             materials.CEILING_LIGHT_WARM,
             ROOM_LIGHT_STRENGTH,
             web_roughness=0.400 + 0.002 * g,
+        )
+    stops = BASE_PALETTE_HSV
+    n_seg = len(stops) - 1
+    for i in range(BASE_RAINBOW_STEPS):
+        pos = (i / max(1, BASE_RAINBOW_STEPS - 1)) * n_seg
+        seg = min(n_seg - 1, int(pos))
+        frac = pos - seg
+        h0, s0, v0 = stops[seg]
+        h1, s1, v1 = stops[seg + 1]
+        hue = h0 + (h1 - h0) * frac
+        sat = s0 + (s1 - s0) * frac
+        val = v0 + (v1 - v0) * frac
+        srgb = colorsys.hsv_to_rgb(hue, sat, val)
+        lin = tuple(c ** 2.2 for c in srgb)
+        eevee_trans = tuple(0.75 * c + 0.25 for c in lin)
+        reflect_tint = tuple(0.55 * c + 0.45 for c in lin)
+        mats[f"base_rainbow_{i:02d}"] = make_oneway_glass_outer(
+            f"Stack_Base_Rainbow_{i:02d}",
+            tint=lin,
+            reflect_tint=reflect_tint,
+            eevee_trans_tint=eevee_trans,
+            web_transmission=1.0,
+            web_roughness=0.0,
+            web_ior=1.80,
+            coat_weight=0.85,
+            coat_roughness=0.0,
+            coat_ior=1.70,
+            eevee_reflect_min=0.30,
+            eevee_reflect_max=0.62,
+            principled_alpha=0.58,
         )
     return mats
 

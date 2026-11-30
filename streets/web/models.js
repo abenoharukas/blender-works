@@ -5,7 +5,7 @@ export const MODELS = [
     id: 'stack',
     label: 'The Stack',
     meta: '301.8 m',
-    asset: './assets/the_stack.optimized.glb?v=20261128b',
+    asset: './assets/the_stack.optimized.glb?v=20261130b',
     yaw: Math.PI,
   },
   {

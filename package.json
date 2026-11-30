@@ -8,7 +8,7 @@
   },
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1",
-    "serve": "python3 -m http.server 8123",
+    "serve": "python3 works/shared/serve_web.py",
     "plateau:build": "node plateau/scripts/build_plateau_tokyo.mjs",
     "optimize:web": "gltf-transform optimize",
     "rt:build": "bun /Users/raku/repos/others/ThreeRT/renderer/build.ts",

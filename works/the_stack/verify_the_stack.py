@@ -158,7 +158,9 @@ def main():
                             if z not in refuge_levels
                             and z not in refuge_drops]
     frost_alpha = None
-    frost = bpy.data.materials.get("Stack_Glass_Frost")
+    frost = (next((m for m in bpy.data.materials
+                   if m.name.startswith("Stack_Base_Rainbow_")), None)
+             or bpy.data.materials.get("Stack_Glass_Frost"))
     if frost and frost.use_nodes:
         bsdf = frost.node_tree.nodes.get("Principled BSDF")
         if bsdf and "Alpha" in bsdf.inputs:
@@ -331,13 +333,15 @@ def main():
         and count("Base_Glass") >= 4 and count("Base_Mullion") >= 8
         and max((max(o.dimensions.x, o.dimensions.y) for o in bpy.data.objects
                  if "Base_Mullion" in o.name), default=0.0) >= 0.25,
-        "base glass grouped two storeys": (
-            len(base_glass)
-            == int((level_base - mall_ground_height) / (2 * 5.0))
-            * len(("N", "S", "E", "W"))
-            and all(abs(o.dimensions.z - 2 * 5.0) < 0.01 for o in base_glass)
-            and min(o.location.z - o.dimensions.z / 2 for o in base_glass)
-            >= mall_ground_height - 0.01),
+        "base scalloped rainbow glazing": (
+            len(base_glass) == 4
+            and all(count(f"{face}_Base_Scallop_Frame") == 1
+                    for face in ("N", "S", "E", "W"))
+            and sum(1 for m in bpy.data.materials
+                    if m.name.startswith("Stack_Base_Rainbow_")) >= 12
+            and min(bounds(o)[4] for o in base_glass)
+            >= mall_ground_height - 0.05
+            and max(bounds(o)[5] for o in base_glass) <= level_base + 0.05),
         "dual cores": all(f"Stack_Core_{side}" in names
                           for side in ("West", "East")),
         "no inter-core transfer beams": count("Stack_Core_Transfer_") == 0,

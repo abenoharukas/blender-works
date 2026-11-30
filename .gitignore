@@ -8,6 +8,9 @@ node_modules/
 # render_views.py, and the renders alone were 117 MB of the old history.
 out/
 
+# Generated web GLB assets (rebuilt on demand from Blender scenes when serving)
+model_viewer/assets/*.glb
+
 # Forge Blender: chat + building script for hancock.blend
 *.forge.json
 *.forge.py
