@@ -19,6 +19,8 @@ import {
   ewAvenueAngle,
   terrainHeightAt,
   terrainPitchZAt,
+  insidePcgExclusionZone,
+  nearPromenadeOverpass,
 } from './models.js';
 import {
   createWallCladdingPBR,
@@ -73,6 +75,7 @@ import {
   addShotengaiArch,
 } from './japanese-buildings.js';
 import { applyInteriorMapping } from './interior-mapping.js';
+import { buildPcgLayers } from './pcg-layers.js';
 
 export const STREET = { road: 4.8, walk: 2.3, from: 136, to: 596 };
 
@@ -433,6 +436,7 @@ function insideAnyPlotPlaza(x, z, pad = 6) {
     const p = PLOTS[i];
     if (Math.abs(x - p.x) < 120 + pad && Math.abs(z - p.z) < 77 + pad) return true;
   }
+  if (insidePcgExclusionZone(x, z, pad)) return true;
   return false;
 }
 
@@ -769,6 +773,9 @@ function createMaterialLibrary() {
     }),
     makeArchBanner('arch_banner_yanagi', {
       bg: '#1e4a38', fg: '#f7f3e6', text: '柳小路商店街', sub: 'YANAGI-KOJI STREET', accent: '#d4af5a',
+    }),
+    makeArchBanner('arch_banner_stack_mae', {
+      bg: '#132a4a', fg: '#fff8ec', text: 'スタック前駅', sub: 'STACK-MAE STATION · すずらん坂口', accent: '#60a5fa',
     }),
   ];
 
@@ -1258,6 +1265,7 @@ function createMaterialLibrary() {
     norenAll,
     shotengaiBanner,
     sideArchBanners,
+    tramStationSign: sideArchBanners[3],
     archGoldTrim: std('arch_gold_trim', { color: 0xc9a354, roughness: 0.30, metalness: 0.74 }),
     kawaraDark,
     kawaraBrown,
@@ -2487,6 +2495,7 @@ export function buildStreet(scene, { carMode = 'instanced', spec = null } = {}) 
     mats.plazaBorder.add(box(3.0, 0.10, 150), p.x - 119.5, 0.01, p.z);
     for (let tx = p.x - 108; tx <= p.x + 108; tx += 27) {
       for (const tz of [p.z - 73, p.z + 73]) {
+        if (insidePcgExclusionZone(tx, tz, 4)) continue;
         const treeLot = new LotContext(tx, tz, 0, 0);
         addGardenTree(treeLot, mats, 0, 0, 1.25, 'leafy');
       }
@@ -2494,11 +2503,13 @@ export function buildStreet(scene, { carMode = 'instanced', spec = null } = {}) 
   }
   for (const tx of [-144, 144]) {
     for (let tz = -105; tz <= 125; tz += 26) {
+      if (insidePcgExclusionZone(tx, tz, 4)) continue;
       const treeLot = new LotContext(tx, tz, 0, 0.12);
       addGardenTree(treeLot, mats, 0, 0, 1.35, 'leafy');
     }
   }
   for (const tx of [-126, -98, -70, -42, 42, 70, 98, 126]) {
+    if (insidePcgExclusionZone(tx, 131, 4)) continue;
     const treeLot = new LotContext(tx, 131, 0, 0.12);
     addGardenTree(treeLot, mats, 0, 0, 1.3, rnd() < 0.25 ? 'autumn' : 'leafy');
   }
@@ -2506,10 +2517,11 @@ export function buildStreet(scene, { carMode = 'instanced', spec = null } = {}) 
   // Wooded Japanese hilltop ridge & shoulder groves framing the town crest (裏山緑地)
   if (activeSpec.terrain.ridgeGroves) {
     for (let gx = -560; gx <= 560; gx += 34) {
-      if (Math.abs(gx - promenadeCenterX(602)) < 26) continue;
+      if (activeSpec.baseMode !== 'terrain_only' && Math.abs(gx - promenadeCenterX(602)) < 26) continue;
       for (const gz of [608, 636, 668]) {
         const jx = gx + (rnd() - 0.5) * 14;
         const jz = gz + (rnd() - 0.5) * 12;
+        if (insidePcgExclusionZone(jx, jz, 4)) continue;
         const gy = terrainHeightAt(jx, jz);
         const tLot = new LotContext(jx, jz, 0, gy - 0.08);
         const style = rnd() < 0.28 ? 'pine' : (rnd() < 0.35 ? 'autumn' : 'leafy');
@@ -2518,6 +2530,7 @@ export function buildStreet(scene, { carMode = 'instanced', spec = null } = {}) 
     }
   }
 
+  if (activeSpec.baseMode !== 'terrain_only') {
   // 3. Japanese Hillside & Lowland Road Network
   const ewCrossZs = activeSpec.roads.ewCrossZs;
   const northEwZs = activeSpec.roads.northEwZs;
@@ -2604,6 +2617,7 @@ export function buildStreet(scene, { carMode = 'instanced', spec = null } = {}) 
   // Main Hillside Shotengai Grand Entrance Archways + Side-Street Arches (aligned to curve & slope!)
   for (const archZ of activeSpec.roads.archZs) {
     if (archZ < STREET.from + 12 || archZ > STREET.to - 6) continue;
+    if (nearPromenadeOverpass(archZ, 11.0)) continue;
     const ax = promenadeCenterX(archZ);
     const ayaw = promenadeYaw(archZ);
     const ay = terrainHeightAt(ax, archZ) + 0.18;
@@ -2877,9 +2891,11 @@ export function buildStreet(scene, { carMode = 'instanced', spec = null } = {}) 
   const garlandSegments = commCfg.lanternGarland && commCfg.garlandTo > commCfg.garlandFrom + 12
     ? [[Math.max(STREET.from + 12, commCfg.garlandFrom), Math.min(STREET.to - 8, commCfg.garlandTo)]]
     : [];
-  const treePlanterZs = [168, 198, 258, 294, 458, 488, 574].filter((z) => z >= STREET.from + 8 && z <= STREET.to - 8);
+  const treePlanterZs = [168, 198, 258, 294, 458, 488, 574].filter(
+    (z) => z >= STREET.from + 8 && z <= STREET.to - 8 && !nearPromenadeOverpass(z, 6.5),
+  );
   const lampZs = [152, 184, 218, 244, 276, 312, 332, 379, 428, 444, 474, 506, 534, 562, 586].filter(
-    (z) => z >= STREET.from + 8 && z <= STREET.to - 4,
+    (z) => z >= STREET.from + 8 && z <= STREET.to - 4 && !nearPromenadeOverpass(z, 6.5),
   );
   for (const side of [-1, 1]) {
     const curbOff = side * (STREET.road + 0.48);
@@ -3087,6 +3103,10 @@ export function buildStreet(scene, { carMode = 'instanced', spec = null } = {}) 
       addKeiCar(carLot, mats, 0, 0, c.yaw, mats.carPalette[c.color], c.van, true, true, c.pitch, c.roll);
     }
   }
+  } // end if (activeSpec.baseMode !== 'terrain_only')
+
+  // 6b. Modular Unreal-PCG-style Spatial Layers (`shrine`, `overpass`, etc.)
+  buildPcgLayers(mats, rnd, activeSpec, lampSpots);
 
   // 7. Build all merged static meshes into one clean `street` group
   const group = new THREE.Group();
@@ -3121,7 +3141,7 @@ export function buildStreet(scene, { carMode = 'instanced', spec = null } = {}) 
     'commUpperLight', 'windowLitList', 'konbiniLitList',
     'fasciasIzakaya', 'fasciasRamen', 'fasciasKissaten', 'fasciasPharmacy', 'fasciasBookstore',
     'shopRetails', 'norenSets', 'awnings', 'carWhite', 'carPlacements', 'flowers', 'pickFascia',
-    'lanternRed', 'lanternWarm', 'lanternAll',
+    'lanternRed', 'lanternWarm', 'lanternAll', 'tramStationSign',
     'kabukiFascia', 'imaiFascia', 'sprinterPoster', 'neonRingPoster', 'cosmePoster', 'kabukiPoster',
   ]);
   for (const [key, val] of Object.entries(mats)) {

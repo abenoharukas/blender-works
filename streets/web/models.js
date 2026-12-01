@@ -1,5 +1,6 @@
-// The models the street viewer can load, plus the shared 3D hillside topography
-// and winding Shotengai centerline used by `street.js`, `main.js`, and `walk.js`.
+// The models the street viewer can load, plus the shared 3D hillside topography,
+// winding Shotengai centerline, and PCG spatial anchors / exclusion zones used by
+// `street.js`, `pcg-layers.js`, `main.js`, and `walk.js`.
 import { DEFAULT_TOWN_SPEC, normalizeTownSpec } from './town-spec.js';
 
 export const MODELS = [
@@ -65,18 +66,9 @@ export const HILL = {
 };
 
 let _activeSpec = normalizeTownSpec(DEFAULT_TOWN_SPEC);
-
-export function getActiveTownSpec() {
-  return _activeSpec;
-}
-
-export function setActiveTownSpec(spec) {
-  _activeSpec = normalizeTownSpec(spec ?? DEFAULT_TOWN_SPEC);
-  HILL.toeZ = _activeSpec.terrain.toeZ;
-  HILL.crestZ = _activeSpec.terrain.crestZ;
-  HILL.peakY = _activeSpec.terrain.peakY;
-  return _activeSpec;
-}
+let _activeExclusionZones = [];
+let _activeShrineWalkZones = [];
+let _activeTramWalkZones = [];
 
 function clamp01(v) {
   return v < 0 ? 0 : (v > 1 ? 1 : v);
@@ -85,6 +77,412 @@ function clamp01(v) {
 function smoothstep(edge0, edge1, x) {
   const t = clamp01((x - edge0) / (edge1 - edge0));
   return t * t * (3 - 2 * t);
+}
+
+export function getActiveTownSpec() {
+  return _activeSpec;
+}
+
+/**
+ * Evaluates a centripetal/uniform Catmull-Rom 2D spline through `controlPts` (`[[x, z], ...]`)
+ * and returns evenly arc-sampled stations `[{ x, z, tx, tz, yaw, arc }, ...]`.
+ */
+export function sampleCatmullRom2D(controlPts, stepLen = 4.0) {
+  if (!Array.isArray(controlPts) || controlPts.length < 2) return [];
+  const pts = [];
+  for (const p of controlPts) {
+    if (!Array.isArray(p) || p.length < 2) continue;
+    if (!pts.length || Math.hypot(p[0] - pts[pts.length - 1][0], p[1] - pts[pts.length - 1][1]) > 0.25) {
+      pts.push([Number(p[0]), Number(p[1])]);
+    }
+  }
+  if (pts.length < 2) return [];
+
+  const raw = [];
+  if (pts.length === 2) {
+    const [x0, z0] = pts[0];
+    const [x1, z1] = pts[1];
+    const dist = Math.hypot(x1 - x0, z1 - z0);
+    const n = Math.max(2, Math.ceil(dist / Math.max(1.0, stepLen)));
+    for (let i = 0; i <= n; i++) {
+      const t = i / n;
+      raw.push([x0 + (x1 - x0) * t, z0 + (z1 - z0) * t]);
+    }
+  } else {
+    const getPt = (idx) => {
+      if (idx < 0) {
+        return [2 * pts[0][0] - pts[1][0], 2 * pts[0][1] - pts[1][1]];
+      }
+      if (idx >= pts.length) {
+        const last = pts[pts.length - 1];
+        const prev = pts[pts.length - 2];
+        return [2 * last[0] - prev[0], 2 * last[1] - prev[1]];
+      }
+      return pts[idx];
+    };
+    for (let seg = 0; seg < pts.length - 1; seg++) {
+      const p0 = getPt(seg - 1);
+      const p1 = getPt(seg);
+      const p2 = getPt(seg + 1);
+      const p3 = getPt(seg + 2);
+      const segDist = Math.hypot(p2[0] - p1[0], p2[1] - p1[1]);
+      const subSteps = Math.max(4, Math.ceil(segDist / Math.max(1.0, stepLen * 0.8)));
+      const startK = seg === 0 ? 0 : 1;
+      for (let k = startK; k <= subSteps; k++) {
+        const t = k / subSteps;
+        const t2 = t * t;
+        const t3 = t2 * t;
+        const x = 0.5 * (
+          (2 * p1[0])
+          + (-p0[0] + p2[0]) * t
+          + (2 * p0[0] - 5 * p1[0] + 4 * p2[0] - p3[0]) * t2
+          + (-p0[0] + 3 * p1[0] - 3 * p2[0] + p3[0]) * t3
+        );
+        const z = 0.5 * (
+          (2 * p1[1])
+          + (-p0[1] + p2[1]) * t
+          + (2 * p0[1] - 5 * p1[1] + 4 * p2[1] - p3[1]) * t2
+          + (-p0[1] + 3 * p1[1] - 3 * p2[1] + p3[1]) * t3
+        );
+        raw.push([x, z]);
+      }
+    }
+  }
+
+  const out = [];
+  let arc = 0;
+  for (let i = 0; i < raw.length; i++) {
+    const [x, z] = raw[i];
+    if (i > 0) {
+      arc += Math.hypot(x - raw[i - 1][0], z - raw[i - 1][1]);
+    }
+    const prev = raw[Math.max(0, i - 1)];
+    const next = raw[Math.min(raw.length - 1, i + 1)];
+    let dx = next[0] - prev[0];
+    let dz = next[1] - prev[1];
+    const len = Math.hypot(dx, dz) || 1;
+    dx /= len;
+    dz /= len;
+    out.push({
+      x,
+      z,
+      tx: dx,
+      tz: dz,
+      yaw: Math.atan2(dx, dz),
+      arc,
+    });
+  }
+  return out;
+}
+
+/**
+ * Resolves the sampled 2D centerline & station anchor for a `tram` PCG layer.
+ */
+export function resolveTramPath(layer) {
+  let controlPts;
+  if (layer.anchor === 'spline' && Array.isArray(layer.points) && layer.points.length >= 2) {
+    controlPts = layer.points;
+  } else {
+    const z = layer.anchor === 'stack_forecourt' ? (layer.alongZ ?? 112) : (layer.alongZ ?? 112);
+    const x0 = Math.min(layer.fromX ?? -604, layer.toX ?? 604);
+    const x1 = Math.max(layer.fromX ?? -604, layer.toX ?? 604);
+    controlPts = [
+      [x0, z],
+      [x1, z],
+    ];
+  }
+
+  const samples = sampleCatmullRom2D(controlPts, 4.0);
+  if (samples.length < 2) {
+    return { samples: [], totalLength: 0, centerArc: 0, trackLayout: 'passing_4track', isQuad: true, passingHalfLen: 132, station: null };
+  }
+  const totalLength = samples[samples.length - 1].arc;
+  const trackLayout = layer.trackLayout ?? 'passing_4track';
+  const isQuad = trackLayout !== 'double_2track';
+  const passingHalfLen = Math.max(70, Math.min(totalLength * 0.46, (layer.passingLoopLength ?? 264) * 0.5));
+
+  const targetX = layer.stationX ?? 0;
+  let bestIdx = Math.floor(samples.length * 0.5);
+  let bestDist = Infinity;
+  for (let i = 0; i < samples.length; i++) {
+    const s = samples[i];
+    if (s.arc < 34 || s.arc > totalLength - 34) continue;
+    const d = Math.abs(s.x - targetX);
+    if (d < bestDist) {
+      bestDist = d;
+      bestIdx = i;
+    }
+  }
+  const stSample = samples[bestIdx];
+  const centerArc = stSample.arc;
+
+  let station = null;
+  if (layer.withStation && totalLength >= 64) {
+    const groundY = terrainHeightAt(stSample.x, stSample.z);
+    const isElevated = layer.mode !== 'ground_tram' && (layer.deckHeight ?? 8.2) >= 4.2;
+    const railBaseY = isElevated
+      ? groundY + (layer.deckHeight ?? 8.2)
+      : groundY + 0.14;
+    station = {
+      cx: stSample.x,
+      cz: stSample.z,
+      yaw: stSample.yaw,
+      tx: stSample.tx,
+      tz: stSample.tz,
+      arc: centerArc,
+      groundY,
+      railBaseY,
+      platformY: railBaseY + 0.92,
+      length: isQuad ? 56.0 : 50.0,
+      isElevated,
+      isQuad,
+      trackLayout,
+      passingHalfLen,
+      platInner: isQuad ? 7.45 : 3.40,
+      platOuter: isQuad ? 10.95 : 6.82,
+      stairCenter: isQuad ? 12.22 : 8.15,
+    };
+  }
+
+  return { samples, totalLength, centerArc, trackLayout, isQuad, passingHalfLen, station };
+}
+
+/**
+ * Resolves world center `(cx, cz)`, `yaw` (radians, local +Z = Sando downhill approach),
+ * terrace dimensions, and stair toe coordinates for a `shrine` PCG layer.
+ */
+export function resolveShrineAnchor(layer, spec = _activeSpec) {
+  const s = layer.scale ?? 1.0;
+  const terraceW = 28.0 * s;
+  const terraceD = 26.0 * s;
+  const halfD = terraceD * 0.5;
+  const stairLen = layer.stairLength ?? 28.0;
+
+  let cx;
+  let cz;
+  let yaw;
+  if (layer.anchor === 'promenade_crest') {
+    const promEnd = spec.roads.promenadeTo;
+    const roadYaw = promenadeYaw(promEnd);
+    yaw = Math.PI + roadYaw; // Local +Z points northward down the Shotengai
+    const toeX = promenadeCenterX(promEnd);
+    const toeZ = promEnd + 5.5;
+    const distFromToe = halfD + stairLen;
+    cx = toeX - distFromToe * Math.sin(yaw);
+    cz = toeZ - distFromToe * Math.cos(yaw);
+  } else {
+    cx = layer.x ?? 0;
+    cz = layer.z ?? 626;
+    yaw = ((layer.yawDeg ?? 180) * Math.PI) / 180;
+  }
+
+  const baseGroundY = rawTerrainHeightAt(cx, cz);
+  const terraceY = baseGroundY + (layer.elevationBoost ?? 3.2);
+  const sinY = Math.sin(yaw);
+  const cosY = Math.cos(yaw);
+  const toeLz = halfD + stairLen;
+  const toeX = cx + toeLz * sinY;
+  const toeZ = cz + toeLz * cosY;
+  const toeGroundY = rawTerrainHeightAt(toeX, toeZ) + 0.16;
+
+  return {
+    cx,
+    cz,
+    yaw,
+    scale: s,
+    terraceW,
+    terraceD,
+    stairLen,
+    terraceY,
+    baseGroundY,
+    toeX,
+    toeZ,
+    toeGroundY,
+  };
+}
+
+/**
+ * Resolves world center `(cx, cz)`, `yaw` (radians, local +X = bridge span across road,
+ * local +Z = along road), and base road elevation for an `overpass` PCG layer.
+ */
+export function resolveOverpassAnchor(layer, spec = _activeSpec) {
+  const z = layer.alongZ ?? 466;
+  let cx;
+  let cz = z;
+  let yaw;
+  let defaultSpan = layer.span ?? 14.2;
+
+  if (layer.anchor === 'promenade_t') {
+    const clampedZ = Math.max(spec.roads.promenadeFrom + 16, Math.min(spec.roads.promenadeTo - 14, z));
+    cz = clampedZ;
+    cx = promenadeCenterX(cz);
+    yaw = promenadeYaw(cz);
+    const minPromSpan = (spec.roads.promenadeWidth + spec.roads.promenadeWalkRenderWidth - 0.55) * 2;
+    defaultSpan = Math.max(layer.span ?? minPromSpan, spec.roads.promenadeWidth * 2 + 1.8);
+  } else if (layer.anchor === 'secondary_west_t') {
+    cx = secondaryAvenueX(-182, cz);
+    yaw = secondaryAvenueYaw(-182, cz);
+  } else if (layer.anchor === 'secondary_east_t') {
+    cx = secondaryAvenueX(182, cz);
+    yaw = secondaryAvenueYaw(182, cz);
+  } else {
+    cx = layer.x ?? 0;
+    yaw = ((layer.yawDeg ?? 0) * Math.PI) / 180;
+  }
+
+  const baseRoadY = terrainHeightAt(cx, cz) + 0.11;
+  return {
+    cx,
+    cz,
+    yaw,
+    span: defaultSpan,
+    deckWidth: layer.deckWidth ?? 3.2,
+    clearanceY: layer.clearanceY ?? 5.8,
+    baseRoadY,
+  };
+}
+
+function pushSampledPathExclusionZones(samples, halfWidth, ownerId) {
+  if (!samples || samples.length < 2) return;
+  const stride = 4; // ~16 m chords
+  for (let i = 0; i < samples.length - 1; i += stride) {
+    const A = samples[i];
+    const B = samples[Math.min(samples.length - 1, i + stride)];
+    const dx = B.x - A.x;
+    const dz = B.z - A.z;
+    const len = Math.hypot(dx, dz);
+    if (len < 0.2) continue;
+    _activeExclusionZones.push({
+      kind: 'path_seg',
+      ownerId,
+      cx: (A.x + B.x) * 0.5,
+      cz: (A.z + B.z) * 0.5,
+      yaw: Math.atan2(dx, dz),
+      halfW: halfWidth,
+      halfD: len * 0.5 + 1.5,
+    });
+  }
+}
+
+function rebuildSpatialCaches() {
+  _activeExclusionZones = [];
+  _activeShrineWalkZones = [];
+  _activeTramWalkZones = [];
+
+  for (const layer of _activeSpec.pcgLayers ?? []) {
+    if (!layer || !layer.enabled) continue;
+    if (layer.kind === 'shrine') {
+      const a = resolveShrineAnchor(layer, _activeSpec);
+      const sinY = Math.sin(a.yaw);
+      const cosY = Math.cos(a.yaw);
+      // Full OBB covering sanctuary terrace + Sando stairway + sacred grove buffer
+      const totalD = a.terraceD + a.stairLen + 8.0;
+      const midOffsetZ = (a.stairLen - 4.0) * 0.5;
+      _activeExclusionZones.push({
+        kind: 'shrine',
+        ownerId: layer.id,
+        cx: a.cx + midOffsetZ * sinY,
+        cz: a.cz + midOffsetZ * cosY,
+        yaw: a.yaw,
+        halfW: a.terraceW * 0.5 + 7.5,
+        halfD: totalD * 0.5,
+      });
+      _activeShrineWalkZones.push(a);
+    } else if (layer.kind === 'overpass') {
+      const a = resolveOverpassAnchor(layer, _activeSpec);
+      if (a.span * 0.5 > 7.9) {
+        const stairExtraZ = layer.stairs !== 'none' ? 9.5 : 1.5;
+        _activeExclusionZones.push({
+          kind: 'overpass',
+          ownerId: layer.id,
+          cx: a.cx,
+          cz: a.cz,
+          yaw: a.yaw,
+          halfW: a.span * 0.5 + 2.2,
+          halfD: a.deckWidth * 0.5 + stairExtraZ,
+        });
+      }
+    } else if (layer.kind === 'tram') {
+      const resolved = resolveTramPath(layer);
+      const baseCorridorHalfW = resolved.trackLayout === 'full_4track' ? 10.8 : 6.8;
+      pushSampledPathExclusionZones(resolved.samples, baseCorridorHalfW, layer.id);
+      if (resolved.trackLayout === 'passing_4track' && resolved.samples.length >= 2) {
+        const loopSamples = resolved.samples.filter(
+          (s) => Math.abs(s.arc - resolved.centerArc) <= resolved.passingHalfLen + 8,
+        );
+        pushSampledPathExclusionZones(loopSamples, 11.2, layer.id);
+      }
+      if (resolved.station) {
+        const st = resolved.station;
+        _activeExclusionZones.push({
+          kind: 'tram_station',
+          ownerId: layer.id,
+          cx: st.cx,
+          cz: st.cz,
+          yaw: st.yaw,
+          halfW: st.isElevated ? st.platOuter + 5.8 : st.platOuter + 2.6,
+          halfD: st.length * 0.5 + 4.5,
+        });
+        if (st.isElevated) {
+          _activeTramWalkZones.push(st);
+        }
+      }
+    } else if (layer.kind === 'corridor') {
+      const samples = sampleCatmullRom2D(layer.points, 4.0);
+      const hasBuildings = layer.zone === 'shotengai' || layer.zone === 'yokocho' || layer.zone === 'residential';
+      const lotMargin = hasBuildings ? 14.5 : (layer.zone === 'tree_boulevard' ? 4.2 : 1.6);
+      const halfW = (layer.roadWidth ?? 6.4) * 0.5 + (layer.sidewalkWidth ?? 2.0) + lotMargin;
+      pushSampledPathExclusionZones(samples, halfW, layer.id);
+    }
+  }
+}
+
+export function setActiveTownSpec(spec) {
+  _activeSpec = normalizeTownSpec(spec ?? DEFAULT_TOWN_SPEC);
+  HILL.toeZ = _activeSpec.terrain.toeZ;
+  HILL.crestZ = _activeSpec.terrain.crestZ;
+  HILL.peakY = _activeSpec.terrain.peakY;
+  rebuildSpatialCaches();
+  return _activeSpec;
+}
+
+/**
+ * Checks whether world `(x, z)` falls inside any active PCG exclusion OBB (with `pad` metres margin).
+ * Pass `ignoreOwnerId` so a PCG corridor can check collisions against *other* layers without blocking itself.
+ */
+export function insidePcgExclusionZone(x, z, pad = 0, ignoreOwnerId = null) {
+  for (let i = 0; i < _activeExclusionZones.length; i++) {
+    const zBox = _activeExclusionZones[i];
+    if (ignoreOwnerId && zBox.ownerId === ignoreOwnerId) continue;
+    const dx = x - zBox.cx;
+    const dz = z - zBox.cz;
+    const cos = Math.cos(zBox.yaw);
+    const sin = Math.sin(zBox.yaw);
+    // Inverse of LotContext: world = center + (lx*cos + lz*sin, -lx*sin + lz*cos)
+    const lx = dx * cos - dz * sin;
+    const lz = dx * sin + dz * cos;
+    if (Math.abs(lx) <= zBox.halfW + pad && Math.abs(lz) <= zBox.halfD + pad) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Checks whether an overpass pier or stair occupies `z` along the main Shotengai promenade
+ * so streetlamps, trees, and Shotengai arches avoid colliding with the footbridge.
+ */
+export function nearPromenadeOverpass(z, padZ = 5.5) {
+  for (const layer of _activeSpec.pcgLayers ?? []) {
+    if (!layer?.enabled || layer.kind !== 'overpass') continue;
+    if (layer.anchor === 'promenade_t') {
+      const stairPad = layer.stairs !== 'none' ? 10.5 : 3.0;
+      if (Math.abs(z - layer.alongZ) < Math.max(padZ, layer.deckWidth * 0.5 + stairPad)) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 /**
@@ -175,28 +573,22 @@ export function secondaryAvenueYaw(baseX, z) {
 
 /**
  * Bold Shotengai-style S-curve Z centerline (metres) for all East-West avenues
- * (both hillside `ewCrossZs` and lowland `northEwZs`). Hillside avenues share a
- * sympathetic sweeping S-bend (~38–42 m peak-to-peak) with subtle per-avenue
- * phase drift so neighboring blocks stay harmonious without pinching.
+ * (both hillside `ewCrossZs` and lowland `northEwZs`).
  */
 export function ewAvenueZ(baseZ, x) {
   const scale = _activeSpec.roads.ewCurveScale;
   const u = clamp01((x + 604) / 1208);
   const drift = (baseZ % 197) * 0.0022;
-  // Primary sweeping S-curve across the full town width + subtle secondary bend
   const sCurve = (-Math.sin(u * Math.PI * 2.05 + drift) * 0.82
     + Math.sin(u * Math.PI * 3.6 - drift * 1.4) * 0.18) * scale;
 
   if (baseZ > 180) {
-    // Hillside E-W avenues (232, 324, 436, 526, 594): bold Shotengai-scale S-curve!
     const amp = baseZ >= 580 ? 15.5 : 19.5;
     return baseZ + amp * sCurve;
   }
   if (baseZ >= HILL.toeZ) {
-    // Hillside toe avenue (144): curve clearly southward clear of the z = 135 plaza border
     return baseZ + 4.0 + 5.2 * sCurve;
   }
-  // Lowland E-W avenues (-122, -198, -362, -452, -538, -714)
   if (Math.abs(baseZ - (-452)) < 12) {
     return baseZ + 17.5 * sCurve;
   }
@@ -239,13 +631,7 @@ export function hillBaseProfileZ(z) {
   return (HILL.peakY + crest) * southFade;
 }
 
-/**
- * Continuous 3D terrain elevation (metres) across the entire scene:
- * - Flat lowland (y = 0) across z <= 136 so The Stack and all 9 architectural plots sit on level ground.
- * - Broad ~50 m hill across the commercial & Ikkodate residential districts (z > 136),
- *   with a cross-level roadbed bench along the winding Shotengai and natural sculpted flanks.
- */
-export function terrainHeightAt(x, z) {
+function rawTerrainHeightAt(x, z) {
   if (z <= HILL.toeZ) return 0;
   const hz = hillBaseProfileZ(z);
   if (hz <= 1e-5) return 0;
@@ -254,8 +640,6 @@ export function terrainHeightAt(x, z) {
   const envX = 1.0 - smoothstep(575, 1380, absX);
   if (envX <= 1e-5) return 0;
 
-  // Keep a level roadbed bench across the main winding Shotengai corridor (±20 m)
-  // so left/right sidewalks, crosswalks, and entrance arches stand plumb without cross-tilt.
   const dProm = Math.abs(x - promenadeCenterX(z));
   const bench = smoothstep(20, 48, dProm);
   const flankFade = 1.0 - smoothstep(610, 960, absX);
@@ -267,6 +651,29 @@ export function terrainHeightAt(x, z) {
   return Math.max(0, (hz + undul) * envX);
 }
 
+/**
+ * Continuous 3D terrain elevation (metres) across the entire scene, including PCG
+ * `terrainModifiers` (such as hilltop plateau flattening discs).
+ */
+export function terrainHeightAt(x, z) {
+  let h = rawTerrainHeightAt(x, z);
+  const mods = _activeSpec.terrainModifiers;
+  if (mods && mods.length > 0) {
+    for (let i = 0; i < mods.length; i++) {
+      const m = mods[i];
+      if (m.kind === 'flattenDisc') {
+        const dist = Math.hypot(x - m.x, z - m.z);
+        if (dist < m.outerRadius) {
+          const targetH = Math.max(0, rawTerrainHeightAt(m.x, m.z) + (m.deltaY ?? 0));
+          const w = 1.0 - smoothstep(m.innerRadius, m.outerRadius, dist);
+          h = h + (targetH - h) * w;
+        }
+      }
+    }
+  }
+  return h;
+}
+
 /** Slope pitch angle (radians) along Z at (x, z) for aligning vehicles and road markings. */
 export function terrainPitchZAt(x, z) {
   const eps = 0.75;
@@ -274,11 +681,54 @@ export function terrainPitchZAt(x, z) {
   return Math.atan2(dy, 2 * eps);
 }
 
-// The plaza slab the front row stands on: its top face is 0.12 m above the
-// lowland ground, and a model grounded at 0 would z-fight with it.
 const PLAZA = { x0: -150, x1: 150, z0: -115, z1: 135, top: 0.12 };
 
 export function groundHeightAt(x, z) {
+  // 1. Walkable PCG shrine plateaus & stone stairs
+  for (let i = 0; i < _activeShrineWalkZones.length; i++) {
+    const s = _activeShrineWalkZones[i];
+    const dx = x - s.cx;
+    const dz = z - s.cz;
+    const cos = Math.cos(s.yaw);
+    const sin = Math.sin(s.yaw);
+    const lx = dx * cos - dz * sin;
+    const lz = dx * sin + dz * cos;
+    const halfW = s.terraceW * 0.5;
+    const halfD = s.terraceD * 0.5;
+    if (Math.abs(lx) <= halfW && Math.abs(lz) <= halfD) {
+      return s.terraceY + 0.08;
+    }
+    if (Math.abs(lx) <= 3.6 * s.scale && lz > halfD && lz <= halfD + s.stairLen) {
+      const t = clamp01((lz - halfD) / Math.max(1, s.stairLen));
+      return s.terraceY * (1 - t) + s.toeGroundY * t + 0.06;
+    }
+  }
+
+  // 2. Walkable Elevated Tram Station side platforms & North/South access stairs
+  for (let i = 0; i < _activeTramWalkZones.length; i++) {
+    const st = _activeTramWalkZones[i];
+    const dx = x - st.cx;
+    const dz = z - st.cz;
+    const cos = Math.cos(st.yaw);
+    const sin = Math.sin(st.yaw);
+    // In LotContext(cx, cz, yaw): lx = lateral across tracks, lz = along tracks!
+    const lx = dx * cos - dz * sin;
+    const lz = dx * sin + dz * cos;
+    const absLx = Math.abs(lx);
+    const halfLen = st.length * 0.5;
+    const pIn = (st.platInner ?? 3.40) - 0.08;
+    const pOut = (st.platOuter ?? 6.82) + 0.06;
+    const sOut = (st.stairCenter ?? 8.15) + 1.35;
+    if (absLx >= pIn && absLx <= pOut && Math.abs(lz) <= halfLen) {
+      return st.platformY + 0.06;
+    }
+    if (absLx > pOut && absLx <= sOut && lz >= -3.6 && lz <= 15.2) {
+      if (lz <= 0) return st.platformY + 0.06;
+      const t = clamp01(lz / 14.5);
+      return st.platformY * (1 - t) + (st.groundY + 0.14) * t + 0.06;
+    }
+  }
+
   if (z <= HILL.toeZ) {
     const onPlaza = x > PLAZA.x0 && x < PLAZA.x1 && z > PLAZA.z0 && z < PLAZA.z1;
     return (onPlaza ? PLAZA.top : 0) + 0.02;
@@ -292,3 +742,5 @@ export function groundHeightAt(x, z) {
   }
   return base + 0.08;
 }
+
+rebuildSpatialCaches();

@@ -138,5 +138,50 @@ def _register_comfy_routes() -> None:
 
         return web.FileResponse(path=target, headers={"Cache-Control": "no-cache"})
 
+    def _sanitize_legacy_tram_prompt(json_data: dict) -> dict:
+        prompt = json_data.get("prompt")
+        if not isinstance(prompt, dict):
+            return json_data
+        valid_layouts = {"passing_4track", "full_4track", "double_2track"}
+        valid_schemes = {"retro_cream_green", "vermilion_express", "modern_silver"}
+        for node_entry in prompt.values():
+            if not isinstance(node_entry, dict) or node_entry.get("class_type") != "BW_ElevatedTram":
+                continue
+            inp = node_entry.get("inputs")
+            if not isinstance(inp, dict):
+                continue
+            raw_layout = inp.get("track_layout")
+            raw_loop = inp.get("passing_loop_len")
+            raw_station_x = inp.get("station_x")
+            if raw_layout not in valid_layouts or not isinstance(raw_loop, (int, float)) or raw_loop < 140:
+                shifted = isinstance(raw_layout, (int, float)) and isinstance(raw_station_x, str)
+                if shifted:
+                    old_along_z = float(raw_layout)
+                    old_from_x = float(raw_loop) if isinstance(raw_loop, (int, float)) else -604.0
+                    old_to_x = float(inp.get("along_z", 604.0))
+                    old_deck_h = float(inp.get("from_x", 8.2))
+                    old_with_st = bool(inp.get("to_x", True))
+                    old_st_x = float(inp.get("deck_height", 0.0))
+                    old_scheme = raw_station_x if raw_station_x in valid_schemes else "retro_cream_green"
+                    inp["track_layout"] = "passing_4track"
+                    inp["passing_loop_len"] = 264.0
+                    inp["along_z"] = old_along_z
+                    inp["from_x"] = old_from_x
+                    inp["to_x"] = old_to_x
+                    inp["deck_height"] = old_deck_h
+                    inp["with_station"] = old_with_st
+                    inp["station_x"] = old_st_x
+                    inp["train_count"] = 3
+                    inp["car_scheme"] = old_scheme
+                else:
+                    if raw_layout not in valid_layouts:
+                        inp["track_layout"] = "passing_4track"
+                    if not isinstance(raw_loop, (int, float)) or raw_loop < 140 or raw_loop > 800:
+                        inp["passing_loop_len"] = 264.0
+        return json_data
+
+    if hasattr(server_instance, "add_on_prompt_handler"):
+        server_instance.add_on_prompt_handler(_sanitize_legacy_tram_prompt)
+
 
 _register_comfy_routes()

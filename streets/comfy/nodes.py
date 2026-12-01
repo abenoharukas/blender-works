@@ -1,8 +1,9 @@
 """ComfyUI Custom Nodes for Procedural Japanese Town Authoring (`blender-works`).
 
-Provides modular urban-design nodes that assemble a canonical `TownSpec` dictionary
-shared identically with `streets/web/town-spec.js`, `streets/web/street.js`,
-`streets/native/export_street_glb.mjs`, `render_threert.py`, and `render_cycles.py`.
+Provides modular Unreal-PCG-style urban-design nodes that assemble a canonical
+`TownSpec v2` dictionary shared identically with `streets/web/town-spec.js`,
+`streets/web/street.js`, `streets/web/pcg-layers.js`, `streets/native/export_street_glb.mjs`,
+`render_threert.py`, and `render_cycles.py`.
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ NATIVE_DIR = STREETS_DIR / "native"
 NATIVE_OUT_DIR = NATIVE_DIR / "out"
 
 CATEGORY_MAIN = "BlenderWorks/Town"
+CATEGORY_PCG = "BlenderWorks/Town/PCG"
 CATEGORY_IO = "BlenderWorks/Town/Output"
 
 PLOT_CHOICES = [
@@ -38,13 +40,25 @@ PLOT_CHOICES = [
 
 MODEL_CHOICES = ["stack", "abeno", "pompidou", "house", "office", "none"]
 PROMENADE_MODES = ["dotonbori", "retail", "yokocho", "none"]
+BASE_MODE_CHOICES = ["suzuran_full", "terrain_only"]
 WEATHER_CHOICES = ["clear", "cloudy", "rain", "snow", "fog"]
 PRESET_CHOICES = ["street", "shotengai", "mall", "overview", "custom"]
 
+SHRINE_ANCHOR_CHOICES = ["promenade_crest", "custom"]
+BRIDGE_ANCHOR_CHOICES = ["promenade_t", "secondary_west_t", "secondary_east_t", "custom"]
+BRIDGE_STYLE_CHOICES = ["steel_truss", "covered_wood", "glass_skywalk"]
+BRIDGE_STAIR_CHOICES = ["both", "left", "right", "none"]
+TRAM_ANCHOR_CHOICES = ["stack_forecourt", "custom_ew", "spline"]
+TRAM_MODE_CHOICES = ["elevated_viaduct", "ground_tram"]
+TRAM_LAYOUT_CHOICES = ["passing_4track", "full_4track", "double_2track"]
+TRAM_SCHEME_CHOICES = ["retro_cream_green", "vermilion_express", "modern_silver"]
+CORRIDOR_ZONE_CHOICES = ["yokocho", "shotengai", "residential", "tree_boulevard", "road_only"]
+
 DEFAULT_TOWN_SPEC: Dict[str, Any] = {
-    "version": 1,
+    "version": 2,
     "name": "Suzuran Hillside Town",
     "seed": 0x5A7C19,  # 5930009
+    "baseMode": "suzuran_full",
     "terrain": {
         "toeZ": 136.0,
         "crestZ": 588.0,
@@ -52,6 +66,7 @@ DEFAULT_TOWN_SPEC: Dict[str, Any] = {
         "undulationScale": 1.0,
         "ridgeGroves": True,
     },
+    "terrainModifiers": [],
     "roads": {
         "promenadeWidth": 4.8,
         "sidewalkWidth": 2.3,
@@ -92,6 +107,7 @@ DEFAULT_TOWN_SPEC: Dict[str, Any] = {
             {"plot": 0, "model": "stack", "yawDeg": 180.0},
         ],
     },
+    "pcgLayers": [],
     "atmosphere": {
         "hour": 22.5,
         "weather": "clear",
@@ -145,6 +161,22 @@ def _parse_vec3(raw: str) -> Optional[List[float]]:
     return None
 
 
+def _parse_points_2d(raw: str, fallback: List[List[float]]) -> List[List[float]]:
+    if not isinstance(raw, str) or not raw.strip():
+        return [list(pt) for pt in fallback]
+    out: List[List[float]] = []
+    for chunk in raw.replace("\n", ";").split(";"):
+        chunk = chunk.strip()
+        if not chunk:
+            continue
+        vals = _parse_float_list(chunk, [])
+        if len(vals) >= 2:
+            x = max(-1500.0, min(1500.0, round(vals[0], 2)))
+            z = max(-1500.0, min(1500.0, round(vals[1], 2)))
+            out.append([x, z])
+    return out if len(out) >= 2 else [list(pt) for pt in fallback]
+
+
 def _parse_plot_index(choice: str) -> int:
     if isinstance(choice, int):
         return max(0, min(8, choice))
@@ -153,6 +185,17 @@ def _parse_plot_index(choice: str) -> int:
         return max(0, min(8, int(prefix)))
     except ValueError:
         return 0
+
+
+def _clone_pcg_stack(prev_pcg: Optional[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    layers: List[Dict[str, Any]] = []
+    mods: List[Dict[str, Any]] = []
+    if isinstance(prev_pcg, dict):
+        if isinstance(prev_pcg.get("layers"), list):
+            layers = [copy.deepcopy(item) for item in prev_pcg["layers"] if isinstance(item, dict)]
+        if isinstance(prev_pcg.get("terrainModifiers"), list):
+            mods = [copy.deepcopy(item) for item in prev_pcg["terrainModifiers"] if isinstance(item, dict)]
+    return layers, mods
 
 
 class BW_TerrainField:
@@ -393,6 +436,352 @@ class BW_HeroPlotPlacement:
         return ({"placements": placements},)
 
 
+class BW_HilltopShrine:
+    """PCG Landmark Generator: Hilltop Shinto Shrine with Sando stairs, vermilion Torii & sacred grove."""
+
+    @classmethod
+    def INPUT_TYPES(cls) -> Dict[str, Any]:
+        return {
+            "required": {
+                "enabled": ("BOOLEAN", {"default": True}),
+                "anchor": (SHRINE_ANCHOR_CHOICES, {"default": "promenade_crest"}),
+                "x": ("FLOAT", {"default": 0.0, "min": -900.0, "max": 900.0, "step": 2.0}),
+                "z": ("FLOAT", {"default": 626.0, "min": -900.0, "max": 1100.0, "step": 2.0}),
+                "yaw_deg": ("FLOAT", {"default": 180.0, "min": -360.0, "max": 360.0, "step": 5.0}),
+                "scale": ("FLOAT", {"default": 1.0, "min": 0.6, "max": 1.8, "step": 0.05}),
+                "torii_count": ("INT", {"default": 5, "min": 1, "max": 14, "step": 1}),
+                "stair_length": ("FLOAT", {"default": 28.0, "min": 10.0, "max": 80.0, "step": 1.0}),
+                "elevation_boost": ("FLOAT", {"default": 3.2, "min": 0.0, "max": 18.0, "step": 0.2}),
+                "with_lanterns": ("BOOLEAN", {"default": True}),
+                "sacred_groves": ("BOOLEAN", {"default": True}),
+            },
+            "optional": {
+                "prev_pcg": ("BW_PCG_STACK",),
+            },
+        }
+
+    RETURN_TYPES = ("BW_PCG_STACK",)
+    RETURN_NAMES = ("pcg_layers",)
+    FUNCTION = "build"
+    CATEGORY = CATEGORY_PCG
+
+    def build(
+        self,
+        enabled: bool,
+        anchor: str,
+        x: float,
+        z: float,
+        yaw_deg: float,
+        scale: float,
+        torii_count: int,
+        stair_length: float,
+        elevation_boost: float,
+        with_lanterns: bool,
+        sacred_groves: bool,
+        prev_pcg: Optional[Dict[str, Any]] = None,
+    ) -> Tuple[Dict[str, Any]]:
+        layers, mods = _clone_pcg_stack(prev_pcg)
+        s = round(float(scale), 3)
+        layer_id = f"shrine_{len(layers)}"
+        layers.append(
+            {
+                "id": layer_id,
+                "kind": "shrine",
+                "enabled": bool(enabled),
+                "anchor": str(anchor),
+                "x": round(float(x), 2),
+                "z": round(float(z), 2),
+                "yawDeg": round(float(yaw_deg), 2),
+                "scale": s,
+                "toriiCount": int(torii_count),
+                "stairLength": round(float(stair_length), 2),
+                "elevationBoost": round(float(elevation_boost), 2),
+                "withLanterns": bool(with_lanterns),
+                "sacredGroves": bool(sacred_groves),
+            }
+        )
+        if enabled and anchor == "custom":
+            mods.append(
+                {
+                    "kind": "flattenDisc",
+                    "x": round(float(x), 2),
+                    "z": round(float(z), 2),
+                    "innerRadius": round(16.0 * s, 2),
+                    "outerRadius": round(34.0 * s, 2),
+                    "deltaY": 0.0,
+                }
+            )
+        return ({"layers": layers, "terrainModifiers": mods},)
+
+
+class BW_OverpassBridge:
+    """PCG Infrastructure Generator: Pedestrian overpass footbridge / covered gallery / glass skywalk."""
+
+    @classmethod
+    def INPUT_TYPES(cls) -> Dict[str, Any]:
+        return {
+            "required": {
+                "enabled": ("BOOLEAN", {"default": True}),
+                "anchor": (BRIDGE_ANCHOR_CHOICES, {"default": "promenade_t"}),
+                "along_z": ("FLOAT", {"default": 466.0, "min": -700.0, "max": 700.0, "step": 2.0}),
+                "x": ("FLOAT", {"default": 0.0, "min": -900.0, "max": 900.0, "step": 2.0}),
+                "yaw_deg": ("FLOAT", {"default": 0.0, "min": -360.0, "max": 360.0, "step": 5.0}),
+                "span": ("FLOAT", {"default": 14.2, "min": 9.0, "max": 44.0, "step": 0.2}),
+                "deck_width": ("FLOAT", {"default": 3.2, "min": 1.8, "max": 6.8, "step": 0.1}),
+                "clearance_y": ("FLOAT", {"default": 5.8, "min": 4.4, "max": 14.0, "step": 0.1}),
+                "style": (BRIDGE_STYLE_CHOICES, {"default": "covered_wood"}),
+                "stairs": (BRIDGE_STAIR_CHOICES, {"default": "both"}),
+            },
+            "optional": {
+                "prev_pcg": ("BW_PCG_STACK",),
+            },
+        }
+
+    RETURN_TYPES = ("BW_PCG_STACK",)
+    RETURN_NAMES = ("pcg_layers",)
+    FUNCTION = "build"
+    CATEGORY = CATEGORY_PCG
+
+    def build(
+        self,
+        enabled: bool,
+        anchor: str,
+        along_z: float,
+        x: float,
+        yaw_deg: float,
+        span: float,
+        deck_width: float,
+        clearance_y: float,
+        style: str,
+        stairs: str,
+        prev_pcg: Optional[Dict[str, Any]] = None,
+    ) -> Tuple[Dict[str, Any]]:
+        layers, mods = _clone_pcg_stack(prev_pcg)
+        layer_id = f"overpass_{len(layers)}"
+        layers.append(
+            {
+                "id": layer_id,
+                "kind": "overpass",
+                "enabled": bool(enabled),
+                "anchor": str(anchor),
+                "alongZ": round(float(along_z), 2),
+                "x": round(float(x), 2),
+                "yawDeg": round(float(yaw_deg), 2),
+                "span": round(float(span), 2),
+                "deckWidth": round(float(deck_width), 2),
+                "clearanceY": round(float(clearance_y), 2),
+                "style": str(style),
+                "stairs": str(stairs),
+            }
+        )
+        return ({"layers": layers, "terrainModifiers": mods},)
+
+
+class BW_SplinePath:
+    """PCG 2D Catmull-Rom Spline Path (`x, z; x, z`) shared by `BW_StreetCorridor` & `BW_ElevatedTram`."""
+
+    @classmethod
+    def INPUT_TYPES(cls) -> Dict[str, Any]:
+        return {
+            "required": {
+                "points_xz": (
+                    "STRING",
+                    {
+                        "default": "-260, 195;\n-130, 212;\n-36, 194",
+                        "multiline": True,
+                    },
+                ),
+            }
+        }
+
+    RETURN_TYPES = ("BW_SPLINE",)
+    RETURN_NAMES = ("spline",)
+    FUNCTION = "build"
+    CATEGORY = CATEGORY_PCG
+
+    def build(self, points_xz: str) -> Tuple[Dict[str, Any]]:
+        pts = _parse_points_2d(points_xz, [[-260.0, 195.0], [-130.0, 212.0], [-36.0, 194.0]])
+        return ({"points": pts},)
+
+
+class BW_ElevatedTram:
+    """PCG Transit Generator: 4-Track Elevated Viaduct (`2面4線` Straight Express + Passing Sidings) & `スタック前駅`."""
+
+    @classmethod
+    def INPUT_TYPES(cls) -> Dict[str, Any]:
+        return {
+            "required": {
+                "enabled": ("BOOLEAN", {"default": True}),
+                "anchor": (TRAM_ANCHOR_CHOICES, {"default": "stack_forecourt"}),
+                "mode": (TRAM_MODE_CHOICES, {"default": "elevated_viaduct"}),
+                "track_layout": (TRAM_LAYOUT_CHOICES, {"default": "passing_4track"}),
+                "passing_loop_len": ("FLOAT", {"default": 264.0, "min": 140.0, "max": 800.0, "step": 8.0}),
+                "along_z": ("FLOAT", {"default": 112.0, "min": -700.0, "max": 700.0, "step": 2.0}),
+                "from_x": ("FLOAT", {"default": -604.0, "min": -1200.0, "max": 1200.0, "step": 8.0}),
+                "to_x": ("FLOAT", {"default": 604.0, "min": -1200.0, "max": 1200.0, "step": 8.0}),
+                "deck_height": ("FLOAT", {"default": 8.2, "min": 0.0, "max": 22.0, "step": 0.2}),
+                "with_station": ("BOOLEAN", {"default": True}),
+                "station_x": ("FLOAT", {"default": 0.0, "min": -550.0, "max": 550.0, "step": 2.0}),
+                "train_count": ("INT", {"default": 3, "min": 0, "max": 8, "step": 1}),
+                "car_scheme": (TRAM_SCHEME_CHOICES, {"default": "retro_cream_green"}),
+            },
+            "optional": {
+                "spline": ("BW_SPLINE",),
+                "prev_pcg": ("BW_PCG_STACK",),
+            },
+        }
+
+    RETURN_TYPES = ("BW_PCG_STACK",)
+    RETURN_NAMES = ("pcg_layers",)
+    FUNCTION = "build"
+    CATEGORY = CATEGORY_PCG
+
+    def build(
+        self,
+        enabled: bool,
+        anchor: str,
+        mode: str,
+        track_layout: str,
+        passing_loop_len: float,
+        along_z: float,
+        from_x: float,
+        to_x: float,
+        deck_height: float,
+        with_station: bool,
+        station_x: float,
+        train_count: int,
+        car_scheme: str,
+        spline: Optional[Dict[str, Any]] = None,
+        prev_pcg: Optional[Dict[str, Any]] = None,
+    ) -> Tuple[Dict[str, Any]]:
+        layers, mods = _clone_pcg_stack(prev_pcg)
+        layer_id = f"tram_{len(layers)}"
+        pts: List[List[float]] = []
+        if isinstance(spline, dict) and isinstance(spline.get("points"), list):
+            pts = [list(pt) for pt in spline["points"] if isinstance(pt, list) and len(pt) >= 2]
+        resolved_anchor = "spline" if (anchor == "spline" and len(pts) >= 2) else str(anchor)
+        layers.append(
+            {
+                "id": layer_id,
+                "kind": "tram",
+                "enabled": bool(enabled),
+                "anchor": resolved_anchor,
+                "mode": str(mode),
+                "trackLayout": str(track_layout),
+                "passingLoopLength": round(float(passing_loop_len), 2),
+                "alongZ": round(float(along_z), 2),
+                "fromX": round(float(from_x), 2),
+                "toX": round(float(to_x), 2),
+                "deckHeight": round(float(deck_height), 2),
+                "withStation": bool(with_station),
+                "stationX": round(float(station_x), 2),
+                "trainCount": int(train_count),
+                "carScheme": str(car_scheme),
+                "points": pts,
+            }
+        )
+        return ({"layers": layers, "terrainModifiers": mods},)
+
+
+class BW_StreetCorridor:
+    """PCG Spline Street Generator: Extrudes curved road + sidewalks and populates lots along `BW_SPLINE`."""
+
+    @classmethod
+    def INPUT_TYPES(cls) -> Dict[str, Any]:
+        return {
+            "required": {
+                "enabled": ("BOOLEAN", {"default": True}),
+                "zone": (CORRIDOR_ZONE_CHOICES, {"default": "yokocho"}),
+                "road_width": ("FLOAT", {"default": 6.4, "min": 3.6, "max": 14.0, "step": 0.2}),
+                "sidewalk_width": ("FLOAT", {"default": 2.0, "min": 0.0, "max": 4.5, "step": 0.1}),
+                "lamps": ("BOOLEAN", {"default": True}),
+                "fallback_points_xz": (
+                    "STRING",
+                    {"default": "-260, 195; -130, 212; -36, 194", "multiline": False},
+                ),
+            },
+            "optional": {
+                "spline": ("BW_SPLINE",),
+                "prev_pcg": ("BW_PCG_STACK",),
+            },
+        }
+
+    RETURN_TYPES = ("BW_PCG_STACK",)
+    RETURN_NAMES = ("pcg_layers",)
+    FUNCTION = "build"
+    CATEGORY = CATEGORY_PCG
+
+    def build(
+        self,
+        enabled: bool,
+        zone: str,
+        road_width: float,
+        sidewalk_width: float,
+        lamps: bool,
+        fallback_points_xz: str,
+        spline: Optional[Dict[str, Any]] = None,
+        prev_pcg: Optional[Dict[str, Any]] = None,
+    ) -> Tuple[Dict[str, Any]]:
+        layers, mods = _clone_pcg_stack(prev_pcg)
+        layer_id = f"corridor_{len(layers)}"
+        pts: List[List[float]] = []
+        if isinstance(spline, dict) and isinstance(spline.get("points"), list) and len(spline["points"]) >= 2:
+            pts = [list(pt) for pt in spline["points"]]
+        else:
+            pts = _parse_points_2d(fallback_points_xz, [[-260.0, 195.0], [-130.0, 212.0], [-36.0, 194.0]])
+        layers.append(
+            {
+                "id": layer_id,
+                "kind": "corridor",
+                "enabled": bool(enabled),
+                "points": pts,
+                "roadWidth": round(float(road_width), 2),
+                "sidewalkWidth": round(float(sidewalk_width), 2),
+                "zone": str(zone),
+                "lamps": bool(lamps),
+            }
+        )
+        return ({"layers": layers, "terrainModifiers": mods},)
+
+
+class BW_PCGMerge:
+    """Combines up to 4 parallel PCG layer branches (`BW_PCG_STACK`) into one ordered stack."""
+
+    @classmethod
+    def INPUT_TYPES(cls) -> Dict[str, Any]:
+        return {
+            "required": {},
+            "optional": {
+                "layer_a": ("BW_PCG_STACK",),
+                "layer_b": ("BW_PCG_STACK",),
+                "layer_c": ("BW_PCG_STACK",),
+                "layer_d": ("BW_PCG_STACK",),
+            },
+        }
+
+    RETURN_TYPES = ("BW_PCG_STACK",)
+    RETURN_NAMES = ("pcg_layers",)
+    FUNCTION = "merge"
+    CATEGORY = CATEGORY_PCG
+
+    def merge(
+        self,
+        layer_a: Optional[Dict[str, Any]] = None,
+        layer_b: Optional[Dict[str, Any]] = None,
+        layer_c: Optional[Dict[str, Any]] = None,
+        layer_d: Optional[Dict[str, Any]] = None,
+    ) -> Tuple[Dict[str, Any]]:
+        merged_layers: List[Dict[str, Any]] = []
+        merged_mods: List[Dict[str, Any]] = []
+        for stack in (layer_a, layer_b, layer_c, layer_d):
+            layers, mods = _clone_pcg_stack(stack)
+            for idx, item in enumerate(layers):
+                item["id"] = f"{item.get('kind', 'layer')}_{len(merged_layers) + idx}"
+            merged_layers.extend(layers)
+            merged_mods.extend(mods)
+        return ({"layers": merged_layers, "terrainModifiers": merged_mods},)
+
+
 class BW_AtmosphereCamera:
     """Controls 24h solar/urban lighting, weather simulation & 50mm street camera framing."""
 
@@ -450,7 +839,7 @@ class BW_AtmosphereCamera:
 
 
 class BW_TownAssembler:
-    """Combines terrain, roads, districts, hero plots & atmosphere into a `TownSpec`."""
+    """Combines terrain, roads, districts, hero plots, PCG layers & atmosphere into `TownSpec v2`."""
 
     @classmethod
     def INPUT_TYPES(cls) -> Dict[str, Any]:
@@ -458,6 +847,7 @@ class BW_TownAssembler:
             "required": {
                 "name": ("STRING", {"default": "Suzuran Hillside Town", "multiline": False}),
                 "town_seed": ("INT", {"default": 5930009, "min": 0, "max": 4294967295}),
+                "base_mode": (BASE_MODE_CHOICES, {"default": "suzuran_full"}),
             },
             "optional": {
                 "terrain": ("BW_TERRAIN",),
@@ -465,6 +855,7 @@ class BW_TownAssembler:
                 "commercial": ("BW_COMMERCIAL",),
                 "residential": ("BW_RESIDENTIAL",),
                 "plots": ("BW_PLOTS",),
+                "pcg_layers": ("BW_PCG_STACK",),
                 "atmosphere_camera": ("BW_ATMOS_CAM",),
             },
         }
@@ -479,16 +870,19 @@ class BW_TownAssembler:
         self,
         name: str,
         town_seed: int,
+        base_mode: str = "suzuran_full",
         terrain: Optional[Dict[str, Any]] = None,
         roads: Optional[Dict[str, Any]] = None,
         commercial: Optional[Dict[str, Any]] = None,
         residential: Optional[Dict[str, Any]] = None,
         plots: Optional[Dict[str, Any]] = None,
+        pcg_layers: Optional[Dict[str, Any]] = None,
         atmosphere_camera: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         spec = copy.deepcopy(DEFAULT_TOWN_SPEC)
         spec["name"] = (name or "Suzuran Hillside Town").strip()
         spec["seed"] = int(town_seed) & 0xFFFFFFFF
+        spec["baseMode"] = base_mode if base_mode in BASE_MODE_CHOICES else "suzuran_full"
 
         if isinstance(terrain, dict):
             spec["terrain"].update(terrain)
@@ -500,6 +894,10 @@ class BW_TownAssembler:
             spec["residential"].update(residential)
         if isinstance(plots, dict) and "placements" in plots:
             spec["plots"]["placements"] = copy.deepcopy(plots["placements"])
+        if isinstance(pcg_layers, dict):
+            layers, mods = _clone_pcg_stack(pcg_layers)
+            spec["pcgLayers"] = layers
+            spec["terrainModifiers"] = mods
         if isinstance(atmosphere_camera, dict):
             if isinstance(atmosphere_camera.get("atmosphere"), dict):
                 spec["atmosphere"].update(atmosphere_camera["atmosphere"])
@@ -743,6 +1141,12 @@ NODE_CLASS_MAPPINGS = {
     "BW_CommercialDistrict": BW_CommercialDistrict,
     "BW_ResidentialDistrict": BW_ResidentialDistrict,
     "BW_HeroPlotPlacement": BW_HeroPlotPlacement,
+    "BW_SplinePath": BW_SplinePath,
+    "BW_HilltopShrine": BW_HilltopShrine,
+    "BW_OverpassBridge": BW_OverpassBridge,
+    "BW_ElevatedTram": BW_ElevatedTram,
+    "BW_StreetCorridor": BW_StreetCorridor,
+    "BW_PCGMerge": BW_PCGMerge,
     "BW_AtmosphereCamera": BW_AtmosphereCamera,
     "BW_TownAssembler": BW_TownAssembler,
     "BW_TownViewport3D": BW_TownViewport3D,
@@ -756,6 +1160,12 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "BW_CommercialDistrict": "🏮 BW Shotengai & Commercial (商店街)",
     "BW_ResidentialDistrict": "🏡 BW Ikkodate Residential (住宅街)",
     "BW_HeroPlotPlacement": "🏢 BW Hero Plot Placement (地标地块)",
+    "BW_SplinePath": "〰️ BW Spline Path (自定义曲线)",
+    "BW_HilltopShrine": "⛩️ BW Hilltop Shrine (山顶神社)",
+    "BW_OverpassBridge": "🌉 BW Overpass Bridge (跨街天桥)",
+    "BW_ElevatedTram": "🚊 BW Elevated Tram (2面4線高架快慢线与站台)",
+    "BW_StreetCorridor": "🛤️ BW Street Corridor (自定义街道生成)",
+    "BW_PCGMerge": "🔀 BW PCG Layer Merge (图层合并)",
     "BW_AtmosphereCamera": "🌅 BW Atmosphere & Camera (天光镜头)",
     "BW_TownAssembler": "🏙️ BW Town Assembler (城镇总装)",
     "BW_TownViewport3D": "🌐 BW Town Preview (新标签预览)",

@@ -1,6 +1,6 @@
 {
-  "last_node_id": 11,
-  "last_link_id": 10,
+  "last_node_id": 14,
+  "last_link_id": 13,
   "nodes": [
     {
       "id": 1,
@@ -112,12 +112,78 @@
       "widgets_values": [22.5, "clear", 0.75, "street", 50.0, false, "14.2, 51.15, 556.0", "0.0, 112.0, 60.0"]
     },
     {
-      "id": 8,
-      "type": "BW_TownAssembler",
-      "pos": [780, 260],
-      "size": [310, 224],
+      "id": 12,
+      "type": "BW_HilltopShrine",
+      "pos": [780, 60],
+      "size": [330, 326],
       "flags": {},
       "order": 7,
+      "mode": 0,
+      "inputs": [
+        { "name": "prev_pcg", "type": "BW_PCG_STACK", "link": null }
+      ],
+      "outputs": [
+        { "name": "pcg_layers", "type": "BW_PCG_STACK", "links": [11], "slot_index": 0 }
+      ],
+      "properties": { "Node name for S&R": "BW_HilltopShrine" },
+      "widgets_values": [true, "promenade_crest", 0.0, 626.0, 180.0, 1.0, 5, 28.0, 3.2, true, true]
+    },
+    {
+      "id": 13,
+      "type": "BW_OverpassBridge",
+      "pos": [780, 425],
+      "size": [330, 302],
+      "flags": {},
+      "order": 8,
+      "mode": 0,
+      "inputs": [
+        { "name": "prev_pcg", "type": "BW_PCG_STACK", "link": 11 }
+      ],
+      "outputs": [
+        { "name": "pcg_layers", "type": "BW_PCG_STACK", "links": [12], "slot_index": 0 }
+      ],
+      "properties": { "Node name for S&R": "BW_OverpassBridge" },
+      "widgets_values": [true, "promenade_t", 466.0, 0.0, 0.0, 14.2, 3.2, 5.8, "covered_wood", "both"]
+    },
+    {
+      "id": 14,
+      "type": "BW_ElevatedTram",
+      "pos": [780, 765],
+      "size": [330, 398],
+      "flags": {},
+      "order": 9,
+      "mode": 0,
+      "inputs": [
+        { "name": "spline", "type": "BW_SPLINE", "link": null },
+        { "name": "prev_pcg", "type": "BW_PCG_STACK", "link": 12 }
+      ],
+      "outputs": [
+        { "name": "pcg_layers", "type": "BW_PCG_STACK", "links": [13], "slot_index": 0 }
+      ],
+      "properties": { "Node name for S&R": "BW_ElevatedTram" },
+      "widgets_values": [
+        true,
+        "stack_forecourt",
+        "elevated_viaduct",
+        "passing_4track",
+        264.0,
+        112.0,
+        -604.0,
+        604.0,
+        8.2,
+        true,
+        0.0,
+        3,
+        "retro_cream_green"
+      ]
+    },
+    {
+      "id": 8,
+      "type": "BW_TownAssembler",
+      "pos": [1170, 320],
+      "size": [320, 266],
+      "flags": {},
+      "order": 10,
       "mode": 0,
       "inputs": [
         { "name": "terrain", "type": "BW_TERRAIN", "link": 1 },
@@ -125,6 +191,7 @@
         { "name": "commercial", "type": "BW_COMMERCIAL", "link": 3 },
         { "name": "residential", "type": "BW_RESIDENTIAL", "link": 4 },
         { "name": "plots", "type": "BW_PLOTS", "link": 6 },
+        { "name": "pcg_layers", "type": "BW_PCG_STACK", "link": 13 },
         { "name": "atmosphere_camera", "type": "BW_ATMOS_CAM", "link": 7 }
       ],
       "outputs": [
@@ -132,15 +199,15 @@
         { "name": "spec_json", "type": "STRING", "links": null, "slot_index": 1 }
       ],
       "properties": { "Node name for S&R": "BW_TownAssembler" },
-      "widgets_values": ["Suzuran Hillside Town", 5930009]
+      "widgets_values": ["Suzuran Hillside Town", 5930009, "suzuran_full"]
     },
     {
       "id": 10,
       "type": "BW_ExportStreetGLB",
-      "pos": [1140, 260],
+      "pos": [1540, 320],
       "size": [360, 96],
       "flags": {},
-      "order": 8,
+      "order": 11,
       "mode": 4,
       "inputs": [
         { "name": "town_spec", "type": "BW_TOWN_SPEC", "link": 9 }
@@ -154,10 +221,10 @@
     {
       "id": 11,
       "type": "BW_OfflineRender",
-      "pos": [1140, 400],
+      "pos": [1540, 460],
       "size": [380, 224],
       "flags": {},
-      "order": 9,
+      "order": 12,
       "mode": 4,
       "inputs": [
         { "name": "town_spec", "type": "BW_TOWN_SPEC", "link": 10 }
@@ -177,22 +244,32 @@
     [4, 4, 0, 8, 3, "BW_RESIDENTIAL"],
     [5, 5, 0, 6, 0, "BW_PLOTS"],
     [6, 6, 0, 8, 4, "BW_PLOTS"],
-    [7, 7, 0, 8, 5, "BW_ATMOS_CAM"],
+    [7, 7, 0, 8, 6, "BW_ATMOS_CAM"],
     [9, 8, 0, 10, 0, "BW_TOWN_SPEC"],
-    [10, 8, 0, 11, 0, "BW_TOWN_SPEC"]
+    [10, 8, 0, 11, 0, "BW_TOWN_SPEC"],
+    [11, 12, 0, 13, 0, "BW_PCG_STACK"],
+    [12, 13, 0, 14, 1, "BW_PCG_STACK"],
+    [13, 14, 0, 8, 5, "BW_PCG_STACK"]
   ],
   "groups": [
     {
-      "title": "1. Procedural Urban Modules (城镇参数)",
+      "title": "1. Base Town Parameters (基础地形与街区)",
       "bounding": [35, 10, 715, 910],
-      "color": "#2b4238",
+      "color": "#789800",
       "font_size": 20,
       "locked": false
     },
     {
-      "title": "2. Town Spec Assembly & Output (点 Run 生成配置；独立标签页预览)",
-      "bounding": [765, 200, 780, 450],
-      "color": "#3d4d26",
+      "title": "2. Modular PCG Spatial Layers (可串联 PCG 神社 / 天桥 / Stack前2面4線高架电车 / 自定义街)",
+      "bounding": [765, 10, 360, 1185],
+      "color": "#a8523b",
+      "font_size": 20,
+      "locked": false
+    },
+    {
+      "title": "3. Town Assembly & Output (点 Run 同步独立 3D 标签页；Ctrl+B 解除导出 Bypass)",
+      "bounding": [1155, 260, 785, 455],
+      "color": "#789800",
       "font_size": 20,
       "locked": false
     }
@@ -200,8 +277,8 @@
   "config": {},
   "extra": {
     "ds": {
-      "scale": 0.85,
-      "offset": [20, 30]
+      "scale": 0.72,
+      "offset": [20, 20]
     }
   },
   "version": 0.4
