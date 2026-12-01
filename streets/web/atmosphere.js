@@ -1,7 +1,7 @@
 // 24-hour Time-of-Day lighting, procedural sky/stars/moon, dynamic PMREM reflections,
 // street/tower night illumination, and multi-state Weather Simulation for Playground.
 import * as THREE from 'three';
-import { terrainHeightAt, terrainPitchZAt } from './models.js?v=20261128f';
+import { terrainHeightAt, terrainPitchZAt } from './models.js';
 
 export const WEATHER_MODES = [
   { id: 'clear', label: 'Clear', zh: '晴朗' },
@@ -680,6 +680,7 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
   let streetMats = null;
 
   function registerStreetMaterials(mats) {
+    materialBaselines.clear();
     streetMats = mats;
     if (!mats) return;
     const record = (m) => {

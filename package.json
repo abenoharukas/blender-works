@@ -8,9 +8,18 @@
   },
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1",
-    "serve": "python3 works/shared/serve_web.py",
-    "web:build": "python3 model_viewer/build_cloudflare_site.py",
+    "dev": "vite --config works/shared/vite.config.mjs",
+    "serve": "vite --config works/shared/vite.config.mjs",
+    "serve:py": "python3 works/shared/serve_web.py",
+    "web:build": "vite build --config works/shared/vite.config.mjs",
+    "web:build:raw": "python3 model_viewer/build_cloudflare_site.py",
     "web:deploy": "npm run web:build && wrangler deploy --config model_viewer/wrangler.jsonc",
+    "comfy:build": "vite build --config streets/comfy/vite.extension.config.mjs",
+    "comfy:watch": "vite build --watch --config streets/comfy/vite.extension.config.mjs",
+    "comfy:link": "node streets/comfy/install_to_comfy.mjs",
+    "comfy:start": "/Users/raku/repos/others/ComfyUI/.venv/bin/python /Users/raku/repos/others/ComfyUI/main.py",
+    "street:export": "node streets/native/export_street_glb.mjs",
+    "typecheck": "tsc -p streets/comfy/tsconfig.json --noEmit",
     "plateau:build": "node plateau/scripts/build_plateau_tokyo.mjs",
     "optimize:web": "gltf-transform optimize",
     "rt:build": "bun /Users/raku/repos/others/ThreeRT/renderer/build.ts",
@@ -34,7 +43,15 @@
     "url": "https://github.com/abenoharukas/blender-works/issues"
   },
   "homepage": "https://github.com/abenoharukas/blender-works#readme",
+  "dependencies": {
+    "three": "0.180.0"
+  },
   "devDependencies": {
-    "@gltf-transform/cli": "^4.4.2"
+    "@gltf-transform/cli": "^4.4.2",
+    "@napi-rs/canvas": "^1.2.1",
+    "@types/node": "^22.13.0",
+    "@types/three": "0.180.0",
+    "typescript": "^5.8.2",
+    "vite": "^6.2.0"
   }
 }

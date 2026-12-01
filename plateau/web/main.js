@@ -6,15 +6,15 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { buildPlateauBase, attachPlateauCityModel } from './plateau-city.js';
-import { MODELS, PLOTS, groundHeightAt } from './models.js?v=20261128b';
-import { createWalkController } from './walk.js?v=20261127e';
+import { MODELS, PLOTS, groundHeightAt } from './models.js';
+import { createWalkController } from './walk.js';
 import {
   createAtmosphereSystem,
   TIME_PRESETS,
   WEATHER_MODES,
   formatHour,
   phaseLabel,
-} from './atmosphere.js?v=20261128b';
+} from './atmosphere.js';
 
 const viewer = document.querySelector('#viewer');
 const status = document.querySelector('#status');

@@ -1,11 +1,13 @@
 // The models the street viewer can load, plus the shared 3D hillside topography
 // and winding Shotengai centerline used by `street.js`, `main.js`, and `walk.js`.
+import { DEFAULT_TOWN_SPEC, normalizeTownSpec } from './town-spec.js';
+
 export const MODELS = [
   {
     id: 'stack',
     label: 'The Stack',
     meta: '301.8 m',
-    asset: './assets/the_stack.optimized.glb?v=20261130f',
+    asset: './assets/the_stack.optimized.glb',
     yaw: Math.PI,
   },
   {
@@ -57,10 +59,24 @@ export const PLOT_CLEAR = 158;
 // Hillside parameters: flat basin around The Stack (z <= 136), rising gently
 // southward (~50 m hill) across the commercial & residential districts.
 export const HILL = {
-  toeZ: 136,
-  crestZ: 588,
-  peakY: 54.0,
+  toeZ: DEFAULT_TOWN_SPEC.terrain.toeZ,
+  crestZ: DEFAULT_TOWN_SPEC.terrain.crestZ,
+  peakY: DEFAULT_TOWN_SPEC.terrain.peakY,
 };
+
+let _activeSpec = normalizeTownSpec(DEFAULT_TOWN_SPEC);
+
+export function getActiveTownSpec() {
+  return _activeSpec;
+}
+
+export function setActiveTownSpec(spec) {
+  _activeSpec = normalizeTownSpec(spec ?? DEFAULT_TOWN_SPEC);
+  HILL.toeZ = _activeSpec.terrain.toeZ;
+  HILL.crestZ = _activeSpec.terrain.crestZ;
+  HILL.peakY = _activeSpec.terrain.peakY;
+  return _activeSpec;
+}
 
 function clamp01(v) {
   return v < 0 ? 0 : (v > 1 ? 1 : v);
@@ -80,10 +96,14 @@ function smoothstep(edge0, edge1, x) {
  */
 export function promenadeCenterX(z) {
   if (z <= HILL.toeZ) return 0;
-  const u = clamp01((z - HILL.toeZ) / (598 - HILL.toeZ));
+  const endZ = Math.max(HILL.toeZ + 80, _activeSpec.roads.promenadeTo + 2);
+  const u = clamp01((z - HILL.toeZ) / (endZ - HILL.toeZ));
   const env = smoothstep(0.0, 0.14, u) * (1.0 - 0.18 * smoothstep(0.86, 1.0, u));
-  const sCurve = -17.0 * Math.sin(u * Math.PI * 1.84) * (1.0 - 0.22 * u)
-    + 2.4 * Math.sin(u * Math.PI * 0.92);
+  const amp = _activeSpec.roads.promenadeAmp;
+  const freq = _activeSpec.roads.promenadeFreq;
+  const subAmp = 2.4 * (amp / 17.0);
+  const sCurve = -amp * Math.sin(u * Math.PI * freq) * (1.0 - 0.22 * u)
+    + subAmp * Math.sin(u * Math.PI * (freq * 0.5));
   return env * sCurve;
 }
 
@@ -112,6 +132,7 @@ export function promenadeYaw(z) {
  * from all nine lowland architectural plazas while sweeping organically across the town.
  */
 export function secondaryAvenueX(baseX, z) {
+  const curveScale = _activeSpec.roads.secondaryCurveScale;
   const absX = Math.abs(baseX);
   const sign = baseX < 0 ? -1 : 1;
   const phase = baseX * 0.011 + (baseX < 0 ? 0.55 : -0.35);
@@ -133,14 +154,15 @@ export function secondaryAvenueX(baseX, z) {
   }
 
   // Hillside S-curve (z > 136): bold Shotengai-scale S-bends sweeping up the 50 m hill
-  const u = clamp01((z - HILL.toeZ) / (598 - HILL.toeZ));
+  const endZ = Math.max(HILL.toeZ + 80, _activeSpec.roads.promenadeTo + 2);
+  const u = clamp01((z - HILL.toeZ) / (endZ - HILL.toeZ));
   const env = smoothstep(0.0, 0.12, u) * (1.0 - 0.12 * smoothstep(0.88, 1.0, u));
   const hillS = -Math.sin(u * Math.PI * 1.85 + phase * 0.45) * (1.0 - 0.16 * u)
     + 0.24 * Math.sin(u * Math.PI * 0.95 - phase * 0.4);
-  const hillAmp = absX < 250 ? 21.0 : (absX < 520 ? 24.0 : 26.0);
+  const hillAmp = (absX < 250 ? 21.0 : (absX < 520 ? 24.0 : 26.0)) * curveScale;
   const promCoupling = absX < 250 ? 0.35 : (absX < 520 ? 0.22 : 0.12);
 
-  const lowOff = lowBias + lowAmp * lowS;
+  const lowOff = lowBias + lowAmp * curveScale * lowS;
   const hillOff = env * hillAmp * hillS + promenadeCenterX(z) * promCoupling;
   return baseX + lowOff * (1.0 - hillBlend) + hillOff * hillBlend;
 }
@@ -158,18 +180,19 @@ export function secondaryAvenueYaw(baseX, z) {
  * phase drift so neighboring blocks stay harmonious without pinching.
  */
 export function ewAvenueZ(baseZ, x) {
+  const scale = _activeSpec.roads.ewCurveScale;
   const u = clamp01((x + 604) / 1208);
   const drift = (baseZ % 197) * 0.0022;
   // Primary sweeping S-curve across the full town width + subtle secondary bend
-  const sCurve = -Math.sin(u * Math.PI * 2.05 + drift) * 0.82
-    + Math.sin(u * Math.PI * 3.6 - drift * 1.4) * 0.18;
+  const sCurve = (-Math.sin(u * Math.PI * 2.05 + drift) * 0.82
+    + Math.sin(u * Math.PI * 3.6 - drift * 1.4) * 0.18) * scale;
 
   if (baseZ > 180) {
     // Hillside E-W avenues (232, 324, 436, 526, 594): bold Shotengai-scale S-curve!
     const amp = baseZ >= 580 ? 15.5 : 19.5;
     return baseZ + amp * sCurve;
   }
-  if (baseZ >= 136) {
+  if (baseZ >= HILL.toeZ) {
     // Hillside toe avenue (144): curve clearly southward clear of the z = 135 plaza border
     return baseZ + 4.0 + 5.2 * sCurve;
   }
@@ -210,8 +233,9 @@ export function hillBaseProfileZ(z) {
     const toe = smoothstep(0.0, 0.08, u);
     return HILL.peakY * profile * (0.20 + 0.80 * toe);
   }
-  const crest = 2.4 * smoothstep(HILL.crestZ, 760, z);
-  const southFade = 1.0 - smoothstep(1020, 2150, z);
+  const crestSpan = Math.max(HILL.crestZ + 172, 760);
+  const crest = (2.4 * (HILL.peakY / 54.0)) * smoothstep(HILL.crestZ, crestSpan, z);
+  const southFade = 1.0 - smoothstep(Math.max(1020, crestSpan + 260), 2150, z);
   return (HILL.peakY + crest) * southFade;
 }
 
@@ -235,8 +259,8 @@ export function terrainHeightAt(x, z) {
   const dProm = Math.abs(x - promenadeCenterX(z));
   const bench = smoothstep(20, 48, dProm);
   const flankFade = 1.0 - smoothstep(610, 960, absX);
-  const zRamp = smoothstep(HILL.toeZ, 228, z);
-  const undul = bench * flankFade * zRamp * (
+  const zRamp = smoothstep(HILL.toeZ, HILL.toeZ + 92, z);
+  const undul = _activeSpec.terrain.undulationScale * bench * flankFade * zRamp * (
     2.2 * Math.cos(x * 0.0052) + 1.25 * Math.sin(x * 0.0125 + z * 0.0075)
   );
 
@@ -261,8 +285,10 @@ export function groundHeightAt(x, z) {
   }
   const base = terrainHeightAt(x, z);
   const dProm = Math.abs(x - promenadeCenterX(z));
-  if (z <= 602 && dProm < 7.6) {
-    return base + (dProm > 4.8 ? 0.20 : 0.11) + 0.02;
+  const roadHalf = _activeSpec.roads.promenadeWidth;
+  const walkLimit = roadHalf + _activeSpec.roads.promenadeWalkRenderWidth + 0.05;
+  if (z <= _activeSpec.roads.promenadeTo + 6 && dProm < walkLimit) {
+    return base + (dProm > roadHalf ? 0.20 : 0.11) + 0.02;
   }
   return base + 0.08;
 }

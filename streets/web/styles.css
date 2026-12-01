@@ -544,3 +544,33 @@ button { font: inherit; color: inherit; cursor: pointer; }
   .topbar { padding: 12px; }
   .status { display: none; }
 }
+
+/* ---------------------------------------------------------------- ComfyUI embedded viewport */
+body.is-comfy-embed .topbar {
+  padding: 8px 10px;
+}
+body.is-comfy-embed .brand {
+  font-size: 11px;
+  gap: 8px;
+}
+body.is-comfy-embed .brand-mark {
+  width: 22px;
+  height: 22px;
+  font-size: 9px;
+}
+body.is-comfy-embed .view-switch button {
+  gap: 6px;
+  padding: 5px 8px;
+  font-size: 10px;
+}
+body.is-comfy-embed .panel {
+  left: 10px;
+  bottom: 10px;
+  width: 268px;
+  max-height: calc(100vh - 64px);
+}
+body.is-comfy-embed .env-panel {
+  right: 10px;
+  bottom: 10px;
+  width: 264px;
+}

@@ -12,7 +12,7 @@
 //   Shotengai entrance arches with brushed-gold sign bezels and gooseneck floodlights.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { KEI_VEHICLE_PROTOS } from './kei-vehicles.js?v=20261127e';
+import { KEI_VEHICLE_PROTOS } from './kei-vehicles.js';
 
 const _mat4 = new THREE.Matrix4();
 const _localMat = new THREE.Matrix4();
