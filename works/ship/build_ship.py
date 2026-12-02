@@ -253,10 +253,19 @@ HULL_KEEL_Z = BOW_FLARE_BOT_Z - HULL_DRAFT  # -8.75 m
 # prism matching the overhanging z=22.5 stern deck ((149, +-22) -> (161.6, +-4)).
 STERN_SLOPE_X0, STERN_SLOPE_Z0 = 140.60, 22.95
 STERN_SLOPE_DX_DZ = (140.60 - 119.60) / (42.45 - 22.95)  # ~1.0769 (42.9 deg)
-STERN_CHAMFER_Y0, STERN_CHAMFER_Y1 = 14.67, 22.00
-STERN_CHAMFER_DX = 4.50
-STERN_PRISM_X0, STERN_PRISM_Y0 = 161.60, 4.00
+# Broad bow-symmetric stern deck bevel: (142, +-32) -> (149, +-22) -> (154.73, +-13.82)
+# (27.64 m flat end matching the bow's (-128.5, +-32) -> (-141.23, +-13.82) plan).
+# Align the sloped lower hull chamfer corner identically to the vertical prism
+# corner (y = +-13.82, dx = 5.73 -> exact 0.70 bevel) so the vertical corner
+# creases continue straight down the sloped transom with a single level crease.
+STERN_PRISM_X0, STERN_PRISM_Y0 = 154.73, 13.82
 STERN_PRISM_X1, STERN_PRISM_Y1 = 149.00, 22.00
+STERN_CHAMFER_Y0, STERN_CHAMFER_Y1 = STERN_PRISM_Y0, STERN_PRISM_Y1
+STERN_CHAMFER_DX = STERN_PRISM_X0 - STERN_PRISM_X1  # 5.73 m (0.70 slope)
+STERN_POOL_R_RIM = 10.35
+STERN_POOL_R_WATER = 9.85
+STERN_POOL_AFT_X = 154.25
+STERN_POOL_SEGS = 16
 
 # Balcony cabins (storeys 26.95-35.95 m after removing one 3 m storey):
 # the SKP back wall of every balcony is one opaque sheet at |y|=20.
@@ -548,9 +557,19 @@ def _open_hull_windows(T, UV, M):
         P = G[k].reshape(-1, 3)
         s = int(np.sign(P[0, 1]))
         z0 = min(HULL_STOREYS, key=lambda z: abs(z + 1.5 - P[:, 2].mean()))
-        e = HULL_HOLE_INSET[int(gm[k][0])]
-        windows.setdefault((s, z0), []).append(
-            (P[:, 0].min() + e, P[:, 0].max() - e, P[:, 2].min() + e, P[:, 2].max() - e))
+        mat_id = int(gm[k][0])
+        if mat_id == 9:
+            # Circular hull portholes (bottom two storeys): keep the full glass
+            # bounding square for the horizontal strip split; _add_hull_cabins
+            # fills the spandrel ring around a true 24-segment circular hole.
+            windows.setdefault((s, z0), []).append(
+                (float(P[:, 0].min()), float(P[:, 0].max()),
+                 float(P[:, 2].min()), float(P[:, 2].max()), True))
+        else:
+            e = HULL_HOLE_INSET[mat_id]
+            windows.setdefault((s, z0), []).append(
+                (float(P[:, 0].min() + e), float(P[:, 0].max() - e),
+                 float(P[:, 2].min() + e), float(P[:, 2].max() - e), False))
     for key in windows:
         windows[key].sort()
     drop = plate
@@ -615,6 +634,24 @@ def _add_hull_cabins(coll, root, plates, windows):
                 for za, zb in ((hz0, h[2]), (h[3], hz1)):
                     if zb - za > 1e-3:
                         pieces.append([(h[0], za), (h[1], za), (h[1], zb), (h[0], zb)])
+                if h[4]:
+                    # Circular porthole: fill the spandrel ring between the
+                    # square cutout and a true 24-segment circular opening
+                    # (45/135/225/315 deg hit the exact square corners).
+                    cx, cz = (h[0] + h[1]) / 2, (h[2] + h[3]) / 2
+                    rx, rz = (h[1] - h[0]) / 2, (h[3] - h[2]) / 2
+                    r_hole = min(rx, rz) - 0.03
+                    n_seg = 24
+                    sq, ci = [], []
+                    for i in range(n_seg):
+                        t = 2 * math.pi * i / n_seg
+                        c, sn = math.cos(t), math.sin(t)
+                        m = 1.0 / max(abs(c) / rx, abs(sn) / rz)
+                        sq.append((cx + c * m, cz + sn * m))
+                        ci.append((cx + c * r_hole, cz + sn * r_hole))
+                    for i in range(n_seg):
+                        j = (i + 1) % n_seg
+                        pieces.append([sq[i], sq[j], ci[j], ci[i]])
         else:
             pieces.append(P)
         for name, (v, f, dy, out) in layers.items():
@@ -1201,6 +1238,20 @@ def _add_decks(coll, root):
         if level < CORE_SHAFT_Z1 - 0.05:
             deck &= ~core_cells
             room &= ~core_cells
+        if level >= 26.5:
+            # Midship open pool & glass-atrium cutout between the two curved
+            # tower facades (R=50.83 m arcs centred at x=-62.38 and x=+83.38).
+            # Superstructure_White & Deck_Wood already carry every real floor
+            # and terrace here; Interior_Decks would float with jagged voxel
+            # edges above the indoor pool and inside the double-height void.
+            xs_c = x0 + (np.arange(nx) + 0.5) * DECK_CELL
+            ys_c = y0 + (np.arange(ny) + 0.5) * DECK_CELL
+            dy = np.minimum(np.abs(ys_c), 24.0)
+            arc = np.sqrt(np.maximum(50.83 ** 2 - dy ** 2, 0.0))
+            midship = ((xs_c[None, :] >= (-62.38 + arc)[:, None] - 0.35)
+                       & (xs_c[None, :] <= (83.38 - arc)[:, None] + 0.35))
+            deck &= ~midship
+            room &= ~midship
         rooms[level] = room
         # morphological opening drops sub-metre speckles left in balcony bays;
         # inset lower-hull slabs by 1 cell (0.2 m) so they never poke through
@@ -1208,6 +1259,13 @@ def _add_decks(coll, root):
         deck &= _dilate(~_dilate(~deck, DECK_SPECKLE), DECK_SPECKLE)
         if level < 17.5:
             deck &= ~_dilate(~deck, 1)
+        if abs(level - 18.0) < 0.01:
+            # z=17.66..17.96 sits below the 17.95 m overhang soffit and open
+            # lifeboat bays; confine this slab inside the lower hull beam and
+            # bow bulkhead (Porthole_Storey supplies the flush bridge floor).
+            xs_c = x0 + (np.arange(nx) + 0.5) * DECK_CELL
+            ys_c = y0 + (np.arange(ny) + 0.5) * DECK_CELL
+            deck &= (xs_c[None, :] >= -125.3) & (np.abs(ys_c[:, None]) <= 21.6)
         top = level - DECK_DROP
         v, f, nrect = _rect_boxes(deck, x0, y0, top - DECK_T, top)
         off = len(verts)
@@ -1312,35 +1370,37 @@ def _add_porthole_storey(coll, root):
         # stern: the diagonal back to the hull is open in the SKP
         _wall_quad(verts, faces, (142.0, s * PORT_Y), (149.0, s * 22.0),
                    (PORT_TOP, PORT_Z0), PORT_Z1, w)
-        # sloped soffit of the overhang, following the 22.45 m deck outline
-        outline = [(-135.5, 22.0), (-132.0, 27.0), (-128.5, 32.0),
-                   (142.0, 32.0), (149.0, 22.0)]
-        k = len(verts)
-        for x, y in outline:
-            verts.append((x, s * y, _soffit(y) - 0.37))
-        for x, y in outline:
-            verts.append((x, s * y, _soffit(y) - 0.07))
-        n = len(outline)
-        faces.append(tuple(range(k, k + n)))
-        faces.append(tuple(range(k + n, k + 2 * n)))
-        for i in range(n):
-            j = (i + 1) % n
-            faces.append((k + i, k + j, k + n + j, k + n + i))
+        # Close only the two small bow/stern diagonal overhang corners flush
+        # at _soffit(y) (Superstructure_White already carries the sloped soffit
+        # under the porthole cabins, and the midship lifeboat bays stay open).
+        y_tip = PORT_Y - 0.12
+        for tri in (((-135.44, 22.0), (-128.50, y_tip), (-121.0, 22.0)),
+                    ((138.5, 22.0), (142.0, y_tip), (148.94, 22.0))):
+            k = len(verts)
+            for x, y in tri:
+                verts.append((x, s * y, _soffit(y)))
+            for x, y in tri:
+                verts.append((x, s * y, min(_soffit(y) + 0.04, PORT_TOP - 0.01)))
+            faces.append((k, k + 1, k + 2))
+            faces.append((k + 3, k + 4, k + 5))
+            for i in range(3):
+                j = (i + 1) % 3
+                faces.append((k + i, k + j, k + 3 + j, k + 3 + i))
     # close the gap between the foredeck (z 14.95) and the bridge floor:
     # front wall under the bridge front, side walls along the hull rim
-    rim = ((-141.23, 22.0 * (-141.23 + 172.5) / 44.0), (-128.5, 22.0),
-           (-125.5, 22.0))
-    gz0, gz1 = 14.95, PORT_Z0 - 0.37
+    rim = ((-141.23, 13.82), (-128.5, 22.0), (-125.5, 22.0))
+    gz0, gz1 = 14.95, PORT_Z0
     _wall_quad(verts, faces, (rim[0][0], -rim[0][1]), rim[0], gz0, gz1, w)
     for s in (1, -1):
         for a, b in zip(rim[:-1], rim[1:]):
             _wall_quad(verts, faces, (a[0], s * a[1]), (b[0], s * b[1]),
                        gz0, gz1, w)
-    # floor of the bridge overhang over the foredeck (SKP has none)
+    # floor of the bridge overhang over the foredeck, flush at PORT_Z0
     outline = ([(x, -y) for x, y in BRIDGE_OUTLINE[::-1]][:-1]
                + list(BRIDGE_OUTLINE[1:]) + [(-125.5, 22.0), (-125.5, -22.0)])
-    outline = [(x, y) for x, y in outline if abs(y) <= 22.0]
-    top, bot = PORT_Z0 - 0.07, PORT_Z0 - 0.37
+    outline = [(x + (0.05 if x < -130.0 else 0.0), y)
+               for x, y in outline if abs(y) <= 22.0]
+    bot, top = PORT_Z0, PORT_Z0 + 0.15
     k = len(verts)
     for x, y in outline:
         verts.append((x, y, bot))
@@ -2394,22 +2454,24 @@ def _align_stern_hull(T, UV, M):
         new_uv.extend([np.zeros((3, 2)), np.zeros((3, 2))])
         new_m.extend([mat, mat])
 
-    # Vertical prism: center aft face (|y| <= 4)
+    # Vertical prism: center aft face (|y| <= y0)
     add_quad((x_p0, cy - y0, z0), (x_p0, cy + y0, z0),
              (x_p0, cy + y0, z_top), (x_p0, cy - y0, z_top), 26, (1, 0, 0))
-    # Vertical prism: port & starboard angled walls (each split at |y| = 14.67)
+    # Vertical prism: port & starboard angled walls (split only if y1 > y0)
     for s in (-1, 1):
-        add_quad((x_p0, cy + s * y0, z0), (x_p1, cy + s * y1, z1),
-                 (x_p1, cy + s * y1, z_top), (x_p0, cy + s * y0, z_top), 26, (1, s, 0))
+        if y1 - y0 > 1e-3:
+            add_quad((x_p0, cy + s * y0, z0), (x_p1, cy + s * y1, z1),
+                     (x_p1, cy + s * y1, z_top), (x_p0, cy + s * y0, z_top), 26, (1, s, 0))
         add_quad((x_p1, cy + s * y1, z1), (x_p2, cy + s * y2, z2),
                  (x_p2, cy + s * y2, z_top), (x_p1, cy + s * y1, z_top), 26, (1, s, 0))
-    # Sloped hull: center transom below intersection ridge (|y| <= 14.67)
+    # Sloped hull: center transom below intersection ridge (|y| <= y1)
     add_quad((x_b1, cy - y0, z_bot), (x_b1, cy + y0, z_bot),
              (x_p0, cy + y0, z0), (x_p0, cy - y0, z0), 26, (1, 0, 1))
-    for s in (-1, 1):
-        add_quad((x_b1, cy + s * y0, z_bot), (x_b1, cy + s * y1, z_bot),
-                 (x_p1, cy + s * y1, z1), (x_p0, cy + s * y0, z0), 26, (1, 0, 1))
-    # Sloped hull: port & starboard chamfers below intersection ridge (|y| in [14.67, 22])
+    if y1 - y0 > 1e-3:
+        for s in (-1, 1):
+            add_quad((x_b1, cy + s * y0, z_bot), (x_b1, cy + s * y1, z_bot),
+                     (x_p1, cy + s * y1, z1), (x_p0, cy + s * y0, z0), 26, (1, 0, 1))
+    # Sloped hull: port & starboard chamfers below intersection ridge (|y| in [y1, y2])
     for s in (-1, 1):
         add_quad((x_b1, cy + s * y1, z_bot), (x_b2, cy + s * y2, z_bot),
                  (x_p2, cy + s * y2, z2), (x_p1, cy + s * y1, z1), 26, (1, s, 1))
@@ -2426,6 +2488,129 @@ def _align_stern_hull(T, UV, M):
     M = np.concatenate([M_keep, Ms_hi, Ms_lo, Mh_hi, Mh_lo, M_new])
     print(f"[ship] stern hull union (prism + 43-deg slope): {len(T_new)} union tris, "
           f"intersection z=({z0:.2f}, {z1:.2f}, {z2:.2f}) m, waterline x={x_b1 - cx:.2f} m")
+    return T, UV, M
+
+
+def _reshape_stern_deck_and_pool(T, UV, M):
+    """Widen the stern z=22.45 promenade deck to match the bow's blunt bevel
+    ((142, +-32) -> (154.73, +-13.82), 27.64 m wide, zero overhang past x=154.73)
+    and replace the rectangular stern pool with an inward-curving bow-shaped
+    circular-segment (1/4-diameter sagitta, 120-deg arc) infinity pool nestled
+    flush inside the stern deck edge.
+    """
+    cx, cy = SHIP_CENTER
+    z_deck = 22.4529
+    z_rail_top = 23.9529
+    z_deck_bot = 22.0529
+    z_pool_bot = 21.1529
+    z_water = 22.38
+    z_rim = 22.48
+
+    x_blk = STERN_PRISM_X1      # 149.00
+    x_end = STERN_PRISM_X0      # 154.73
+    y_end = STERN_PRISM_Y0      # 13.82
+    x_aft = STERN_POOL_AFT_X    # 154.25
+    r_rim = STERN_POOL_R_RIM    # 10.35 (sagitta = r_rim / 2 = 5.175 m = 1/4 diameter)
+    r_wat = STERN_POOL_R_WATER  # 9.85
+    # Circle center sits aft of the straight chord so the arc curves INWARD
+    # toward the ship (apex at x_c - r_rim = 149.075 > 149.00).
+    x_c = x_aft + 0.5 * r_rim
+    half_ang_rim = math.acos((x_c - x_aft) / r_rim)  # pi / 3 (60 deg)
+    half_ang_wat = math.acos((x_c - x_aft) / r_wat)
+    y_rim = r_rim * math.sin(half_ang_rim)           # ~8.96 m
+    y_wat = r_wat * math.sin(half_ang_wat)           # ~8.38 m
+
+    xmin = T[:, :, 0].min(1)
+    xmax = T[:, :, 0].max(1)
+    zmin = T[:, :, 2].min(1)
+    zmax = T[:, :, 2].max(1)
+
+    old_deck_over = np.isin(M, (0, 13)) & (xmin >= cx + x_blk - 0.05) & (zmin >= 20.85) & (zmax <= 22.60)
+    old_pool = (M == 25) & (xmin >= cx + x_blk - 0.1) & (zmax <= 23.0)
+    old_rail = (M == 16) & (xmax > cx + 142.1) & (zmin >= 22.30) & (zmax <= 24.10)
+    keep = ~(old_deck_over | old_pool | old_rail)
+
+    new_t, new_uv, new_m = [], [], []
+
+    def add_tri(a, b, c, mat, want_n):
+        va = np.array((cx + a[0], cy + a[1], a[2]), dtype=np.float64)
+        vb = np.array((cx + b[0], cy + b[1], b[2]), dtype=np.float64)
+        vc = np.array((cx + c[0], cy + c[1], c[2]), dtype=np.float64)
+        if float(np.cross(vb - va, vc - va) @ np.array(want_n)) < 0:
+            vb, vc = vc, vb
+        new_t.append([va, vb, vc])
+        new_uv.append(np.zeros((3, 2)))
+        new_m.append(mat)
+
+    def add_quad(a, b, c, d, mat, want_n):
+        add_tri(a, b, c, mat, want_n)
+        add_tri(a, c, d, mat, want_n)
+
+    # 1) Broad wooden stern deck wings (|y| from y_rim to 13.82/22.00)
+    for s in (-1.0, 1.0):
+        add_quad((x_blk, s * y_rim, z_deck), (x_end, s * y_rim, z_deck),
+                 (x_end, s * y_end, z_deck), (x_blk, s * 22.0, z_deck), 13, (0, 0, 1))
+        # Outer chamfer white fascia
+        add_quad((x_blk, s * 22.0, z_deck_bot), (x_end, s * y_end, z_deck_bot),
+                 (x_end, s * y_end, z_deck), (x_blk, s * 22.0, z_deck), 6, (1, s, 0))
+    # Full flat white underside and straight stern edge fascia at x = x_end
+    add_quad((x_blk, -22.0, z_deck_bot), (x_end, -y_end, z_deck_bot),
+             (x_end, y_end, z_deck_bot), (x_blk, 22.0, z_deck_bot), 6, (0, 0, -1))
+    add_quad((x_end, -y_end, z_deck_bot), (x_end, y_end, z_deck_bot),
+             (x_end, y_end, z_deck), (x_end, -y_end, z_deck), 6, (1, 0, 0))
+
+    # 2) Inward-curving bow-shaped circular-segment pool (arc faces bow, chord along stern)
+    angs_rim = [math.pi - half_ang_rim + 2.0 * half_ang_rim * k / STERN_POOL_SEGS
+                for k in range(STERN_POOL_SEGS + 1)]
+    angs_wat = [math.pi - half_ang_wat + 2.0 * half_ang_wat * k / STERN_POOL_SEGS
+                for k in range(STERN_POOL_SEGS + 1)]
+    arc_rim = [(x_c + r_rim * math.cos(a), r_rim * math.sin(a)) for a in angs_rim]
+    arc_wat = [(x_c + r_wat * math.cos(a), r_wat * math.sin(a)) for a in angs_wat]
+
+    # Aft coping strip between pool chord (x_aft) and stern railing (x_end)
+    add_quad((x_aft, -y_rim, z_rim), (x_end, -y_rim, z_rim),
+             (x_end, y_rim, z_rim), (x_aft, y_rim, z_rim), 6, (0, 0, 1))
+    add_quad((x_aft, -y_wat, z_water), (x_aft, y_wat, z_water),
+             (x_aft, y_wat, z_rim), (x_aft, -y_wat, z_rim), 6, (-1, 0, 0))
+
+    for k in range(STERN_POOL_SEGS):
+        r0, r1 = arc_rim[k], arc_rim[k + 1]
+        w0, w1 = arc_wat[k], arc_wat[k + 1]
+        am = 0.5 * (angs_rim[k] + angs_rim[k + 1])
+        nin = (-math.cos(am), -math.sin(am), 0.0)  # points into pool center (+x)
+        # Inboard wooden deck filling between x=149 bulkhead and curved coping arc
+        add_quad((x_blk, r0[1], z_deck), (r0[0], r0[1], z_deck),
+                 (r1[0], r1[1], z_deck), (x_blk, r1[1], z_deck), 13, (0, 0, 1))
+        # Curved white coping rim between outer arc and water arc
+        add_quad((r0[0], r0[1], z_rim), (w0[0], w0[1], z_rim),
+                 (w1[0], w1[1], z_rim), (r1[0], r1[1], z_rim), 6, (0, 0, 1))
+        # Inner step down from coping rim to water surface
+        add_quad((w0[0], w0[1], z_water), (w1[0], w1[1], z_water),
+                 (w1[0], w1[1], z_rim), (w0[0], w0[1], z_rim), 6, nin)
+        # Water surface triangle fan from aft chord midpoint (x_aft, 0)
+        add_tri((x_aft, 0.0, z_water), (w0[0], w0[1], z_water),
+                (w1[0], w1[1], z_water), 25, (0, 0, 1))
+        # Shallow underwater pool belly under the deck soffit (z = 21.15 .. 22.05)
+        add_quad((r0[0], r0[1], z_pool_bot), (r1[0], r1[1], z_pool_bot),
+                 (r1[0], r1[1], z_deck_bot), (r0[0], r0[1], z_deck_bot), 6, (-nin[0], -nin[1], 0.0))
+        add_tri((x_aft, 0.0, z_pool_bot), (r0[0], r0[1], z_pool_bot),
+                (r1[0], r1[1], z_pool_bot), 6, (0, 0, -1))
+    # Aft belly wall closing the shallow pool basin under x_aft
+    add_quad((x_aft, -y_rim, z_pool_bot), (x_aft, y_rim, z_pool_bot),
+             (x_aft, y_rim, z_deck_bot), (x_aft, -y_rim, z_deck_bot), 6, (1, 0, 0))
+
+    # 3) Clean bow-symmetric stern railing polyline (mat 16, consumed by _extract_railings)
+    rail_pts = [(142.0, -32.0), (x_end, -y_end), (x_end, y_end), (142.0, 32.0)]
+    for pa, pb in zip(rail_pts, rail_pts[1:]):
+        dx, dy = pb[0] - pa[0], pb[1] - pa[1]
+        add_quad((pa[0], pa[1], z_deck), (pb[0], pb[1], z_deck),
+                 (pb[0], pb[1], z_rail_top), (pa[0], pa[1], z_rail_top), 16, (dy, -dx, 0.0))
+
+    T = np.concatenate([T[keep], np.array(new_t, dtype=T.dtype)])
+    UV = np.concatenate([UV[keep], np.array(new_uv, dtype=UV.dtype)])
+    M = np.concatenate([M[keep], np.array(new_m, dtype=M.dtype)])
+    print(f"[ship] stern deck & inward bow-shaped pool: blunt end x={x_end:.2f} (w={2*y_end:.2f} m), "
+          f"inward arc R={r_rim:.2f} m, chord={2*y_wat:.1f} m, sagitta={x_aft-(x_c-r_wat):.2f} m ({len(new_t)} tris)")
     return T, UV, M
 
 
@@ -2454,6 +2639,7 @@ def build_ship() -> dict:
     T, UV, M = _shorten_bow(T, UV, M)
     T, UV, M = _soften_bow_flare(T, UV, M)
     T, UV, M = _align_stern_hull(T, UV, M)
+    T, UV, M = _reshape_stern_deck_and_pool(T, UV, M)
     T, UV, M = _hull_porthole_band(T, UV, M)
     T, UV, M = _fix_asymmetric_glass(T, UV, M)
     T, UV, M, railing_chains = _extract_railings(T, UV, M)
