@@ -108,12 +108,13 @@ DECK_DROP = 0.04         # slab top below the storey level (under SKP decks)
 DECK_SPECKLE = 6         # cells: opening radius against stray slab bits
 DECK_GAP = 8             # cells: closes wall gaps up to ~3 m (balcony doors)
 
-# Curtain-wall frames on every glazed face.
+# Curtain-wall frames on every glazed face (chunky marine-grade structural ribs).
 GLASS_TINT = (0.93, 0.97, 1.00)
-FRAME_SPACING = 1.5      # mullion module along the pane
-FRAME_EDGE = (0.12, 0.14)   # boundary frame width, depth
-FRAME_MULLION = (0.08, 0.10)  # thinner depth than edges: no coplanar joints
+FRAME_SPACING = 1.8      # mullion module along the pane
+FRAME_EDGE = (0.30, 0.50)     # boundary frame width, depth (strictly inside glass)
+FRAME_MULLION = (0.22, 0.42)  # narrower & shallower than edges: no coplanar joints
 FRAME_END_GAP = 0.015    # bar ends pulled in off the surfaces panes meet
+FRAME_GLASS_GAP = 0.015  # clearance behind the outer glass skin (flush glazing)
 FRAMED_GLASS = ("Window_Glass", "Glass_Ribbed", "Glass_Ribbed_Back")
 
 # 50 m superyacht-style railings replacing the SKP frosted-glass parapets:
@@ -1919,19 +1920,69 @@ def _add_yacht_railings(coll, root, chains):
           f"{len(b_faces)} bulwark faces, {len(r_faces)} railing faces")
 
 
+def _inward_glass_normal(bvh, center, n):
+    """Orient unit normal ``n`` of a glass panel to point strictly indoors."""
+    cx, cy, cz = float(center[0]), float(center[1]), float(center[2])
+    # 1. Horizontal skylights and sloped tumblehome bow/stern glazing:
+    #    inward always points downward (nz < 0).
+    if abs(n[2]) > 0.15:
+        return -n if n[2] > 0 else n
+
+    # 2. Top sun-deck glass houses (z > 40.5): BVH ceiling/enclosure test.
+    if cz > 40.5:
+        p_pos = center + 0.6 * n
+        p_neg = center - 0.6 * n
+        in_pos = _indoors(bvh, p_pos)
+        in_neg = _indoors(bvh, p_neg)
+        if in_pos != in_neg:
+            return n if in_pos else -n
+        # Fallback: forward house centre ~(-62, 0), aft house centre ~(90, 0).
+        hx = -62.0 if cx < 10.0 else 90.0
+        to_h = np.array((hx - cx, -cy))
+        return n if float(np.dot(n[:2], to_h)) >= 0 else -n
+
+    # 3. Curved midship tower glass walls (exact R=50.83 m arcs facing the
+    #    open midship pool): inward points radially toward each arc's centre.
+    if cz >= 26.5 and abs(cy) < 21.8:
+        if -18.0 <= cx <= -10.5 and abs(math.hypot(cx + 62.38, cy) - 50.83) < 0.9:
+            to_c = np.array((-62.38 - cx, -cy))
+            return n if float(np.dot(n[:2], to_c)) >= 0 else -n
+        if 31.5 <= cx <= 39.0 and abs(math.hypot(cx - 83.38, cy) - 50.83) < 0.9:
+            to_c = np.array((83.38 - cx, -cy))
+            return n if float(np.dot(n[:2], to_c)) >= 0 else -n
+
+    # 4. Midship indoor-pool glass pavilion (x in [-12, 33], y in [-22.5, -0.5],
+    #    z in [26.5, 34.0]): inward points toward the hall centre (10.5, -18.0).
+    if -12.0 <= cx <= 33.0 and -22.5 <= cy <= -0.5 and 26.5 <= cz <= 34.0:
+        to_pool = np.array((10.5 - cx, -18.0 - cy))
+        if abs(float(np.dot(n[:2], to_pool))) > 1e-4:
+            return n if float(np.dot(n[:2], to_pool)) > 0 else -n
+
+    # 5. All other vertical exterior walls (promenade, upper lounge, bow
+    #    bridge, bow/stern bulkheads, midship promenade bulge): inward points
+    #    toward the ship's horizontal centre (10.5, 0.0).
+    to_ship = np.array((10.5 - cx, -cy))
+    return n if float(np.dot(n[:2], to_ship)) >= 0 else -n
+
+
 def _add_glass_frames(coll, root):
-    """Frame every glazed surface: group coplanar adjacent triangles into
-    panels, place a bar round each panel's outline (including crease seams
-    between curved facets), and subdivide each panel into evenly spaced bays.
+    """Frame every glazed surface with flush exterior glazing: group coplanar
+    adjacent triangles into panels and place chunky structural border bars and
+    evenly spaced mullions strictly on the indoor side behind the glass skin.
     """
+    bvh = _ship_bvh(coll)
     mat = bpy.data.materials.new("Window_Frame")
     mat.use_nodes = True
     b = mat.node_tree.nodes["Principled BSDF"]
-    b.inputs["Base Color"].default_value = (0.80, 0.81, 0.82, 1.0)
-    b.inputs["Metallic"].default_value = 0.6
-    b.inputs["Roughness"].default_value = 0.3
+    b.inputs["Base Color"].default_value = (0.86, 0.87, 0.89, 1.0)
+    b.inputs["Metallic"].default_value = 0.15
+    b.inputs["Roughness"].default_value = 0.38
     verts, faces = [], []
     up = np.array((0.0, 0.0, 1.0))
+    edge_w, edge_d = FRAME_EDGE
+    mull_w, mull_d = FRAME_MULLION
+    edge_in_off = FRAME_GLASS_GAP + edge_d / 2.0
+    mull_in_off = FRAME_GLASS_GAP + 0.02 + mull_d / 2.0
     for name in FRAMED_GLASS:
         ob = bpy.data.objects.get(name)
         if ob is None:
@@ -2003,27 +2054,35 @@ def _add_glass_frames(coll, root):
                 nc = poly_n[cur]
                 for a, c in zip(vs, vs[1:] + vs[:1]):
                     for nb in edge_polys[(min(a, c), max(a, c))]:
-                        if nb not in visited and abs(float(nc @ poly_n[nb])) > 0.995:
+                        if nb not in visited and abs(float(nc @ poly_n[nb])) > 0.9996:
                             visited.add(nb)
                             stack.append(nb)
             if max(me.polygons[i].area for i in comp) < PORTHOLE_DISK_AREA:
                 continue
-            if sum(me.polygons[i].area for i in comp) < 1.0:
+            total_area = sum(me.polygons[i].area for i in comp)
+            if total_area < 1.0:
                 continue
-            # Panel normal (area-weighted, aligned to largest triangle)
-            ref_n = poly_n[max(comp, key=lambda i: me.polygons[i].area)]
+            # Panel normal (area-weighted, oriented strictly indoors using a
+            # point lying directly on the largest panel triangle, not a chord
+            # centroid that can float off curved walls).
+            ref_i = max(comp, key=lambda i: me.polygons[i].area)
+            ref_n = poly_n[ref_i]
             n = sum((poly_n[i] if float(poly_n[i] @ ref_n) >= 0 else -poly_n[i])
                     * me.polygons[i].area for i in comp)
             ln = np.linalg.norm(n)
             if ln < 1e-6:
                 continue
             n = n / ln
+            center = np.array(me.polygons[ref_i].center[:])
+            n = _inward_glass_normal(bvh, center, n)
             comp_edges = {}
+            edge_owner = {}
             for i in comp:
                 vs = poly_vs[i]
                 for a, c in zip(vs, vs[1:] + vs[:1]):
                     ek = (min(a, c), max(a, c))
                     comp_edges[ek] = comp_edges.get(ek, 0) + 1
+                    edge_owner[ek] = i
             boundary = [ek for ek, cnt in comp_edges.items() if cnt == 1]
             for a, c in boundary:
                 if (a, c) in drawn_edges:
@@ -2031,11 +2090,25 @@ def _add_glass_frames(coll, root):
                 drawn_edges.add((a, c))
                 pa, pc = co[first[a]], co[first[c]]
                 d = pc - pa
-                if np.linalg.norm(d) < 0.05:
+                ld = np.linalg.norm(d)
+                if ld < 0.05:
                     continue
-                side = np.cross(n, d / np.linalg.norm(d))
-                _bar(verts, faces, pa, pc, side, n, *FRAME_EDGE)
-            # Evenly spaced mullions across the whole coplanar panel
+                side = np.cross(n, d / ld)
+                ls = np.linalg.norm(side)
+                if ls < 1e-6:
+                    continue
+                side = side / ls
+                # Orient side strictly into the panel interior so corner/roof
+                # perimeter bars never poke past adjacent glass panes.
+                owner_vs = poly_vs[edge_owner[(a, c)]]
+                others = [co[first[v]] for v in owner_vs if v != a and v != c]
+                if others:
+                    to_in = np.mean(others, axis=0) - pa
+                    if float(np.dot(side, to_in)) < 0:
+                        side = -side
+                shift = n * edge_in_off + side * (edge_w / 2.0 + FRAME_GLASS_GAP)
+                _bar(verts, faces, pa + shift, pc + shift, side, n, edge_w, edge_d)
+            # Evenly spaced mullions across the whole coplanar panel (strictly inside)
             b_pts = np.array([co[first[w]] for ek in boundary for w in ek])
             if len(b_pts) < 3:
                 continue
@@ -2049,6 +2122,7 @@ def _add_glass_frames(coll, root):
                     continue
                 dirs = (u / u_len,)
                 spacing = FRAME_SPACING
+            mull_shift = n * mull_in_off
             for u in dirs:
                 v_ax = np.cross(n, u)
                 s_all = b_pts @ u
@@ -2067,7 +2141,8 @@ def _add_glass_frames(coll, root):
                     pts.sort(key=lambda p: float(p @ v_ax))
                     for p0, p1 in zip(pts[0::2], pts[1::2]):
                         if np.linalg.norm(p1 - p0) > 0.05:
-                            _bar(verts, faces, p0, p1, u, n, *FRAME_MULLION)
+                            _bar(verts, faces, p0 + mull_shift, p1 + mull_shift,
+                                 u, n, mull_w, mull_d)
     ob = _add_object(coll, root, "Window_Frames", verts, faces, mat)
     for p in ob.data.polygons:
         p.use_smooth = False
@@ -3305,13 +3380,13 @@ def setup_render() -> None:
     scene.view_settings.look = "AgX - Medium High Contrast"
     scene.view_settings.exposure = -0.10
     scene.render.film_transparent = False
-    try:
-        scene.eevee.use_raytracing = True
-        scene.eevee.ray_tracing_method = "SCREEN"
-        scene.eevee.use_shadows = True
-        scene.eevee.use_fast_gi = True
-    except AttributeError:
-        pass
+    for attr, val in (
+        ("use_raytracing", False),
+        ("use_shadows", False),
+        ("use_fast_gi", False),
+    ):
+        if hasattr(scene.eevee, attr):
+            setattr(scene.eevee, attr, val)
 
 
 def render_views() -> None:
