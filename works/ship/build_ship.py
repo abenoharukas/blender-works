@@ -221,6 +221,14 @@ TOP_GLASS_TRIM = (
 # forward lower hull protrusion is 21.3 m instead of 31.3 m.
 BOW_SHORTEN = 10.0
 
+# Soften the bow hull shoulder flare: keep the top shoulder at (-128.5, +-22, 14.95)
+# and bow waterline knuckle at (-140.8, +-14.67, -0.05), but move the full-beam
+# waterline shoulder aft from x=-106.5 to x=-78.5 m so the hull widens gradually.
+BOW_FLARE_TOP_X, BOW_FLARE_TOP_Z = -128.50, 14.95
+BOW_FLARE_BOT_X, BOW_FLARE_BOT_Z = -78.50, -0.05
+BOW_FLARE_KNUCKLE_X, BOW_FLARE_KNUCKLE_Y = -140.80, 14.67
+BOW_FLARE_BEAM_Y = 22.00
+
 # Align the lower hull stern transom (z <= 17.95 m) with the upper aft
 # superstructure slope running from top parapet (119.60, 42.45) through the
 # lower sloped glass base (140.60, 22.95), unioned with a vertical trapezoidal
@@ -1567,9 +1575,15 @@ def _clip_tris_x(T, UV, M, x_cut, keep_below):
                     suv.append([poly_u[0], poly_u[k], poly_u[k + 1]])
                     sm.append(m)
         if st:
-            out_T.append(np.array(st, dtype=T.dtype))
-            out_UV.append(np.array(suv, dtype=UV.dtype))
-            out_M.append(np.array(sm, dtype=M.dtype))
+            st_arr = np.array(st, dtype=T.dtype)
+            area = 0.5 * np.linalg.norm(
+                np.cross(st_arr[:, 1] - st_arr[:, 0], st_arr[:, 2] - st_arr[:, 0]), axis=1
+            )
+            ok = area > 1e-4
+            if ok.any():
+                out_T.append(st_arr[ok])
+                out_UV.append(np.array(suv, dtype=UV.dtype)[ok])
+                out_M.append(np.array(sm, dtype=M.dtype)[ok])
     if not out_T:
         return T[:0], UV[:0], M[:0]
     return np.concatenate(out_T), np.concatenate(out_UV), np.concatenate(out_M)
@@ -1716,6 +1730,136 @@ def _shorten_bow(T, UV, M):
     return T, UV, M
 
 
+def _soften_bow_flare(T, UV, M):
+    """Widen the bow lower hull more gradually by moving the full-beam waterline
+    shoulder aft from x=-106.5 to BOW_FLARE_BOT_X (-78.5 m), trimming hull side
+    plates, interior partitions, bottom plates, and bow hull windows that fall
+    forward of the new gentler crease.
+    """
+    cx, cy = SHIP_CENTER
+    dz = BOW_FLARE_TOP_Z - BOW_FLARE_BOT_Z
+    dx_crease = BOW_FLARE_BOT_X - BOW_FLARE_TOP_X  # +50.0 m over 15.0 m
+    k_y = (BOW_FLARE_BEAM_Y - BOW_FLARE_KNUCKLE_Y) / (BOW_FLARE_BOT_X - BOW_FLARE_KNUCKLE_X)
+
+    def x_crease(z):
+        return cx + BOW_FLARE_TOP_X + (dx_crease / dz) * (BOW_FLARE_TOP_Z - z)
+
+    zmax = T[:, :, 2].max(1)
+    xmin = T[:, :, 0].min(1)
+    xmax = T[:, :, 0].max(1)
+    n = np.cross(T[:, 1] - T[:, 0], T[:, 2] - T[:, 0])
+    ln = np.linalg.norm(n, axis=1) + 1e-12
+    nu = n / ln[:, None]
+
+    # 1) Drop old steeper bow flare triangles (Hull_Purple / Hull_White)
+    old_flare = (
+        np.isin(M, (0, 26))
+        & (zmax <= 15.05)
+        & (xmin >= cx - 141.0)
+        & (xmax <= cx - 106.0)
+        & (np.abs(nu[:, 1]) > 0.70)
+        & (np.abs(nu[:, 1]) < 0.98)
+        & (np.abs(nu[:, 2]) > 0.15)
+    )
+
+    # 2) Drop whole hull windows (Glass_Canopy / Glass_Canopy_Back) that fall
+    #    forward of or intersect the new gentler crease (with 0.5 m hull margin).
+    drop_win = np.zeros(len(T), bool)
+    win_idx = np.where(np.isin(M, HULL_WINDOW_MATS) & (zmax <= 15.05) & (xmin < cx + BOW_FLARE_BOT_X + 2.0))[0]
+    if len(win_idx):
+        G = T[win_idx]
+        key = np.round(G.reshape(-1, 3), 3)
+        _, inv = np.unique(key, axis=0, return_inverse=True)
+        inv = inv.reshape(-1, 3)
+        par = list(range(inv.max() + 1))
+
+        def _find(i):
+            while par[i] != i:
+                par[i] = par[par[i]]
+                i = par[i]
+            return i
+
+        for t in inv:
+            r = _find(t[0])
+            for v in t[1:]:
+                par[_find(v)] = r
+        roots = np.array([_find(t[0]) for t in inv])
+        n_dropped_wins = 0
+        for r in np.unique(roots):
+            k = roots == r
+            P = G[k].reshape(-1, 3)
+            if P[:, 0].min() < x_crease(float(P[:, 2].min())) + 1.5:
+                drop_win[win_idx[k]] = True
+                n_dropped_wins += 1
+    else:
+        n_dropped_wins = 0
+
+    # 3) Clip all remaining lower-hull triangles (z <= 15.05) in the flare zone
+    #    against the two new flare half-spaces (|y| <= y_flare(x, z)).
+    #    Inset interior walls/partitions by 0.12 m so their cut edges stay
+    #    strictly behind the outer Hull_Purple bow flare skin (zero bleed-through).
+    drop_mask = old_flare | drop_win
+    to_clip = ~drop_mask & (zmax <= 15.05) & (xmin < cx + BOW_FLARE_BOT_X + 0.5) & ~np.isin(M, HULL_WINDOW_MATS)
+    T_keep = T[~(drop_mask | to_clip)]
+    UV_keep = UV[~(drop_mask | to_clip)]
+    M_keep = M[~(drop_mask | to_clip)]
+
+    Tc, UVc, Mc = T[to_clip], UV[to_clip], M[to_clip]
+    ay_c = np.abs(Tc[:, :, 1] - cy).min(1)
+    is_outer_skin = (zmax[to_clip] <= 0.1) | ((Mc == 26) & (ay_c > 21.5))
+    To, UVo, Mo = Tc[is_outer_skin], UVc[is_outer_skin], Mc[is_outer_skin]
+    Ti, UVi, Mi = Tc[~is_outer_skin], UVc[~is_outer_skin], Mc[~is_outer_skin]
+    for s in (-1.0, 1.0):
+        To, UVo, Mo = _clip_tris_plane(
+            To, UVo, Mo,
+            lambda p, s=s: s * (p[:, 1] - cy) - (BOW_FLARE_BEAM_Y + k_y * (p[:, 0] - x_crease(p[:, 2]))),
+        )
+        Ti, UVi, Mi = _clip_tris_plane(
+            Ti, UVi, Mi,
+            lambda p, s=s: s * (p[:, 1] - cy) - (BOW_FLARE_BEAM_Y - 0.12 + k_y * (p[:, 0] - x_crease(p[:, 2]))),
+        )
+    Tc = np.concatenate([To, Ti])
+    UVc = np.concatenate([UVo, UVi])
+    Mc = np.concatenate([Mo, Mi])
+
+    # 4) Add the new clean bow flare faces (Hull_Purple, outward normal).
+    #    Split port side at the collinear vertex (-138.51, +16.03, 2.75) shared
+    #    with the forward bow cheek so the seam stays watertight.
+    new_t, new_uv, new_m = [], [], []
+
+    def add_tri(a, b, c, want_n):
+        va, vb, vc = (np.array(p, dtype=np.float64) for p in (a, b, c))
+        if float(np.cross(vb - va, vc - va) @ np.array(want_n)) < 0:
+            vb, vc = vc, vb
+        new_t.append([va, vb, vc])
+        new_uv.append(np.zeros((3, 2)))
+        new_m.append(26)
+
+    for s in (-1, 1):
+        A = (cx + BOW_FLARE_KNUCKLE_X, cy + s * BOW_FLARE_KNUCKLE_Y, BOW_FLARE_BOT_Z)
+        B = (cx + BOW_FLARE_TOP_X, cy + s * BOW_FLARE_BEAM_Y, BOW_FLARE_TOP_Z)
+        C = (cx + BOW_FLARE_BOT_X, cy + s * BOW_FLARE_BEAM_Y, BOW_FLARE_BOT_Z)
+        want = (-0.11, s * 0.93, -0.36)
+        if s == 1:
+            t_mid = (2.75 - BOW_FLARE_BOT_Z) / dz
+            P_mid = (
+                A[0] + t_mid * (B[0] - A[0]),
+                A[1] + t_mid * (B[1] - A[1]),
+                2.75,
+            )
+            add_tri(A, P_mid, C, want)
+            add_tri(P_mid, B, C, want)
+        else:
+            add_tri(A, B, C, want)
+
+    T = np.concatenate([T_keep, Tc, np.array(new_t, dtype=T.dtype)])
+    UV = np.concatenate([UV_keep, UVc, np.array(new_uv, dtype=UV.dtype)])
+    M = np.concatenate([M_keep, Mc, np.array(new_m, dtype=M.dtype)])
+    print(f"[ship] bow flare softened to x={BOW_FLARE_BOT_X:.1f} m: {int(old_flare.sum())} old flare tris "
+          f"replaced, {n_dropped_wins} bow hull windows removed, {int(to_clip.sum())} -> {len(Tc)} tris clipped")
+    return T, UV, M
+
+
 def _clip_tris_plane(T, UV, M, dist_fn):
     """Clip triangles to the half-space dist_fn(pts) <= 0."""
     if len(T) == 0:
@@ -1744,9 +1888,15 @@ def _clip_tris_plane(T, UV, M, dist_fn):
                 suv.append([poly_u[0], poly_u[j], poly_u[j + 1]])
                 sm.append(mat)
         if st:
-            out_T.append(np.array(st, dtype=T.dtype))
-            out_UV.append(np.array(suv, dtype=UV.dtype))
-            out_M.append(np.array(sm, dtype=M.dtype))
+            st_arr = np.array(st, dtype=T.dtype)
+            area = 0.5 * np.linalg.norm(
+                np.cross(st_arr[:, 1] - st_arr[:, 0], st_arr[:, 2] - st_arr[:, 0]), axis=1
+            )
+            ok = area > 1e-4
+            if ok.any():
+                out_T.append(st_arr[ok])
+                out_UV.append(np.array(suv, dtype=UV.dtype)[ok])
+                out_M.append(np.array(sm, dtype=M.dtype)[ok])
     return np.concatenate(out_T), np.concatenate(out_UV), np.concatenate(out_M)
 
 
@@ -1899,6 +2049,7 @@ def build_ship() -> dict:
     T, UV, M = _lower_midship_pool(T, UV, M)
     T, UV, M = _trim_top_glass_houses(T, UV, M)
     T, UV, M = _shorten_bow(T, UV, M)
+    T, UV, M = _soften_bow_flare(T, UV, M)
     T, UV, M = _align_stern_hull(T, UV, M)
     T, UV, M = _hull_porthole_band(T, UV, M)
     T, UV, M = _fix_asymmetric_glass(T, UV, M)
