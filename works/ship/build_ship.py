@@ -33,6 +33,7 @@ import bpy
 import numpy as np
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
+from mathutils.kdtree import KDTree
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -198,6 +199,23 @@ DROP_STOREY_H = DROP_STOREY_Z1 - DROP_STOREY_Z0
 # (z 29.95-36.95 m) by 3 m so the pool rests directly on the 26.95 m glass bay.
 MIDSHIP_X0, MIDSHIP_X1 = -16.50, 37.50
 MIDSHIP_POOL_Z1 = 37.00
+
+# Full-height vertical core shafts matching the two top-deck white core boxes
+# (forward mast core and aft funnel core), running from keel to top deck.
+CORE_SHAFTS = (
+    (-39.18, -18.36, -10.00, 10.00),   # forward core under twin masts
+    (37.51,   64.37, -10.00, 10.00),   # aft core under red funnel
+)
+CORE_SHAFT_Z0, CORE_SHAFT_Z1 = 0.05, 40.95
+
+# Top-deck glass houses: trim each 42x20 m twin-X house in half to 21x20 m,
+# keeping the bay closer to its core shaft and sliding the outer white end cap
+# inward by one bay (20.98 m) to close the trimmed end.
+TOP_GLASS_TRIM = (
+    # (span_x0, span_x1, drop_x0, drop_x1, shift_outer_x)
+    (-95.10, -45.00, -91.00, -70.02, +20.98),   # forward: drop bow half
+    ( 64.30, 114.40,  89.35, 110.33, -20.98),   # aft: drop stern half
+)
 
 # Balcony cabins (storeys 26.95-35.95 m after removing one 3 m storey):
 # the SKP back wall of every balcony is one opaque sheet at |y|=20.
@@ -500,15 +518,16 @@ def _drop_glass_backing(T, UV, M):
     a = np.linalg.norm(n, axis=1) / 2
     n /= 2 * a[:, None] + 1e-12
     glass = np.array([is_glass(MATS[m][0]) if m in MATS else False for m in M])
-    gk = glass & (np.abs(n[:, 1]) > 0.9) & (a > 0.01)
+    gk = glass & (np.abs(n[:, 2]) < 0.2) & (a > 0.01)
     G = T[gk].reshape(-1, 3)
     bvh = BVHTree.FromPolygons([Vector(v) for v in G],
                                [(i, i + 1, i + 2) for i in range(0, len(G), 3)])
-    cand = np.where(~glass & (np.abs(n[:, 1]) > 0.99) & (a > 0.05))[0]
-    dirs = (Vector((0, 1, 0)), Vector((0, -1, 0)))
+    cand = np.where(~glass & (np.abs(n[:, 2]) < 0.1) & (a > 0.05))[0]
     drop = np.zeros(len(T), bool)
     for i in cand:
         t = T[i]
+        ni = Vector(n[i])
+        dirs = (ni, -ni)
         c = t.mean(0)
         pts = [c] + [0.8 * t[j] + 0.1 * t[(j + 1) % 3] + 0.1 * t[(j + 2) % 3]
                      for j in range(3)]
@@ -811,6 +830,61 @@ def _hull_porthole_band(T, UV, M):
     return T, UV, M
 
 
+def _fix_asymmetric_glass(T, UV, M):
+    """Repair two asymmetric SketchUp glass glitches before coplanar separation.
+
+    1) Bow outer starboard chamfer (y < 0, x < -128): SketchUp let Glass_Frosted
+       bleed down into z 19.45-22.45 (overlapping Window_Glass) with a folded
+       inverted-winding triangle; mirror the clean port parapet (z 22.45-23.95).
+    2) Stern port wall at y = +22 (x 37.5-149, z 18-27): SketchUp painted the
+       white wall behind the lifeboats/windows as Glass_Ribbed (unlike starboard
+       Superstructure_White); retag to Superstructure_White so glass backing is
+       dropped cleanly and no stray diagonal bars are framed on the stern side.
+    """
+    cx, cy = SHIP_CENTER
+    xc = T[:, :, 0].mean(1) - cx
+    yc = T[:, :, 1].mean(1) - cy
+    zmin = T[:, :, 2].min(1)
+    zmax = T[:, :, 2].max(1)
+    n = np.cross(T[:, 1] - T[:, 0], T[:, 2] - T[:, 0])
+    ln = np.linalg.norm(n, axis=1) + 1e-12
+    vert = np.abs(n[:, 2]) / ln < 0.2
+
+    # 1) Mirror clean port bow outer Glass_Frosted parapet to starboard
+    port_chamfer = (M == 16) & (xc < -128.0) & (yc > 13.0) & (zmin >= 22.3) & (zmax <= 24.1)
+    stbd_chamfer = (M == 16) & (xc < -128.0) & (yc < -13.0) & (zmin >= 19.3) & (zmax <= 24.1)
+    replaced = 0
+    if port_chamfer.any() and stbd_chamfer.any():
+        y_sym = 0.5 * (float(T[port_chamfer, :, 1].max()) + float(T[stbd_chamfer, :, 1].min()))
+        T_mir = T[port_chamfer].copy()
+        T_mir[:, :, 1] = 2.0 * y_sym - T_mir[:, :, 1]
+        T_mir = T_mir[:, ::-1, :]
+        UV_mir = UV[port_chamfer][:, ::-1, :].copy()
+        M_mir = M[port_chamfer].copy()
+        keep = ~stbd_chamfer
+        T = np.concatenate([T[keep], T_mir])
+        UV = np.concatenate([UV[keep], UV_mir])
+        M = np.concatenate([M[keep], M_mir])
+        replaced = int(stbd_chamfer.sum())
+        xc = T[:, :, 0].mean(1) - cx
+        yc = T[:, :, 1].mean(1) - cy
+        zmin = T[:, :, 2].min(1)
+        zmax = T[:, :, 2].max(1)
+        n = np.cross(T[:, 1] - T[:, 0], T[:, 2] - T[:, 0])
+        ln = np.linalg.norm(n, axis=1) + 1e-12
+        vert = np.abs(n[:, 2]) / ln < 0.2
+
+    # 2) Retag mispainted stern port Glass_Ribbed wall at y ~ +22 to white wall
+    stern_ribbed = ((M == 17) & vert & (xc >= 37.4) & (xc <= 150.0)
+                    & (yc >= 21.5) & (yc <= 22.5)
+                    & (zmin >= 17.8) & (zmax <= 27.2))
+    M = M.copy()
+    M[stern_ribbed] = HULL_FROM_GLASS
+    print(f"[ship] asymmetric glass fix: {replaced} bow frosted tris replaced, "
+          f"{int(stern_ribbed.sum())} stern ribbed tris -> hull")
+    return T, UV, M
+
+
 def _fix_coplanar(T, UV, M, step=0.03):
     """Separate coplanar material layers so EEVEE/Cycles stop z-fighting.
 
@@ -827,11 +901,15 @@ def _fix_coplanar(T, UV, M, step=0.03):
     T, UV, M = T[keep], UV[keep], M[keep]
     n = n[keep] / ln[keep, None]
     area = 0.5 * ln[keep]
-    # canonical (unoriented) plane: flip so the dominant component is +
-    dom = np.argmax(np.abs(n), axis=1)
-    sign = np.sign(n[np.arange(len(n)), dom])
+    # canonical (unoriented) plane: flip so the first significant component is +
+    # (deterministic on 45-degree slopes where |nx| == |nz|)
+    sign = np.where(np.abs(n[:, 0]) > 1e-2, np.sign(n[:, 0]),
+           np.where(np.abs(n[:, 1]) > 1e-2, np.sign(n[:, 1]),
+                    np.sign(n[:, 2])))
+    sign = np.where(sign == 0, 1.0, sign)
     cn = n * sign[:, None]
-    d = (cn * T[:, 0]).sum(1)
+    origin = np.array([SHIP_CENTER[0], SHIP_CENTER[1], SHIP_WATERLINE])
+    d = (cn * (T[:, 0] - origin)).sum(1)
     key = np.concatenate([np.round(cn, 2), np.round(d[:, None] * 20)], 1)
     uniq, inv = np.unique(key, axis=0, return_inverse=True)
     offsets = np.zeros(len(T))
@@ -1010,6 +1088,13 @@ def _add_decks(coll, root):
     pool = T[names == "Pool_Water"]
     pool_z = (pool[:, :, 2].min(), pool[:, :, 2].max()) if len(pool) else None
     pool_cells = _raster_tris(pool, x0, y0, nx, ny) if len(pool) else None
+    core_cells = np.zeros((ny, nx), bool)
+    for cx0, cx1, cy0, cy1 in CORE_SHAFTS:
+        ix0 = max(0, int(np.floor((cx0 - x0) / DECK_CELL)))
+        ix1 = min(nx, int(np.ceil((cx1 - x0) / DECK_CELL)))
+        iy0 = max(0, int(np.floor((cy0 - y0) / DECK_CELL)))
+        iy1 = min(ny, int(np.ceil((cy1 - y0) / DECK_CELL)))
+        core_cells[iy0:iy1, ix0:ix1] = True
 
     verts, faces, total = [], [], 0
     rooms = {}
@@ -1060,6 +1145,9 @@ def _add_decks(coll, root):
         if pool_cells is not None and pool_z[0] - 0.5 < level < pool_z[1] + 3.0:
             deck &= ~_dilate(pool_cells, 1)
             room &= ~_dilate(pool_cells, 1)
+        if level < CORE_SHAFT_Z1 - 0.05:
+            deck &= ~core_cells
+            room &= ~core_cells
         rooms[level] = room
         # morphological opening drops sub-metre speckles left in balcony bays
         deck &= _dilate(~_dilate(~deck, DECK_SPECKLE), DECK_SPECKLE)
@@ -1240,8 +1328,10 @@ def _bar(verts, faces, p, q, side, normal, width, depth):
 
 
 def _add_glass_frames(coll, root):
-    """Frame every glazed surface: a bar round each pane outline plus
-    mullions every FRAME_SPACING, so the panes read as divided glazing."""
+    """Frame every glazed surface: group coplanar adjacent triangles into
+    panels, place a bar round each panel's outline (including crease seams
+    between curved facets), and subdivide each panel into evenly spaced bays.
+    """
     mat = bpy.data.materials.new("Window_Frame")
     mat.use_nodes = True
     b = mat.node_tree.nodes["Principled BSDF"]
@@ -1256,55 +1346,136 @@ def _add_glass_frames(coll, root):
             continue
         me = ob.data
         co = np.array([v.co[:] for v in me.vertices])
-        key = np.round(co, 3)
-        _, weld = np.unique(key, axis=0, return_inverse=True)
-        weld = weld.ravel()
-        edge_count = {}
-        for poly in me.polygons:
-            vs = [weld[i] for i in poly.vertices]
-            for a, c in zip(vs, vs[1:] + vs[:1]):
-                k = (min(a, c), max(a, c))
-                edge_count[k] = edge_count.get(k, 0) + 1
+        if len(co) == 0:
+            continue
+        # Weld vertices within 1 cm via KDTree (avoids grid-boundary splits and
+        # collapses 1 mm SketchUp sliver triangles along panel diagonals).
+        n_v = len(co)
+        kd = KDTree(n_v)
+        for i, p in enumerate(co):
+            kd.insert(p, i)
+        kd.balance()
+        parent = list(range(n_v))
+
+        def _find(x):
+            while parent[x] != x:
+                parent[x] = parent[parent[x]]
+                x = parent[x]
+            return x
+
+        for i, p in enumerate(co):
+            ri = _find(i)
+            for _, j, _ in kd.find_range(p, 0.01):
+                rj = _find(j)
+                if ri != rj:
+                    if ri < rj:
+                        parent[rj] = ri
+                    else:
+                        parent[ri] = rj
+                        ri = rj
+        weld = np.array([_find(i) for i in range(n_v)], dtype=np.int32)
         first = {}
         for i, w in enumerate(weld):
-            first.setdefault(w, i)
-        for poly in me.polygons:
-            if poly.area < 1.0:
-                # circular portholes are a fan of tiny tris; do not mullion them
+            first.setdefault(int(w), i)
+        # Keep all non-degenerate triangles during panel grouping so narrow
+        # sliver triangles bridge coplanar panels instead of splitting them;
+        # circular porthole fans (all tris < PORTHOLE_DISK_AREA) are filtered
+        # out per connected component below.
+        valid = []
+        edge_polys = {}
+        poly_vs = {}
+        poly_n = {}
+        for i, poly in enumerate(me.polygons):
+            if poly.area < 1e-6:
                 continue
-            n = np.array(poly.normal[:])
-            vs = [weld[i] for i in poly.vertices]
-            P = [co[first[w]] for w in vs]
-            # outline bars on edges no other pane shares
-            for (a, c), pa, pc in zip(zip(vs, vs[1:] + vs[:1]), P, P[1:] + P[:1]):
-                if edge_count[(min(a, c), max(a, c))] != 1:
+            vs = [int(weld[v]) for v in poly.vertices]
+            if len(set(vs)) < 3:
+                continue
+            valid.append(i)
+            poly_vs[i] = vs
+            poly_n[i] = np.array(poly.normal[:])
+            for a, c in zip(vs, vs[1:] + vs[:1]):
+                edge_polys.setdefault((min(a, c), max(a, c)), []).append(i)
+        visited = set()
+        drawn_edges = set()
+        for start in valid:
+            if start in visited:
+                continue
+            comp = []
+            stack = [start]
+            visited.add(start)
+            while stack:
+                cur = stack.pop()
+                comp.append(cur)
+                vs = poly_vs[cur]
+                nc = poly_n[cur]
+                for a, c in zip(vs, vs[1:] + vs[:1]):
+                    for nb in edge_polys[(min(a, c), max(a, c))]:
+                        if nb not in visited and abs(float(nc @ poly_n[nb])) > 0.995:
+                            visited.add(nb)
+                            stack.append(nb)
+            if max(me.polygons[i].area for i in comp) < PORTHOLE_DISK_AREA:
+                continue
+            if sum(me.polygons[i].area for i in comp) < 1.0:
+                continue
+            # Panel normal (area-weighted, aligned to largest triangle)
+            ref_n = poly_n[max(comp, key=lambda i: me.polygons[i].area)]
+            n = sum((poly_n[i] if float(poly_n[i] @ ref_n) >= 0 else -poly_n[i])
+                    * me.polygons[i].area for i in comp)
+            ln = np.linalg.norm(n)
+            if ln < 1e-6:
+                continue
+            n = n / ln
+            comp_edges = {}
+            for i in comp:
+                vs = poly_vs[i]
+                for a, c in zip(vs, vs[1:] + vs[:1]):
+                    ek = (min(a, c), max(a, c))
+                    comp_edges[ek] = comp_edges.get(ek, 0) + 1
+            boundary = [ek for ek, cnt in comp_edges.items() if cnt == 1]
+            for a, c in boundary:
+                if (a, c) in drawn_edges:
                     continue
+                drawn_edges.add((a, c))
+                pa, pc = co[first[a]], co[first[c]]
                 d = pc - pa
                 if np.linalg.norm(d) < 0.05:
                     continue
                 side = np.cross(n, d / np.linalg.norm(d))
                 _bar(verts, faces, pa, pc, side, n, *FRAME_EDGE)
-            # mullions: cut the pane by planes s = k * spacing
+            # Evenly spaced mullions across the whole coplanar panel
+            b_pts = np.array([co[first[w]] for ek in boundary for w in ek])
+            if len(b_pts) < 3:
+                continue
             if abs(n[2]) > 0.9:
                 dirs = (np.array((1.0, 0, 0)), np.array((0, 1.0, 0)))
                 spacing = FRAME_SPACING * 2
             else:
                 u = np.cross(up, n)
-                dirs = (u / np.linalg.norm(u),)
+                u_len = np.linalg.norm(u)
+                if u_len < 1e-6:
+                    continue
+                dirs = (u / u_len,)
                 spacing = FRAME_SPACING
             for u in dirs:
-                s = np.array([p @ u for p in P])
-                for k in range(int(np.ceil(s.min() / spacing + 1e-6)),
-                               int(np.floor(s.max() / spacing - 1e-6)) + 1):
-                    sv = k * spacing
+                v_ax = np.cross(n, u)
+                s_all = b_pts @ u
+                smin, smax = float(s_all.min()), float(s_all.max())
+                span = smax - smin
+                n_div = max(1, int(round(span / spacing)))
+                for k in range(1, n_div):
+                    sv = smin + (k / n_div) * span
                     pts = []
-                    for i in range(len(P)):
-                        j = (i + 1) % len(P)
-                        if (s[i] - sv) * (s[j] - sv) < 0:
-                            f = (sv - s[i]) / (s[j] - s[i])
-                            pts.append(P[i] + f * (P[j] - P[i]))
-                    if len(pts) == 2 and np.linalg.norm(pts[1] - pts[0]) > 0.05:
-                        _bar(verts, faces, pts[0], pts[1], u, n, *FRAME_MULLION)
+                    for a, c in boundary:
+                        pa, pc = co[first[a]], co[first[c]]
+                        sa, sc = float(pa @ u), float(pc @ u)
+                        if (sa - sv) * (sc - sv) < 0:
+                            f = (sv - sa) / (sc - sa)
+                            pts.append(pa + f * (pc - pa))
+                    pts.sort(key=lambda p: float(p @ v_ax))
+                    for p0, p1 in zip(pts[0::2], pts[1::2]):
+                        if np.linalg.norm(p1 - p0) > 0.05:
+                            _bar(verts, faces, p0, p1, u, n, *FRAME_MULLION)
     ob = _add_object(coll, root, "Window_Frames", verts, faces, mat)
     for p in ob.data.polygons:
         p.use_smooth = False
@@ -1423,16 +1594,101 @@ def _lower_midship_pool(T, UV, M):
                  & (ay < 21.5) & ((xmax <= x0 + 6.5) | (xmin >= x1 - 6.5)))
     T_copy, UV_copy, M_copy = T[end_tower].copy(), UV[end_tower], M[end_tower]
 
+    # 3) Fill the 3.5 m vertical gap (z 32.95..36.45) opened under the two
+    #    protruding curved glass bays (z 36.38..40.45) by duplicating their
+    #    vertical Window_Glass (mat 11) panels down onto the lowered pool roof.
+    bay_glass = (in_mid & (M == 11) & vert
+                 & (zmin >= 36.20) & (zmax <= 40.60))
+    T_bay = T[bay_glass].copy()
+    UV_bay = UV[bay_glass].copy()
+    M_bay = M[bay_glass].copy()
+    if len(T_bay):
+        z_floor = 32.95
+        seam_z = {}
+        for v in T_bay.reshape(-1, 3):
+            if v[2] < 38.0:
+                k = (round(float(v[0]), 2), round(float(v[1]), 2))
+                seam_z[k] = min(seam_z.get(k, float(v[2])), float(v[2]))
+        for i in range(len(T_bay)):
+            for j in range(3):
+                v = T_bay[i, j]
+                if v[2] < 38.0:
+                    T_bay[i, j, 2] = z_floor
+                else:
+                    k = (round(float(v[0]), 2), round(float(v[1]), 2))
+                    T_bay[i, j, 2] = seam_z.get(k, 36.453)
+
     T[pool_atrium, :, 2] -= DROP_STOREY_H
-    if len(T_copy):
-        T = np.concatenate([T, T_copy])
-        UV = np.concatenate([UV, UV_copy])
-        M = np.concatenate([M, M_copy])
+    extra_T = [T] + ([T_copy] if len(T_copy) else []) + ([T_bay] if len(T_bay) else [])
+    extra_UV = [UV] + ([UV_copy] if len(UV_copy) else []) + ([UV_bay] if len(UV_bay) else [])
+    extra_M = [M] + ([M_copy] if len(M_copy) else []) + ([M_bay] if len(M_bay) else [])
+    T = np.concatenate(extra_T)
+    UV = np.concatenate(extra_UV)
+    M = np.concatenate(extra_M)
     print(f"[ship] midship cutout [{MIDSHIP_X0:.1f}, {MIDSHIP_X1:.1f}]: "
           f"{int(clip_mask.sum())} cabin tris clipped, "
           f"{int(pool_atrium.sum())} pool-atrium tris lowered -{DROP_STOREY_H:.2f} m "
-          f"({len(T_copy)} end-tower wall tris preserved)")
+          f"({len(T_copy)} end-tower wall tris preserved, "
+          f"{len(T_bay)} curved-bay glass tris added)")
     return T, UV, M
+
+
+def _trim_top_glass_houses(T, UV, M):
+    """Shorten both top-deck glass houses by half (keeping the bay adjacent
+    to each core shaft) and slide each outer white end cap inward to close it.
+    """
+    zmin = T[:, :, 2].min(1)
+    zmax = T[:, :, 2].max(1)
+    xmin = T[:, :, 0].min(1)
+    xmax = T[:, :, 0].max(1)
+    ay = np.abs(T[:, :, 1] - SHIP_CENTER[1]).max(1)
+    top_gh = (zmin >= 40.90) & (zmax <= 45.50) & (zmax > 41.00) & (ay <= 10.2)
+    removed = 0
+    for sx0, sx1, dx0, dx1, shift_x in TOP_GLASS_TRIM:
+        xa = sx0 + SHIP_CENTER[0]
+        xb = sx1 + SHIP_CENTER[0]
+        da = dx0 + SHIP_CENTER[0]
+        db = dx1 + SHIP_CENTER[0]
+        sel = top_gh & (xmin >= xa) & (xmax <= xb)
+        if not sel.any():
+            continue
+        T_rest, UV_rest, M_rest = T[~sel], UV[~sel], M[~sel]
+        Tl, UVl, Ml = _clip_tris_x(T[sel], UV[sel], M[sel], da, True)
+        Tr, UVr, Mr = _clip_tris_x(T[sel], UV[sel], M[sel], db, False)
+        if shift_x > 0 and len(Tl):
+            Tl = Tl.copy()
+            Tl[:, :, 0] += shift_x
+        elif shift_x < 0 and len(Tr):
+            Tr = Tr.copy()
+            Tr[:, :, 0] += shift_x
+        removed += int(sel.sum()) - len(Tl) - len(Tr)
+        T = np.concatenate([T_rest, Tl, Tr])
+        UV = np.concatenate([UV_rest, UVl, UVr])
+        M = np.concatenate([M_rest, Ml, Mr])
+        zmin = T[:, :, 2].min(1)
+        zmax = T[:, :, 2].max(1)
+        xmin = T[:, :, 0].min(1)
+        xmax = T[:, :, 0].max(1)
+        ay = np.abs(T[:, :, 1] - SHIP_CENTER[1]).max(1)
+        top_gh = (zmin >= 40.90) & (zmax <= 45.50) & (zmax > 41.00) & (ay <= 10.2)
+    print(f"[ship] top glass houses trimmed to 20x20 m: {removed} net tris removed")
+    return T, UV, M
+
+
+def _add_core_shafts(coll, root):
+    """Add full-height structural core shafts under the two top-deck white
+    core boxes (forward mast core and aft funnel core), running continuously
+    from keel to top deck.
+    """
+    verts, faces = [], []
+    for x0, x1, y0, y1 in CORE_SHAFTS:
+        _box(verts, faces, x0, x1, y0, y1, CORE_SHAFT_Z0, CORE_SHAFT_Z1)
+    ob = _add_object(coll, root, "Ship_Core_Shafts", verts, faces,
+                     bpy.data.materials["Superstructure_White"])
+    for p in ob.data.polygons:
+        p.use_smooth = False
+    print(f"[ship] core shafts: {len(CORE_SHAFTS)} full-height shafts "
+          f"(z {CORE_SHAFT_Z0:.2f}-{CORE_SHAFT_Z1:.2f} m)")
 
 
 def build_ship() -> dict:
@@ -1440,7 +1696,9 @@ def build_ship() -> dict:
     T, UV, M = _mirror_arc_bay(T, UV, M)
     T, UV, M = _remove_cabin_storey(T, UV, M)
     T, UV, M = _lower_midship_pool(T, UV, M)
+    T, UV, M = _trim_top_glass_houses(T, UV, M)
     T, UV, M = _hull_porthole_band(T, UV, M)
+    T, UV, M = _fix_asymmetric_glass(T, UV, M)
     T, UV, M = _fix_coplanar(T, UV, M)
     T = T - np.array(
         [SHIP_CENTER[0], SHIP_CENTER[1], SHIP_WATERLINE], dtype=np.float64
@@ -1495,6 +1753,7 @@ def build_ship() -> dict:
 
     _add_cabin_fronts(coll, root, cabins)
     hull_rooms = _add_hull_cabins(coll, root, hull_plates, hull_windows)
+    _add_core_shafts(coll, root)
     rooms = _add_decks(coll, root)
     _add_porthole_storey(coll, root)
     _add_glass_frames(coll, root)
