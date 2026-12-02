@@ -113,8 +113,20 @@ FRAME_SPACING = 1.5      # mullion module along the pane
 FRAME_EDGE = (0.12, 0.14)   # boundary frame width, depth
 FRAME_MULLION = (0.08, 0.10)  # thinner depth than edges: no coplanar joints
 FRAME_END_GAP = 0.015    # bar ends pulled in off the surfaces panes meet
-FRAMED_GLASS = ("Window_Glass", "Glass_Frosted", "Glass_Ribbed",
-                "Glass_Ribbed_Back")
+FRAMED_GLASS = ("Window_Glass", "Glass_Ribbed", "Glass_Ribbed_Back")
+
+# 50 m superyacht-style railings replacing the SKP frosted-glass parapets:
+# lower half solid white painted-metal bulwark (0.75 m) + upper half open white
+# stanchion guardrail with two intermediate horizontal bars (total 1.50 m).
+RAILING_BULWARK_H = 0.70     # solid white metal lower wall
+RAILING_CAP_H = 0.05         # slightly wider cap moulding (top at +0.75 m)
+RAILING_BULWARK_W = 0.18
+RAILING_CAP_W = 0.22
+RAILING_TOP_W, RAILING_TOP_H = 0.08, 0.06
+RAILING_BAR_W, RAILING_BAR_H = 0.035, 0.035
+RAILING_BAR_ZS = (0.98, 1.21)  # two horizontal guard rails in upper 0.75 m
+RAILING_POST_W = 0.06
+RAILING_POST_SPACING = 1.50
 # SKP paints the whole porthole storey as Window_Glass / Frosted / Ribbed.
 # Only the ~1.8 m circular ports are glass; the rest of that storey is hull.
 PORTHOLE_Z0, PORTHOLE_Z1 = 17.5, 22.5
@@ -1362,6 +1374,225 @@ def _bar(verts, faces, p, q, side, normal, width, depth):
               (b + 2, b + 6, b + 7, b + 3), (b + 3, b + 7, b + 4, b)]
 
 
+def _extract_railings(T, UV, M):
+    """Extract ordered 2D polylines from all Glass_Frosted (mat 16) railing
+    bands before _fix_coplanar shifts them, and drop mat 16 so the glass
+    parapets are replaced by superyacht half-bulwark + stanchion railings.
+    """
+    sel = M == 16
+    if not sel.any():
+        return T, UV, M, []
+    cx, cy = SHIP_CENTER
+    segs_by_z = {}
+    for tri in T[sel]:
+        z0, z1 = float(tri[:, 2].min()), float(tri[:, 2].max())
+        if z1 - z0 < 1.0:
+            continue
+        zk = (round(z0, 2), round(z1, 2))
+        for j in range(3):
+            a, b = tri[j], tri[(j + 1) % 3]
+            if abs(a[2] - z1) < 0.05 and abs(b[2] - z1) < 0.05:
+                if math.hypot(b[0] - a[0], b[1] - a[1]) > 0.1:
+                    pa = (round(float(a[0] - cx), 2), round(float(a[1] - cy), 2))
+                    pb = (round(float(b[0] - cx), 2), round(float(b[1] - cy), 2))
+                    if pa != pb:
+                        segs_by_z.setdefault(zk, set()).add((min(pa, pb), max(pa, pb)))
+
+    chains = []
+    for (z0, z1), edges in sorted(segs_by_z.items()):
+        adj = {}
+        for a, b in edges:
+            adj.setdefault(a, []).append(b)
+            adj.setdefault(b, []).append(a)
+        used = set()
+
+        def ek(u, v):
+            return (min(u, v), max(u, v))
+
+        # Start open polylines from degree != 2 endpoints first, then closed loops
+        starts = [v for v in sorted(adj) if len(adj[v]) != 2] + sorted(adj)
+        for start in starts:
+            for nxt in sorted(adj[start]):
+                if ek(start, nxt) in used:
+                    continue
+                pts = [start, nxt]
+                used.add(ek(start, nxt))
+                cur = nxt
+                while True:
+                    cands = [v for v in sorted(adj[cur]) if ek(cur, v) not in used]
+                    if not cands:
+                        break
+                    # Follow the straightest continuation if a vertex has >2 edges
+                    dx, dy = cur[0] - pts[-2][0], cur[1] - pts[-2][1]
+                    L = math.hypot(dx, dy) + 1e-12
+                    best = max(
+                        cands,
+                        key=lambda v: ((v[0] - cur[0]) * dx + (v[1] - cur[1]) * dy)
+                                      / (math.hypot(v[0] - cur[0], v[1] - cur[1]) * L + 1e-12),
+                    )
+                    used.add(ek(cur, best))
+                    if best == start:
+                        chains.append((z0, z1, pts, True))
+                        pts = None
+                        break
+                    pts.append(best)
+                    cur = best
+                if pts is not None:
+                    chains.append((z0, z1, pts, False))
+    keep = ~sel
+    print(f"[ship] railings extracted: {len(chains)} chains "
+          f"({sum(len(c[2]) for c in chains)} corners), {int(sel.sum())} frosted glass tris removed")
+    return T[keep], UV[keep], M[keep], chains
+
+
+def _add_miter_band(verts, faces, pts, closed, width, z0, z1):
+    """Extrude a rectangular band (width, z0..z1) along a 2D polyline with
+    clean mitered corners."""
+    n = len(pts)
+    if n < 2:
+        return
+    P = [np.array((p[0], p[1]), dtype=np.float64) for p in pts]
+    miters = []
+    for i in range(n):
+        has_prev = closed or i > 0
+        has_next = closed or i < n - 1
+        n_in = n_out = None
+        if has_prev:
+            d = P[i] - P[(i - 1) % n]
+            L = float(np.linalg.norm(d))
+            if L > 1e-9:
+                n_in = np.array((-d[1] / L, d[0] / L))
+        if has_next:
+            d = P[(i + 1) % n] - P[i]
+            L = float(np.linalg.norm(d))
+            if L > 1e-9:
+                n_out = np.array((-d[1] / L, d[0] / L))
+        if n_in is not None and n_out is not None:
+            bis = n_in + n_out
+            denom = float(bis @ n_in)
+            if abs(denom) > 0.35:
+                m = bis / denom
+            else:
+                m = n_out
+            ml = float(np.linalg.norm(m))
+            if ml > 1.8:
+                m = m * (1.8 / ml)
+        else:
+            m = n_out if n_out is not None else n_in
+        miters.append(m * (width / 2.0))
+
+    base = len(verts)
+    for p, m in zip(P, miters):
+        pL, pR = p - m, p + m
+        verts += [
+            (float(pL[0]), float(pL[1]), z0),
+            (float(pR[0]), float(pR[1]), z0),
+            (float(pR[0]), float(pR[1]), z1),
+            (float(pL[0]), float(pL[1]), z1),
+        ]
+    n_seg = n if closed else n - 1
+    for i in range(n_seg):
+        a = base + 4 * i
+        b = base + 4 * ((i + 1) % n)
+        faces += [
+            (a, a + 1, b + 1, b),
+            (a + 1, a + 2, b + 2, b + 1),
+            (a + 2, a + 3, b + 3, b + 2),
+            (a + 3, a, b, b + 3),
+        ]
+    if not closed:
+        e = base + 4 * (n - 1)
+        faces += [(base, base + 3, base + 2, base + 1),
+                  (e, e + 1, e + 2, e + 3)]
+
+
+def _add_yacht_railings(coll, root, chains):
+    """Build 50 m superyacht-style railings: lower 0.75 m solid white metal
+    bulwark with cap moulding + upper 0.75 m open white stanchion posts, top
+    handrail, and two intermediate horizontal guard rails."""
+    if not chains:
+        return
+    bulwark_mat = bpy.data.materials.new("Yacht_Bulwark_White")
+    bulwark_mat.use_nodes = True
+    bb = bulwark_mat.node_tree.nodes["Principled BSDF"]
+    bb.inputs["Base Color"].default_value = (0.94, 0.95, 0.96, 1.0)
+    bb.inputs["Metallic"].default_value = 0.15
+    bb.inputs["Roughness"].default_value = 0.22
+    bb.inputs["Coat Weight"].default_value = 0.30
+    bb.inputs["Coat Roughness"].default_value = 0.10
+
+    rail_mat = bpy.data.materials.new("Yacht_Railing_White")
+    rail_mat.use_nodes = True
+    rb = rail_mat.node_tree.nodes["Principled BSDF"]
+    rb.inputs["Base Color"].default_value = (0.96, 0.97, 0.98, 1.0)
+    rb.inputs["Metallic"].default_value = 0.35
+    rb.inputs["Roughness"].default_value = 0.18
+    rb.inputs["Coat Weight"].default_value = 0.30
+    rb.inputs["Coat Roughness"].default_value = 0.08
+
+    b_verts, b_faces = [], []
+    r_verts, r_faces = [], []
+    n_posts = 0
+
+    for z0, z1, pts, closed in chains:
+        z_bul = z0 + RAILING_BULWARK_H
+        z_cap = z_bul + RAILING_CAP_H
+        z_top1 = z1
+        z_top0 = z1 - RAILING_TOP_H
+
+        # Lower solid white painted-metal bulwark + cap moulding (0.00..0.75 m)
+        _add_miter_band(b_verts, b_faces, pts, closed, RAILING_BULWARK_W, z0, z_bul)
+        _add_miter_band(b_verts, b_faces, pts, closed, RAILING_CAP_W, z_bul, z_cap)
+
+        # Upper open yacht guardrail: top handrail + 2 horizontal bars
+        _add_miter_band(r_verts, r_faces, pts, closed, RAILING_TOP_W, z_top0, z_top1)
+        for zb in RAILING_BAR_ZS:
+            _add_miter_band(r_verts, r_faces, pts, closed,
+                            RAILING_BAR_W, z0 + zb, z0 + zb + RAILING_BAR_H)
+
+        # Vertical white stanchion posts from bulwark cap up to handrail underside
+        n = len(pts)
+        n_seg = n if closed else n - 1
+        placed_corners = set()
+        for i in range(n_seg):
+            p0 = np.array(pts[i], dtype=np.float64)
+            p1 = np.array(pts[(i + 1) % n], dtype=np.float64)
+            d = p1 - p0
+            L = float(np.linalg.norm(d))
+            if L < 0.05:
+                continue
+            tx, ty = d[0] / L, d[1] / L
+            nx, ny = -ty, tx
+            u_vec = np.array((tx, ty, 0.0))
+            n_vec = np.array((nx, ny, 0.0))
+            n_div = max(1, int(round(L / RAILING_POST_SPACING)))
+            for k in range(n_div + 1):
+                if k == 0:
+                    if i in placed_corners:
+                        continue
+                    placed_corners.add(i)
+                elif k == n_div:
+                    j_end = (i + 1) % n
+                    if j_end in placed_corners:
+                        continue
+                    placed_corners.add(j_end)
+                pt = p0 + (k / n_div) * d
+                pa = np.array((pt[0], pt[1], z_cap - FRAME_END_GAP - 0.005))
+                pb = np.array((pt[0], pt[1], z_top0 + FRAME_END_GAP + 0.005))
+                _bar(r_verts, r_faces, pa, pb, u_vec, n_vec, RAILING_POST_W, RAILING_POST_W)
+                n_posts += 1
+
+    for name, v, f, mat in (
+        ("Deck_Bulwarks", b_verts, b_faces, bulwark_mat),
+        ("Deck_Railings", r_verts, r_faces, rail_mat),
+    ):
+        ob = _add_object(coll, root, name, v, f, mat)
+        for p in ob.data.polygons:
+            p.use_smooth = False
+    print(f"[ship] yacht railings: {len(chains)} loops, {n_posts} stanchion posts, "
+          f"{len(b_faces)} bulwark faces, {len(r_faces)} railing faces")
+
+
 def _add_glass_frames(coll, root):
     """Frame every glazed surface: group coplanar adjacent triangles into
     panels, place a bar round each panel's outline (including crease seams
@@ -2053,6 +2284,7 @@ def build_ship() -> dict:
     T, UV, M = _align_stern_hull(T, UV, M)
     T, UV, M = _hull_porthole_band(T, UV, M)
     T, UV, M = _fix_asymmetric_glass(T, UV, M)
+    T, UV, M, railing_chains = _extract_railings(T, UV, M)
     T, UV, M = _fix_coplanar(T, UV, M)
     T = T - np.array(
         [SHIP_CENTER[0], SHIP_CENTER[1], SHIP_WATERLINE], dtype=np.float64
@@ -2110,6 +2342,7 @@ def build_ship() -> dict:
     _add_core_shafts(coll, root)
     rooms = _add_decks(coll, root)
     _add_porthole_storey(coll, root)
+    _add_yacht_railings(coll, root, railing_chains)
     _add_glass_frames(coll, root)
     _add_lights(coll, root, rooms, cabins, hull_rooms)
     _add_interior_lights(coll, root)

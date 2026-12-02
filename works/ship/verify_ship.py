@@ -67,10 +67,10 @@ for extra in ("Hull_Decks", "Bow_Front_Fill", "Bow_Front_Wall",
     check(extra not in bpy.data.objects, f"no invented geometry {extra}")
 for invented in ("Bow_Shell", "Stern_Shell", "Bow_Deck"):
     check(invented not in bpy.data.objects, f"hull not reshaped: no {invented}")
-for needed in ("Interior_Decks", "Window_Frames"):
+for needed in ("Interior_Decks", "Window_Frames", "Deck_Bulwarks", "Deck_Railings"):
     ob = bpy.data.objects.get(needed)
     check(ob is not None and len(ob.data.polygons) > 100, f"{needed} present")
-for name in ("Window_Glass", "Glass_Frosted", "Glass_Ribbed"):
+for name in ("Window_Glass", "Glass_Ribbed"):
     m = bpy.data.materials.get(name)
     b = m.node_tree.nodes["Principled BSDF"] if m else None
     check(b is not None and b.inputs["Roughness"].default_value == 0.0
