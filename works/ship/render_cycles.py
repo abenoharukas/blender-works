@@ -451,17 +451,18 @@ def camera_from_saved_viewport() -> bpy.types.Object | None:
 
 
 def camera_bow_low() -> bpy.types.Object:
-    """Dramatic low-angle waterline 3/4 starboard-bow hero camera."""
+    """Dramatic low-angle waterline 3/4 starboard-bow hero camera framing the
+    entire ship from vertical axe bow stem to stepped stern."""
     cam_data = bpy.data.cameras.new("CAM_Bow_Low_Cycles")
     cam_data.lens = 40.0
     cam_data.clip_start = 1.0
     cam_data.clip_end = 30000.0
     cam_obj = bpy.data.objects.new("CAM_Bow_Low_Cycles", cam_data)
     bpy.context.scene.collection.objects.link(cam_obj)
-    cam_obj.location = Vector((-248.0, -96.0, 11.5))
-    target = Vector((-25.0, 0.0, 21.0))
+    cam_obj.location = Vector((-286.0, -135.0, 12.5))
+    target = Vector((-46.0, 0.0, 21.0))
     cam_obj.rotation_euler = (target - cam_obj.location).to_track_quat("-Z", "Y").to_euler()
-    print("[cycles] using preset bow_low: pos=(-248.0, -96.0, 11.5), target=(-25.0, 0.0, 21.0), lens=40mm")
+    print("[cycles] using preset bow_low: pos=(-286.0, -135.0, 12.5), target=(-46.0, 0.0, 21.0), lens=40mm")
     return cam_obj
 
 

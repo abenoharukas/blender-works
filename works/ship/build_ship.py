@@ -596,11 +596,11 @@ def _drop_glass_backing(T, UV, M):
     a = np.linalg.norm(n, axis=1) / 2
     n /= 2 * a[:, None] + 1e-12
     glass = np.array([is_glass(MATS[m][0]) if m in MATS else False for m in M])
-    gk = glass & (np.abs(n[:, 2]) < 0.85) & (a > 0.01)
+    gk = glass & (np.abs(n[:, 2]) < 0.85) & (a > 0.005)
     G = T[gk].reshape(-1, 3)
     bvh = BVHTree.FromPolygons([Vector(v) for v in G],
                                [(i, i + 1, i + 2) for i in range(0, len(G), 3)])
-    cand = np.where(~glass & (np.abs(n[:, 2]) < 0.85) & (a > 0.05))[0]
+    cand = np.where(~glass & (np.abs(n[:, 2]) < 0.85) & (a > 0.005))[0]
     drop = np.zeros(len(T), bool)
     for i in cand:
         t = T[i]
@@ -817,6 +817,38 @@ def _add_lights(coll, root, rooms, cabins, hull_rooms):
             count[st] += 1
             n_pool += 1
     print(f"[ship] midship indoor pool hall: {n_pool} round downlights")
+    # Overhanging porthole wings (|y|=22..32 m, built after _add_decks so absent
+    # from rooms[18.0]), lifeboat promenade soffit, and stepped stern overhang:
+    # every covered ceiling under the z=22.45 m deck gets the same starry grid.
+    n_over = 0
+    for sgn in (1.0, -1.0):
+        for row_idx, ay in enumerate(np.arange(22.6, 31.3, LIGHT_ROW_PITCH)):
+            y = sgn * float(ay)
+            stagger = 0.5 * LIGHT_COL_PITCH if (row_idx % 2) else 0.0
+            for xx in np.arange(-138.0 + stagger, 147.0, LIGHT_COL_PITCH):
+                xx = float(xx)
+                hit = bvh.ray_cast(Vector((xx, y, 20.6)), up, 2.2)[0]
+                if hit is None or not (21.6 <= hit.z <= 22.6):
+                    continue
+                st = _light_state(rng)
+                v, f = buf[st]
+                _downlight(v, f, xx, y, hit.z - 0.14)
+                count[st] += 1
+                n_over += 1
+    # Stepped stern terrace (z=17.95 m) under the overhanging z=22.45 m pool deck
+    for row_idx, y in enumerate(np.arange(-20.5, 20.6, LIGHT_ROW_PITCH)):
+        stagger = 0.5 * LIGHT_COL_PITCH if (row_idx % 2) else 0.0
+        for xx in np.arange(149.4 + stagger, 154.3, LIGHT_COL_PITCH):
+            xx = float(xx)
+            hit = bvh.ray_cast(Vector((xx, float(y), 19.6)), up, 3.0)[0]
+            if hit is None or not (20.8 <= hit.z <= 22.5):
+                continue
+            st = _light_state(rng)
+            v, f = buf[st]
+            _downlight(v, f, xx, float(y), hit.z - 0.10)
+            count[st] += 1
+            n_over += 1
+    print(f"[ship] overhang & porthole-wing ceilings: {n_over} round downlights")
     # Every 8 m deep cabin (upper balcony rooms/suites + lower hull rooms):
     # tuple of (side, z0, x0, x1, y_outer_plane)
     fixtures = ([(s, z0, b0, b1, CABIN_Y) for s, z0, b0, b1, _, _ in cabins]
@@ -957,15 +989,17 @@ def _hull_porthole_band(T, UV, M):
     vertical = ln > 1e-5
     vertical[vertical] = np.abs(n[vertical, 2]) < 0.4 * ln[vertical]
     glass = np.isin(M, GLASS_MATS)
-    on_storey = (vertical & glass & (z0 >= PORTHOLE_Z0) & (z1 <= PORTHOLE_Z1)
-                 & (np.abs(T[:, :, 1] - SHIP_CENTER[1]).min(1) > 30.0))
+    on_outer = (vertical & (z0 >= PORTHOLE_Z0) & (z1 <= PORTHOLE_Z1)
+                & (np.abs(T[:, :, 1] - SHIP_CENTER[1]).min(1) > 30.0))
+    on_storey = on_outer & glass
     disk = area < PORTHOLE_DISK_AREA
-    hull = on_storey & ~disk
-    M = M.copy()
-    M[hull] = HULL_FROM_GLASS
-    print(f"[ship] porthole band: {int(hull.sum())} wall tris -> hull, "
-          f"{int((on_storey & disk).sum())} circular ports kept as glass")
-    return T, UV, M
+    # Drop the unperforated SketchUp outer wall (mat 6 & non-disk glass) and
+    # opaque Hull_White (mat 0) back-face disks on |y| = 32 m: _add_porthole_storey
+    # replaces that wall with real perforated circular-hole plating.
+    drop = (on_storey & ~disk) | (on_outer & (np.abs(n[:, 1]) > 0.9 * ln) & np.isin(M, (0, 6)))
+    print(f"[ship] porthole band: {int(drop.sum())} solid/backing outer tris removed, "
+          f"{int((on_storey & disk).sum())} circular ports kept as transparent glass")
+    return T[~drop], UV[~drop], M[~drop]
 
 
 def _fix_asymmetric_glass(T, UV, M):
