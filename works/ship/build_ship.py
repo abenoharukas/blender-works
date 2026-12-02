@@ -532,18 +532,6 @@ def _open_hull_windows(T, UV, M):
             pts = [(round(float(x), 3), round(float(z), 3))
                    for x, z in T[k][:, :, [0, 2]].reshape(-1, 2)]
             P = _convex_hull(pts)
-            # Preserve the reflex stern corner (STERN_PRISM_X1, z2) where the
-            # vertical stern prism meets the 43-deg sloped hull on |y| = 22.
-            z2 = (STERN_SLOPE_X0 + STERN_SLOPE_DX_DZ * STERN_SLOPE_Z0
-                  - STERN_CHAMFER_DX - STERN_PRISM_X1) / STERN_SLOPE_DX_DZ
-            if z0 + 0.05 < z2 < z0 + 2.95:
-                P2 = []
-                for a_pt, b_pt in zip(P, P[1:] + P[:1]):
-                    P2.append(a_pt)
-                    if (a_pt[0] > STERN_PRISM_X1 + 0.05 and abs(b_pt[0] - STERN_PRISM_X1) < 0.05
-                            and a_pt[1] < z2 < b_pt[1]):
-                        P2.append((round(STERN_PRISM_X1, 3), round(z2, 3)))
-                P = P2
             print(f"[ship] hull plate s={s:+d} z={z0}: outline {_poly_area(P):.1f} m2,"
                   f" SKP {a[k].sum():.1f} m2")
             plates[(s, z0)] = (P, float(ay[k].mean()))
@@ -3045,35 +3033,18 @@ def _clip_tris_plane(T, UV, M, dist_fn):
 
 
 def _align_stern_hull(T, UV, M):
-    """Build the lower stern hull (z <= 17.95 m) as the exact watertight union
-    of:
-      1) the 42.9-deg sloped stern ramp continuing the upper superstructure line,
-      2) a vertical trapezoidal prism extruded from the overhanging z=22.5 stern
-         deck plan ((149, +-22) -> (161.6, +-4)) down to intersect the ramp.
-    """
+    """Build the lower stern hull (z = -0.05..17.95 m) as a completely
+    vertical beveled prism extending straight up from the waterline
+    ((159.64, +-22.0) -> (165.37, +-13.82)), creating a crisp stepped open
+    stern terrace deck at z = 17.95 m below the z = 22.45 m pool deck."""
     cx, cy = SHIP_CENTER
-    k_ch = STERN_CHAMFER_DX / (STERN_CHAMFER_Y1 - STERN_CHAMFER_Y0)
-    k_pr = (STERN_PRISM_X0 - STERN_PRISM_X1) / (STERN_PRISM_Y1 - STERN_PRISM_Y0)  # 0.70
-
-    def x_center(z):
-        return cx + STERN_SLOPE_X0 + STERN_SLOPE_DX_DZ * (STERN_SLOPE_Z0 - z)
-
-    def x_side(z):
-        return x_center(z) - STERN_CHAMFER_DX
-
-    # Exact 3D intersection heights z_int(y) where the vertical prism meets the
-    # 42.9-deg sloped hull (y0=4.0, y1=14.67, y2=22.0).
-    y0, y1, y2 = STERN_PRISM_Y0, STERN_CHAMFER_Y0, STERN_CHAMFER_Y1
-    x_p0 = cx + STERN_PRISM_X0
-    x_p1 = cx + STERN_PRISM_X0 - k_pr * (y1 - y0)
-    x_p2 = cx + STERN_PRISM_X1
-    z_bot, z_top = -0.05, 17.95
-    x_c0 = cx + STERN_SLOPE_X0 + STERN_SLOPE_DX_DZ * STERN_SLOPE_Z0  # x_center(0)
-    z0 = (x_c0 - x_p0) / STERN_SLOPE_DX_DZ
-    z1 = (x_c0 - x_p1) / STERN_SLOPE_DX_DZ
-    z2 = (x_c0 - STERN_CHAMFER_DX - x_p2) / STERN_SLOPE_DX_DZ
-    x_b1 = x_center(z_bot)
-    x_b2 = x_side(z_bot)
+    y0, y2 = STERN_CHAMFER_Y0, STERN_CHAMFER_Y1
+    k_ch = STERN_CHAMFER_DX / (y2 - y0)  # 0.70 bevel
+    z_bot, z_top, z_rail_top = -0.05, 17.95, 19.45
+    x_end = cx + STERN_SLOPE_X0 + STERN_SLOPE_DX_DZ * (STERN_SLOPE_Z0 - z_bot)  # cx + 165.37
+    x_side = x_end - STERN_CHAMFER_DX                                           # cx + 159.64
+    x_join = cx + 157.50
+    x_blk = cx + STERN_PRISM_X1                                                 # cx + 149.00
 
     zmax = T[:, :, 2].max(1)
     zmin = T[:, :, 2].min(1)
@@ -3098,32 +3069,21 @@ def _align_stern_hull(T, UV, M):
     UV_keep = UV[~(stern_face | old_cap | to_clip)]
     M_keep = M[~(stern_face | old_cap | to_clip)]
 
-    # 1) Clip hull side plates (|y| = 22): x <= x_p2 for z >= z2, x <= x_side(z) for z <= z2
-    Ts, UVs, Ms = T[is_side], UV[is_side], M[is_side]
-    Ts_hi, UVs_hi, Ms_hi = _clip_tris_plane(Ts, UVs, Ms, lambda p: z2 - p[:, 2])
-    Ts_lo, UVs_lo, Ms_lo = _clip_tris_plane(Ts, UVs, Ms, lambda p: p[:, 2] - z2)
-    Ts_hi, UVs_hi, Ms_hi = _clip_tris_plane(Ts_hi, UVs_hi, Ms_hi, lambda p: p[:, 0] - x_p2)
-    Ts_lo, UVs_lo, Ms_lo = _clip_tris_plane(Ts_lo, UVs_lo, Ms_lo, lambda p: p[:, 0] - x_side(p[:, 2]))
+    # 1) Clip hull side plates (|y| = 22) cleanly at x <= x_join; vertical
+    #    Hull_Purple quads below extend them seamlessly to x_side on every storey.
+    Ts, UVs, Ms = _clip_tris_plane(T[is_side], UV[is_side], M[is_side],
+                                   lambda p: p[:, 0] - x_join)
 
-    # 2) Clip interior horizontal slabs (z=-0.05 waterline -> slope, z=14.95 -> prism)
+    # 2) Clip interior horizontal slabs to the vertical beveled stern prism
     Th, UVh, Mh = T[is_horiz], UV[is_horiz], M[is_horiz]
-    h_hi = Th[:, :, 2].mean(1) > z2
-    Th_hi, UVh_hi, Mh_hi = Th[h_hi], UVh[h_hi], Mh[h_hi]
-    Th_lo, UVh_lo, Mh_lo = Th[~h_hi], UVh[~h_hi], Mh[~h_hi]
     for fn in (
-        lambda p: p[:, 0] - x_p0,
-        lambda p: p[:, 0] + k_pr * ((p[:, 1] - cy) - y0) - x_p0,
-        lambda p: p[:, 0] + k_pr * (-(p[:, 1] - cy) - y0) - x_p0,
+        lambda p: p[:, 0] - x_end,
+        lambda p: p[:, 0] + k_ch * ((p[:, 1] - cy) - y0) - x_end,
+        lambda p: p[:, 0] + k_ch * (-(p[:, 1] - cy) - y0) - x_end,
     ):
-        Th_hi, UVh_hi, Mh_hi = _clip_tris_plane(Th_hi, UVh_hi, Mh_hi, fn)
-    for fn in (
-        lambda p: p[:, 0] - x_center(p[:, 2]),
-        lambda p: p[:, 0] + k_ch * ((p[:, 1] - cy) - y1) - x_center(p[:, 2]),
-        lambda p: p[:, 0] + k_ch * (-(p[:, 1] - cy) - y1) - x_center(p[:, 2]),
-    ):
-        Th_lo, UVh_lo, Mh_lo = _clip_tris_plane(Th_lo, UVh_lo, Mh_lo, fn)
+        Th, UVh, Mh = _clip_tris_plane(Th, UVh, Mh, fn)
 
-    # 3) Build exact watertight union surface (vertical prism + sloped ramp + terrace deck)
+    # 3) Build watertight vertical beveled stern + stepped z=17.95 terrace + railing
     new_t, new_uv, new_m = [], [], []
 
     def add_quad(a, b, c, d, mat, want_n):
@@ -3135,40 +3095,41 @@ def _align_stern_hull(T, UV, M):
         new_uv.extend([np.zeros((3, 2)), np.zeros((3, 2))])
         new_m.extend([mat, mat])
 
-    # Vertical prism: center aft face (|y| <= y0)
-    add_quad((x_p0, cy - y0, z0), (x_p0, cy + y0, z0),
-             (x_p0, cy + y0, z_top), (x_p0, cy - y0, z_top), 26, (1, 0, 0))
-    # Vertical prism: port & starboard angled walls (split only if y1 > y0)
+    # Side hull extension from x_join to x_side on |y| = 22 (split per storey so
+    # _open_hull_windows picks up the exact rectangular outline on each level)
     for s in (-1, 1):
-        if y1 - y0 > 1e-3:
-            add_quad((x_p0, cy + s * y0, z0), (x_p1, cy + s * y1, z1),
-                     (x_p1, cy + s * y1, z_top), (x_p0, cy + s * y0, z_top), 26, (1, s, 0))
-        add_quad((x_p1, cy + s * y1, z1), (x_p2, cy + s * y2, z2),
-                 (x_p2, cy + s * y2, z_top), (x_p1, cy + s * y1, z_top), 26, (1, s, 0))
-    # Sloped hull: center transom below intersection ridge (|y| <= y1)
-    add_quad((x_b1, cy - y0, z_bot), (x_b1, cy + y0, z_bot),
-             (x_p0, cy + y0, z0), (x_p0, cy - y0, z0), 26, (1, 0, 1))
-    if y1 - y0 > 1e-3:
-        for s in (-1, 1):
-            add_quad((x_b1, cy + s * y0, z_bot), (x_b1, cy + s * y1, z_bot),
-                     (x_p1, cy + s * y1, z1), (x_p0, cy + s * y0, z0), 26, (1, 0, 1))
-    # Sloped hull: port & starboard chamfers below intersection ridge (|y| in [y1, y2])
+        for za, zb in ((z_bot, 5.95), (5.95, 8.95), (8.95, 11.95),
+                       (11.95, 14.95), (14.95, z_top)):
+            add_quad((x_join, cy + s * y2, za), (x_side, cy + s * y2, za),
+                     (x_side, cy + s * y2, zb), (x_join, cy + s * y2, zb), 26, (0, s, 0))
+    # Completely vertical beveled stern transom (z_bot .. z_top)
+    add_quad((x_end, cy - y0, z_bot), (x_end, cy + y0, z_bot),
+             (x_end, cy + y0, z_top), (x_end, cy - y0, z_top), 26, (1, 0, 0))
     for s in (-1, 1):
-        add_quad((x_b1, cy + s * y1, z_bot), (x_b2, cy + s * y2, z_bot),
-                 (x_p2, cy + s * y2, z2), (x_p1, cy + s * y1, z1), 26, (1, s, 1))
-    # Top open aft terrace deck at z = 17.95 (Deck_Wood, mat 13)
-    add_quad((x_p2, cy - y2, z_top), (x_p0, cy - y0, z_top),
-             (x_p0, cy + y0, z_top), (x_p2, cy + y2, z_top), 13, (0, 0, 1))
+        add_quad((x_side, cy + s * y2, z_bot), (x_end, cy + s * y0, z_bot),
+                 (x_end, cy + s * y0, z_top), (x_side, cy + s * y2, z_top), 26, (1, s, 0))
+    # Stepped open aft terrace deck at z = 17.95 (Deck_Wood, mat 13)
+    add_quad((x_blk, cy - y2, z_top), (x_side, cy - y2, z_top),
+             (x_side, cy + y2, z_top), (x_blk, cy + y2, z_top), 13, (0, 0, 1))
+    add_quad((x_side, cy - y2, z_top), (x_end, cy - y0, z_top),
+             (x_end, cy + y0, z_top), (x_side, cy + y2, z_top), 13, (0, 0, 1))
+    # Matching superyacht railing around the stepped stern terrace (mat 16 -> _extract_railings)
+    rail_pts = [(x_blk, cy - y2), (x_side, cy - y2), (x_end, cy - y0),
+                (x_end, cy + y0), (x_side, cy + y2), (x_blk, cy + y2)]
+    for pa, pb in zip(rail_pts, rail_pts[1:]):
+        dx, dy = pb[0] - pa[0], pb[1] - pa[1]
+        add_quad((pa[0], pa[1], z_top), (pb[0], pb[1], z_top),
+                 (pb[0], pb[1], z_rail_top), (pa[0], pa[1], z_rail_top), 16, (dy, -dx, 0.0))
 
     T_new = np.array(new_t, dtype=T.dtype)
     UV_new = np.array(new_uv, dtype=UV.dtype)
     M_new = np.array(new_m, dtype=M.dtype)
 
-    T = np.concatenate([T_keep, Ts_hi, Ts_lo, Th_hi, Th_lo, T_new])
-    UV = np.concatenate([UV_keep, UVs_hi, UVs_lo, UVh_hi, UVh_lo, UV_new])
-    M = np.concatenate([M_keep, Ms_hi, Ms_lo, Mh_hi, Mh_lo, M_new])
-    print(f"[ship] stern hull union (prism + 43-deg slope): {len(T_new)} union tris, "
-          f"intersection z=({z0:.2f}, {z1:.2f}, {z2:.2f}) m, waterline x={x_b1 - cx:.2f} m")
+    T = np.concatenate([T_keep, Ts, Th, T_new])
+    UV = np.concatenate([UV_keep, UVs, UVh, UV_new])
+    M = np.concatenate([M_keep, Ms, Mh, M_new])
+    print(f"[ship] vertical beveled stern hull: {len(T_new)} tris, "
+          f"x_side={x_side - cx:.2f} m -> x_end={x_end - cx:.2f} m (z={z_bot:.2f}..{z_top:.2f} m)")
     return T, UV, M
 
 
