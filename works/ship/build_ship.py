@@ -193,6 +193,12 @@ DROP_STOREY_Z0 = 26.95
 DROP_STOREY_Z1 = 29.95
 DROP_STOREY_H = DROP_STOREY_Z1 - DROP_STOREY_Z0
 
+# Midship cutout (X in [-16.50, +37.50]): remove the remaining cabin storey
+# inside the cutout (z 26.95-29.95 m) and drop the pool atrium above it
+# (z 29.95-36.95 m) by 3 m so the pool rests directly on the 26.95 m glass bay.
+MIDSHIP_X0, MIDSHIP_X1 = -16.50, 37.50
+MIDSHIP_POOL_Z1 = 37.00
+
 # Balcony cabins (storeys 26.95-35.95 m after removing one 3 m storey):
 # the SKP back wall of every balcony is one opaque sheet at |y|=20.
 # It is replaced by a sliding glass door per balcony bay, a wall surface
@@ -1327,10 +1333,113 @@ def _remove_cabin_storey(T, UV, M):
     return T, UV, M
 
 
+def _clip_tris_x(T, UV, M, x_cut, keep_below):
+    """Clip triangles against x <= x_cut (or x >= x_cut), preserving UVs."""
+    if len(T) == 0:
+        return T, UV, M
+    xs = T[:, :, 0]
+    inside = (xs <= x_cut + 1e-6) if keep_below else (xs >= x_cut - 1e-6)
+    all_in = inside.all(1)
+    any_in = inside.any(1)
+    out_T = [T[all_in]] if all_in.any() else []
+    out_UV = [UV[all_in]] if all_in.any() else []
+    out_M = [M[all_in]] if all_in.any() else []
+    split = np.where(any_in & ~all_in)[0]
+    if len(split):
+        st, suv, sm = [], [], []
+        for idx in split:
+            t, uv, m = T[idx], UV[idx], M[idx]
+            poly_p, poly_u = [], []
+            for i in range(3):
+                j = (i + 1) % 3
+                pa, pb = t[i], t[j]
+                ua, ub = uv[i], uv[j]
+                ia = (pa[0] <= x_cut) if keep_below else (pa[0] >= x_cut)
+                ib = (pb[0] <= x_cut) if keep_below else (pb[0] >= x_cut)
+                if ia:
+                    poly_p.append(pa)
+                    poly_u.append(ua)
+                if ia != ib:
+                    f = (x_cut - pa[0]) / (pb[0] - pa[0])
+                    poly_p.append(pa + f * (pb - pa))
+                    poly_u.append(ua + f * (ub - ua))
+            if len(poly_p) >= 3:
+                for k in range(1, len(poly_p) - 1):
+                    st.append([poly_p[0], poly_p[k], poly_p[k + 1]])
+                    suv.append([poly_u[0], poly_u[k], poly_u[k + 1]])
+                    sm.append(m)
+        if st:
+            out_T.append(np.array(st, dtype=T.dtype))
+            out_UV.append(np.array(suv, dtype=UV.dtype))
+            out_M.append(np.array(sm, dtype=M.dtype))
+    if not out_T:
+        return T[:0], UV[:0], M[:0]
+    return np.concatenate(out_T), np.concatenate(out_UV), np.concatenate(out_M)
+
+
+def _lower_midship_pool(T, UV, M):
+    """Remove the cabin storey inside the midship cutout (X in [MIDSHIP_X0,
+    MIDSHIP_X1], z 26.95-29.95 m) and drop the pool atrium (z 29.95-36.95 m)
+    down by 3 m so the pool sits directly on the 26.95 m glass storey.
+    """
+    x0 = MIDSHIP_X0 + SHIP_CENTER[0]
+    x1 = MIDSHIP_X1 + SHIP_CENTER[0]
+    zmin = T[:, :, 2].min(1)
+    zmax = T[:, :, 2].max(1)
+    xmin = T[:, :, 0].min(1)
+    xmax = T[:, :, 0].max(1)
+    at_z0 = (zmin >= DROP_STOREY_Z0 - 0.05) & (zmax <= DROP_STOREY_Z0 + 0.05)
+    at_z1 = (zmin >= DROP_STOREY_Z1 - 0.05) & (zmax <= DROP_STOREY_Z1 + 0.05)
+
+    # 1) Cabin storey (26.95..29.95, excluding flat@26.95 and flat@29.95):
+    #    clip out the midship span (x0, x1), keeping forward/aft blocks.
+    cabin_band = (zmin >= DROP_STOREY_Z0 - 0.05) & (zmax <= DROP_STOREY_Z1 + 0.05) & ~at_z0 & ~at_z1
+    # Also clip long flat@29.95 strips that cross x0/x1 (keep outside [x0, x1])
+    cross_z1 = at_z1 & ((xmin < x0 - 0.05) | (xmax > x1 + 0.05))
+    clip_mask = cabin_band | cross_z1
+    T_keep, UV_keep, M_keep = T[~clip_mask].copy(), UV[~clip_mask], M[~clip_mask]
+    Tl, UVl, Ml = _clip_tris_x(T[clip_mask], UV[clip_mask], M[clip_mask], x0, True)
+    Tr, UVr, Mr = _clip_tris_x(T[clip_mask], UV[clip_mask], M[clip_mask], x1, False)
+    T = np.concatenate([T_keep, Tl, Tr])
+    UV = np.concatenate([UV_keep, UVl, UVr])
+    M = np.concatenate([M_keep, Ml, Mr])
+
+    # 2) Pool atrium inside [x0, x1] at z in [29.95, 37.00]: drop by -3.0 m.
+    #    Keep a copy of the curved forward/aft tower end-walls at z 32.95-36.0
+    #    so the forward and aft blocks remain closed above the lowered pool roof.
+    zmin = T[:, :, 2].min(1)
+    zmax = T[:, :, 2].max(1)
+    xmin = T[:, :, 0].min(1)
+    xmax = T[:, :, 0].max(1)
+    in_mid = (xmin >= x0 - 0.05) & (xmax <= x1 + 0.05)
+    pool_atrium = in_mid & (zmin >= DROP_STOREY_Z1 - 0.05) & (zmax <= MIDSHIP_POOL_Z1)
+
+    # Identify vertical/curved end-tower walls at z 32.95..36.05 near x0/x1
+    n = np.cross(T[:, 1] - T[:, 0], T[:, 2] - T[:, 0])
+    ln = np.linalg.norm(n, axis=1) + 1e-12
+    vert = np.abs(n[:, 2] / ln) < 0.5
+    ay = np.abs(T[:, :, 1] - SHIP_CENTER[1]).max(1)
+    end_tower = (pool_atrium & vert & (zmin >= 32.90) & (zmax <= 36.05)
+                 & (ay < 21.5) & ((xmax <= x0 + 6.5) | (xmin >= x1 - 6.5)))
+    T_copy, UV_copy, M_copy = T[end_tower].copy(), UV[end_tower], M[end_tower]
+
+    T[pool_atrium, :, 2] -= DROP_STOREY_H
+    if len(T_copy):
+        T = np.concatenate([T, T_copy])
+        UV = np.concatenate([UV, UV_copy])
+        M = np.concatenate([M, M_copy])
+    print(f"[ship] midship cutout [{MIDSHIP_X0:.1f}, {MIDSHIP_X1:.1f}]: "
+          f"{int(clip_mask.sum())} cabin tris clipped, "
+          f"{int(pool_atrium.sum())} pool-atrium tris lowered -{DROP_STOREY_H:.2f} m "
+          f"({len(T_copy)} end-tower wall tris preserved)")
+    return T, UV, M
+
+
 def build_ship() -> dict:
     T, UV, M = _load_ship_triangles()
     T, UV, M = _mirror_arc_bay(T, UV, M)
     T, UV, M = _remove_cabin_storey(T, UV, M)
+    T, UV, M = _lower_midship_pool(T, UV, M)
     T, UV, M = _hull_porthole_band(T, UV, M)
     T, UV, M = _fix_coplanar(T, UV, M)
     T = T - np.array(
