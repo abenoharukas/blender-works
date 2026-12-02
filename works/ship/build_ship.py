@@ -277,33 +277,36 @@ CABIN_WALL_Y = (20.0, 18.7)
 CABIN_Z = (26.9, 36.0)
 CABIN_STOREY_H = 3.0
 CABIN_Y = 19.98          # new wall plane, just inside the divider ends
-CABIN_DEPTH = 7.0        # partition length into the ship
+CABIN_DEPTH = 8.0        # 8 m deep enclosed rooms & suites
+CABIN_LIGHT_DEPTHS = (1.6, 4.0, 6.4)  # 3 rows of starry downlights across 8 m depth
 DOOR_JAMB = 0.25
 DOOR_SILL = 0.04
 DOOR_PANE_Y = (0.05, 0.11)   # the two sliding leaves, set back from the wall
 DOOR_BAR = 0.06
 
-# Interior lights after the Harukas strips: rows of long thin fixtures under
-# every storey ceiling, plus one panel per cabin; seeded on/off/colour mix.
-LIGHT_ROW_PITCH = 3.0
-LIGHT_STRIP_W, LIGHT_STRIP_H = 0.30, 0.10
-LIGHT_EDGE_CLEAR = 0.6
-LIGHT_MIN_LEN = 1.5
-LIGHT_MAX_LEN = 12.0
-LIGHT_HANG = 2.55        # strip top above the floor on 3 m storeys
+# Interior lights: uniform star-like field of small round recessed downlights
+# under every storey ceiling, top-deck glass house, and cabin.
+LIGHT_ROW_PITCH = 2.5        # row spacing along Y (m)
+LIGHT_COL_PITCH = 2.0        # column spacing along X (m), half-staggered on odd rows
+LIGHT_RADIUS = 0.16          # small round downlight radius (m)
+LIGHT_DROP = 0.10            # slight dome drop so dots stay crisp from side views
+LIGHT_SEGS = 6               # hexagonal dome (6 tris/light) for low tri budget
+LIGHT_EDGE_CLEAR = 0.8
+LIGHT_HANG = 2.55            # mount height above floor on 3 m storeys
 LIGHT_SEED = 20261023
-LIGHT_ON_RATIO = 0.75
-CABIN_LIGHT = (1.2, 0.6, 0.05)   # x, y, z size
-CABIN_LIGHT_IN = 2.5             # centre distance inside the wall
-LIGHT_CEIL_MAX = 1.2   # a fixture needs a ceiling this close above it
-LIGHT_RAYS = 8         # horizontal rays that must all hit the ship
+LIGHT_ON_RATIO = 0.85
+LIGHT_WARM_RATIO = 0.65      # warm-leaning cruise interior with cool star accents
+LIGHT_EMISSION_STRENGTH = 280.0
+CABIN_LIGHT_IN = 2.5         # centre distance inside the balcony wall
+LIGHT_CEIL_MAX = 1.2         # a fixture needs a ceiling this close above it
+LIGHT_RAYS = 8               # horizontal rays that must all hit the ship
 # Top-deck glass houses (z 41 deck, ceilings 43-45 m after -3 m drop):
-# the deck mask has no room there, so their strip rows follow the ceiling
+# the deck mask has no room there, so their downlight rows follow the ceiling
 # found by ray casts.
 TOP_DECK_Z = 40.98
-TOP_ROWS_Y = 7.5          # rows at |y| <= this, LIGHT_ROW_PITCH apart
-TOP_CEIL_MAX = 5.0        # ceiling search height above the deck
-TOP_SAMPLE = 0.5          # x step of the ceiling scan
+TOP_ROWS_Y = 7.5             # rows at |y| <= this, LIGHT_ROW_PITCH apart
+TOP_CEIL_MAX = 5.0           # ceiling search height above the deck
+TOP_SAMPLE = 0.5             # x step of the ceiling scan
 # A few real light sources so the whole ship glows from inside.  They cast
 # no shadows (light goes straight through decks and walls) and the floors
 # are light-linked out, so slabs neither block nor receive this light.
@@ -378,11 +381,17 @@ def _quad(verts, faces, x0, x1, y, z0, z1, s):
     faces.append((b, b + 1, b + 2, b + 3) if s < 0 else (b + 3, b + 2, b + 1, b))
 
 
-def _panel(verts, faces, x0, x1, y0, y1, z):
-    """Downward-facing light panel (only its underside is ever seen)."""
+def _downlight(verts, faces, cx, cy, z, r=LIGHT_RADIUS, drop=LIGHT_DROP, segs=LIGHT_SEGS):
+    """Small round downward-facing recessed dome light (6 tris per fixture)."""
     b = len(verts)
-    verts += [(x0, y0, z), (x0, y1, z), (x1, y1, z), (x1, y0, z)]
-    faces.append((b, b + 1, b + 2, b + 3))
+    for i in range(segs):
+        a = 2.0 * math.pi * i / segs
+        verts.append((cx + r * math.cos(a), cy + r * math.sin(a), z))
+    tip = b + segs
+    verts.append((cx, cy, z - drop))
+    for i in range(segs):
+        j = (i + 1) % segs
+        faces.append((tip, b + j, b + i))
 
 
 def _add_cabin_fronts(coll, root, cabins):
@@ -419,10 +428,14 @@ def _add_cabin_fronts(coll, root, cabins):
                                      (xa + DOOR_BAR, xb - DOOR_BAR, za, za + DOOR_BAR),
                                      (xa + DOOR_BAR, xb - DOOR_BAR, zd - DOOR_BAR, zd)):
                 _quad(fv, ff, ra, rb, yf, rz0, rz1, s)
-        # partition on each divider line
-        if wall0:
-            ya, yb = sorted((s * (CABIN_Y - 0.01), s * (CABIN_Y - CABIN_DEPTH)))
-            _box(pv, pf, b0 - 0.05, b0 + 0.05, ya, yb, z0 + 0.02, z1 - 0.02)
+        # enclosed 8 m deep room: side partitions (deduplicated) + back corridor wall
+        ya, yb = sorted((s * (CABIN_Y - 0.01), s * (CABIN_Y - CABIN_DEPTH)))
+        zt_w = z1 - DECK_T - 0.02
+        _box(pv, pf, b0 - 0.05, b0 + 0.05, ya, yb, z0 + 0.02, zt_w)
+        if not wall1:
+            _box(pv, pf, b1 - 0.05, b1 + 0.05, ya, yb, z0 + 0.02, zt_w)
+        y_back = s * (CABIN_Y - CABIN_DEPTH)
+        _box(pv, pf, b0 + 0.05, b1 - 0.05, y_back - 0.05, y_back + 0.05, z0 + 0.02, zt_w)
     glass = bpy.data.materials["Window_Glass"]
     frame = bpy.data.materials.new("Cabin_Door_Frame")
     frame.use_nodes = True
@@ -449,7 +462,7 @@ def _add_cabin_fronts(coll, root, cabins):
 def _light_state(rng):
     if rng.random() >= LIGHT_ON_RATIO:
         return "off"
-    return "warm" if rng.random() < 0.5 else "daylight"
+    return "warm" if rng.random() < LIGHT_WARM_RATIO else "daylight"
 
 
 # Hull cabins (storeys 5.95-17.95 m): SKP paints the hull windows as glass
@@ -461,11 +474,9 @@ def _light_state(rng):
 HULL_CABIN_Z = (5.9, 18.0)
 HULL_STOREYS = (5.95, 8.95, 11.95, 14.95)
 HULL_WALL_Y = (22.0, 20.0)
+HULL_CABIN_DEPTH = 8.0           # 8 m deep real rooms (~3 x 8 = 24 m2)
 HULL_WINDOW_MATS = (8, 9)        # Glass_Canopy (2 x 1.28), _Back (1.2 sq)
 HULL_HOLE_INSET = {8: 0.05, 9: 0.10}   # hole stays behind the glass
-HULL_LIGHT_IN = 1.0              # light centre inside the hull plate
-HULL_GLOW_Y = HULL_WALL_Y[1] + 0.03   # glow sheet just off the inner wall
-HULL_GLOW_STRENGTH = 3.0
 
 
 def _convex_hull(pts):
@@ -574,9 +585,14 @@ def _open_hull_windows(T, UV, M):
                  float(P[:, 2].min() + e), float(P[:, 2].max() - e), False))
     for key in windows:
         windows[key].sort()
-    drop = plate
+    # Also remove the old 2 m shallow SKP inner wall (|y|~20) and shallow
+    # 2 m partitions so _add_hull_cabins can build true 8 m deep enclosed rooms.
+    inner_wall = flat & band & (ay[:, 0] > 19.7) & (ay[:, 0] < 20.15) & (M == 6)
+    old_div = band & (np.abs(n[:, 0]) > 0.95) & (ay.min(1) > 19.7) & (ay.max(1) < 22.05) & (M == 6)
+    drop = plate | inner_wall | old_div
     print(f"[ship] hull windows: {sum(len(w) for w in windows.values())} opened, "
-          f"{int(drop.sum())} plate tris replaced")
+          f"{int(plate.sum())} plate + {int(inner_wall.sum())} inner-wall + "
+          f"{int(old_div.sum())} shallow-div tris replaced")
     return T[~drop], UV[~drop], M[~drop], plates, windows
 
 
@@ -592,11 +608,11 @@ def _drop_glass_backing(T, UV, M):
     a = np.linalg.norm(n, axis=1) / 2
     n /= 2 * a[:, None] + 1e-12
     glass = np.array([is_glass(MATS[m][0]) if m in MATS else False for m in M])
-    gk = glass & (np.abs(n[:, 2]) < 0.2) & (a > 0.01)
+    gk = glass & (np.abs(n[:, 2]) < 0.85) & (a > 0.01)
     G = T[gk].reshape(-1, 3)
     bvh = BVHTree.FromPolygons([Vector(v) for v in G],
                                [(i, i + 1, i + 2) for i in range(0, len(G), 3)])
-    cand = np.where(~glass & (np.abs(n[:, 2]) < 0.1) & (a > 0.05))[0]
+    cand = np.where(~glass & (np.abs(n[:, 2]) < 0.85) & (a > 0.05))[0]
     drop = np.zeros(len(T), bool)
     for i in cand:
         t = T[i]
@@ -605,7 +621,8 @@ def _drop_glass_backing(T, UV, M):
         c = t.mean(0)
         pts = [c] + [0.8 * t[j] + 0.1 * t[(j + 1) % 3] + 0.1 * t[(j + 2) % 3]
                      for j in range(3)]
-        if all(any(bvh.ray_cast(Vector(q), d, GLASS_BACKING_GAP)[0] is not None
+        if all(any((hit := bvh.ray_cast(Vector(q), d, GLASS_BACKING_GAP))[0] is not None
+                   and abs(hit[1].dot(ni)) > 0.95
                    for d in dirs) for q in pts):
             drop[i] = True
     print(f"[ship] glass backing: {int(drop.sum())} opaque tris behind glass removed, "
@@ -668,18 +685,37 @@ def _add_hull_cabins(coll, root, plates, windows):
                 v += [(x, y, z) for x, z in Q]
                 idx = list(range(b, b + len(Q)))
                 f.append(tuple(idx if s * out < 0 else idx[::-1]))
-        # cabins: one per window, partitions halfway between windows
+        # cabins: one ~3x8 m enclosed room per window, partitions halfway between windows
         cx = [(h[0] + h[1]) / 2 for h in holes]
         for i, x in enumerate(cx):
             lo = (x + cx[i - 1]) / 2 if i and x - cx[i - 1] < 3.5 else x - 1.5
             hi = (x + cx[i + 1]) / 2 if i + 1 < len(cx) and cx[i + 1] - x < 3.5 else x + 1.5
             rooms.append((s, z0, lo, hi))
+    # Build real 8 m deep side partitions + back corridor walls for every hull cabin
+    pv, pf = [], []
+    seen_div = set()
+    y_out = HULL_WALL_Y[0] - 0.05
+    y_in = y_out - HULL_CABIN_DEPTH
+    for s, z0, lo, hi in rooms:
+        ya, yb = sorted((s * y_out, s * y_in))
+        zb0, zb1 = z0 + 0.02, z0 + CABIN_STOREY_H - DECK_T - 0.02
+        for x_div in (lo, hi):
+            dk = (s, round(z0, 1), round(x_div, 1))
+            if dk not in seen_div:
+                seen_div.add(dk)
+                _box(pv, pf, x_div - 0.05, x_div + 0.05, ya, yb, zb0, zb1)
+        y_back = s * y_in
+        _box(pv, pf, lo + 0.05, hi - 0.05, y_back - 0.05, y_back + 0.05, zb0, zb1)
     for name, (v, f, _, _) in layers.items():
         ob = _add_object(coll, root, f"Hull_Cabin_Plate_{name.split('_')[1]}", v, f,
                          bpy.data.materials[name])
         for p in ob.data.polygons:
             p.use_smooth = False
-    print(f"[ship] hull cabins: {len(rooms)} rooms lit")
+    ob_p = _add_object(coll, root, "Hull_Cabin_Partitions", pv, pf,
+                       bpy.data.materials["Cabin_Partition"])
+    for p in ob_p.data.polygons:
+        p.use_smooth = False
+    print(f"[ship] hull cabins: {len(rooms)} enclosed 8 m rooms, {len(pf) // 6} partition walls")
     return rooms
 
 
@@ -690,11 +726,11 @@ def _ship_bvh(coll):
                                 [(i, i + 1, i + 2) for i in range(0, len(co), 3)])
 
 
-def _indoors(bvh, p):
+def _indoors(bvh, p, ceil_max=LIGHT_CEIL_MAX):
     """True if ``p`` has a ceiling right above it and is closed in by
     ship geometry (walls or glass) in every horizontal direction."""
     p = Vector(p)
-    hit = bvh.ray_cast(p, Vector((0, 0, 1)), LIGHT_CEIL_MAX)
+    hit = bvh.ray_cast(p, Vector((0, 0, 1)), ceil_max)
     if hit[0] is None:
         return False
     for k in range(LIGHT_RAYS):
@@ -705,12 +741,13 @@ def _indoors(bvh, p):
 
 
 def _add_lights(coll, root, rooms, cabins, hull_rooms):
-    """Strip-light rows over every storey's floor plate and one panel per
-    cabin, merged per state (daylight / warm / off).  The deck mask also
-    covers open decks and overhangs, so every fixture is ray-tested and
-    kept only if it is inside the ship."""
+    """Uniform star-like field of small round recessed downlights over every
+    storey's floor plate, midship glass pool hall, top-deck glass houses, and
+    cabins, merged per state (daylight / warm / off).  Every fixture ray-casts
+    upward to its actual ceiling and is kept only if it is inside the ship."""
     rng = random.Random(LIGHT_SEED)
     bvh = _ship_bvh(coll)
+    up, down = Vector((0, 0, 1)), Vector((0, 0, -1))
     dropped = 0
     buf = {k: ([], []) for k in ("daylight", "warm", "off")}
     count = {k: 0 for k in buf}
@@ -720,21 +757,24 @@ def _add_lights(coll, root, rooms, cabins, hull_rooms):
         level = round(z0 + 0.05, 1)
         cabin_runs.setdefault((level, s), []).append((b0, b1))
     for li, level in enumerate(DECK_LEVELS[:-1]):
+        # Hull cabin storeys (6..15 m) are enclosed behind 8 m hull rooms;
+        # their downlights are placed per-room in the fixtures loop below.
+        if level < 17.5:
+            continue
         room = rooms.get(level)
         if room is None:
             continue
         nxt = DECK_LEVELS[li + 1]
-        top = (level + LIGHT_HANG if nxt - level < 4.0
-               else nxt - DECK_T - 0.15)
-        z = top - LIGHT_STRIP_H / 2
-        for y in np.arange(-31.5, 31.6, LIGHT_ROW_PITCH):
+        is_tall = (nxt - level) >= 4.0
+        ceil_reach = (nxt - level) + 0.5
+        for row_idx, y in enumerate(np.arange(-31.5, 31.6, LIGHT_ROW_PITCH)):
             j = int((y - y0) / DECK_CELL)
             row = room[j]
             d = np.diff(np.concatenate([[0], row.astype(np.int8), [0]]))
             spans = [(x0 + a * DECK_CELL + LIGHT_EDGE_CLEAR,
                       x0 + b * DECK_CELL - LIGHT_EDGE_CLEAR)
                      for a, b in zip(np.where(d == 1)[0], np.where(d == -1)[0])]
-            # cabins get their own panels; keep the rows out of them
+            # cabins get their own downlights; keep the main grid out of them
             if abs(y) > CABIN_Y - CABIN_DEPTH - LIGHT_EDGE_CLEAR:
                 for b0, b1 in cabin_runs.get((level, int(np.sign(y))), []):
                     cut = []
@@ -747,32 +787,56 @@ def _add_lights(coll, root, rooms, cabins, hull_rooms):
                         if b1 < b:
                             cut.append((b1 + LIGHT_EDGE_CLEAR, b))
                     spans = cut
+            stagger = 0.5 * LIGHT_COL_PITCH if (row_idx % 2) else 0.0
             for a, b in spans:
-                if b - a < LIGHT_MIN_LEN:
+                if b - a < 0.4:
                     continue
-                k = int(np.ceil((b - a) / LIGHT_MAX_LEN))
-                step = (b - a) / k
-                for i in range(k):
-                    sa, sb = a + i * step, a + (i + 1) * step - (0.6 if i < k - 1 else 0)
-                    zt = z - LIGHT_STRIP_H / 2 - 0.02
-                    if not all(_indoors(bvh, (xx, y, zt))
-                               for xx in (sa, (sa + sb) / 2, sb)):
+                x_start = math.ceil((a - stagger) / LIGHT_COL_PITCH) * LIGHT_COL_PITCH + stagger
+                xs_row = [(a + b) / 2.0] if x_start > b else np.arange(x_start, b + 1e-6, LIGHT_COL_PITCH)
+                for xx in xs_row:
+                    xx = float(xx)
+                    hit = bvh.ray_cast(Vector((xx, float(y), level + 1.2)), up, ceil_reach)[0]
+                    if hit is None or hit.z - level < 1.8:
+                        dropped += 1
+                        continue
+                    # Tall glazed halls (4.0-4.5 m) drop 34 cm below their actual
+                    # ceiling so downlights clear the 30 cm top window border bar
+                    # even in level side views; 3 m storeys stay near the slab.
+                    z = (hit.z - 0.34) if is_tall else min(level + LIGHT_HANG, hit.z - 0.08)
+                    if not _indoors(bvh, (xx, float(y), z - LIGHT_DROP - 0.02)):
                         dropped += 1
                         continue
                     st = _light_state(rng)
                     v, f = buf[st]
-                    _panel(v, f, sa, sb, y - LIGHT_STRIP_W / 2, y + LIGHT_STRIP_W / 2,
-                           z - LIGHT_STRIP_H / 2)
+                    _downlight(v, f, xx, float(y), z)
                     count[st] += 1
-    lx, ly, lz = CABIN_LIGHT
-    fixtures = ([(s, z0, b0, b1, CABIN_Y - CABIN_LIGHT_IN) for s, z0, b0, b1, _, _ in cabins]
-                + [(s, z0, b0, b1, HULL_WALL_Y[0] - HULL_LIGHT_IN)
-                   for s, z0, b0, b1 in hull_rooms])
-    # top-deck glass houses: rows under the ray-cast ceiling
+    # midship indoor glass pool pavilion (excluded from rooms[27.0] cutout)
+    n_pool = 0
+    for row_idx, y in enumerate(np.arange(-21.0, -0.8, LIGHT_ROW_PITCH)):
+        stagger = 0.5 * LIGHT_COL_PITCH if (row_idx % 2) else 0.0
+        for xx in np.arange(-11.0 + stagger, 32.0, LIGHT_COL_PITCH):
+            xx = float(xx)
+            hit = bvh.ray_cast(Vector((xx, float(y), 28.0)), up, 6.5)[0]
+            if hit is None or hit.z < 30.0:
+                continue
+            z = hit.z - 0.34
+            if not _indoors(bvh, (xx, float(y), z - LIGHT_DROP - 0.02)):
+                dropped += 1
+                continue
+            st = _light_state(rng)
+            v, f = buf[st]
+            _downlight(v, f, xx, float(y), z)
+            count[st] += 1
+            n_pool += 1
+    print(f"[ship] midship indoor pool hall: {n_pool} round downlights")
+    # Every 8 m deep cabin (upper balcony rooms/suites + lower hull rooms):
+    # tuple of (side, z0, x0, x1, y_outer_plane)
+    fixtures = ([(s, z0, b0, b1, CABIN_Y) for s, z0, b0, b1, _, _ in cabins]
+                + [(s, z0, b0, b1, HULL_WALL_Y[0] - 0.05) for s, z0, b0, b1 in hull_rooms])
+    # top-deck glass houses: staggered downlights under the ray-cast ceiling
     xs = np.arange(-176.0, 176.0, TOP_SAMPLE)
-    up, down = Vector((0, 0, 1)), Vector((0, 0, -1))
     n_top = 0
-    for y in np.arange(-TOP_ROWS_Y, TOP_ROWS_Y + 0.1, LIGHT_ROW_PITCH):
+    for row_idx, y in enumerate(np.arange(-TOP_ROWS_Y, TOP_ROWS_Y + 0.1, LIGHT_ROW_PITCH)):
         ceil = []
         for x in xs:
             p = Vector((x, y, TOP_DECK_Z + 0.3))
@@ -789,68 +853,62 @@ def _add_lights(coll, root, rooms, cabins, hull_rooms):
                 j += 1
             runs.append((xs[i] + LIGHT_EDGE_CLEAR, xs[j] - LIGHT_EDGE_CLEAR, ceil[i]))
             i = j + 1
+        stagger = 0.5 * LIGHT_COL_PITCH if (row_idx % 2) else 0.0
         for a, b, cz in runs:
-            if b - a < LIGHT_MIN_LEN:
+            if b - a < 0.4:
                 continue
-            k = int(np.ceil((b - a) / LIGHT_MAX_LEN))
-            step = (b - a) / k
-            zt = cz - 0.05
-            for i in range(k):
-                sa, sb = a + i * step, a + (i + 1) * step - (0.6 if i < k - 1 else 0)
-                if not all(_indoors(bvh, (xx, y, zt - 0.05))
-                           for xx in (sa, (sa + sb) / 2, sb)):
+            # Keep below the 42.95 m eave & 30 cm top frame bar so stars show from side views
+            zt = min(cz - 0.15, 42.58)
+            x_start = math.ceil((a - stagger) / LIGHT_COL_PITCH) * LIGHT_COL_PITCH + stagger
+            xs_row = [(a + b) / 2.0] if x_start > b else np.arange(x_start, b + 1e-6, LIGHT_COL_PITCH)
+            for xx in xs_row:
+                xx = float(xx)
+                if not _indoors(bvh, (xx, float(y), zt - LIGHT_DROP - 0.05), ceil_max=2.5):
                     dropped += 1
                     continue
                 st = _light_state(rng)
                 v, f = buf[st]
-                _panel(v, f, sa, sb, y - LIGHT_STRIP_W / 2, y + LIGHT_STRIP_W / 2, zt)
+                _downlight(v, f, xx, float(y), zt)
                 count[st] += 1
                 n_top += 1
-    print(f"[ship] top glass houses: {n_top} strip lights")
-    glow = {k: ([], []) for k in ("daylight", "warm")}
-    n_cab = len(cabins)
-    for i, (s, z0, b0, b1, yin) in enumerate(fixtures):
-        top = z0 + CABIN_STOREY_H - DECK_T - 0.02
-        xc, yc = (b0 + b1) / 2, s * yin
-        if not _indoors(bvh, (xc, yc, top - lz - 0.02)):
-            dropped += 1
+    print(f"[ship] top glass houses: {n_top} round downlights")
+    n_cab_lights = 0
+    for s, z0, b0, b1, y_outer in fixtures:
+        top = z0 + CABIN_STOREY_H - DECK_T - 0.08
+        w = b1 - b0
+        if w < 0.8:
             continue
+        nx = max(2, int(round(w / 1.5)))
+        xs_cab = [b0 + (k + 0.5) * w / nx for k in range(nx)]
+        ys_cab = [s * (y_outer - d) for d in CABIN_LIGHT_DEPTHS]
+        # All starry downlights inside one room share its on/off & colour state
         st = _light_state(rng)
         v, f = buf[st]
-        _panel(v, f, xc - lx / 2, xc + lx / 2, yc - ly / 2, yc + ly / 2,
-               top - lz)
-        count[st] += 1
-        if i >= n_cab and st in glow:
-            # lit hull room: glow sheet on the back wall, facing the window
-            gv, gf = glow[st]
-            y, za, zb = s * HULL_GLOW_Y, z0 + 0.05, top - 0.05
-            xa, xb = b0 + 0.1, b1 - 0.1
-            b = len(gv)
-            gv += [(xa, y, za), (xb, y, za), (xb, y, zb), (xa, y, zb)]
-            gf.append((b, b + 1, b + 2, b + 3) if s < 0 else (b + 3, b + 2, b + 1, b))
+        for yc in ys_cab:
+            for xc in xs_cab:
+                if not _indoors(bvh, (xc, yc, top - LIGHT_DROP - 0.02)):
+                    dropped += 1
+                    continue
+                _downlight(v, f, xc, yc, top)
+                count[st] += 1
+                n_cab_lights += 1
     mats = {
         "daylight": make_ceiling_light(name="Ship_Light_Daylight",
-                                       color=CEILING_LIGHT_DAYLIGHT),
+                                       color=CEILING_LIGHT_DAYLIGHT,
+                                       strength=LIGHT_EMISSION_STRENGTH),
         "warm": make_ceiling_light(name="Ship_Light_Warm",
-                                   color=CEILING_LIGHT_WARM),
+                                   color=CEILING_LIGHT_WARM,
+                                   strength=LIGHT_EMISSION_STRENGTH),
         "off": make_ceiling_light(name="Ship_Light_Off",
-                                  color=(0.055, 0.045, 0.035), strength=0.0),
+                                  color=(0.85, 0.85, 0.83), strength=0.0),
     }
     for st, (v, f) in buf.items():
         ob = _add_object(coll, root, f"Ship_Lights_{st.capitalize()}", v, f, mats[st])
         ob["fixture_count"] = count[st]
         for p in ob.data.polygons:
             p.use_smooth = False
-    for st, (v, f) in glow.items():
-        col = CEILING_LIGHT_DAYLIGHT if st == "daylight" else CEILING_LIGHT_WARM
-        mat = make_ceiling_light(name=f"Ship_Room_Glow_{st.capitalize()}",
-                                 color=col, strength=HULL_GLOW_STRENGTH)
-        ob = _add_object(coll, root, f"Ship_Room_Glow_{st.capitalize()}", v, f, mat)
-        ob["room_count"] = len(f)
-        for p in ob.data.polygons:
-            p.use_smooth = False
-    print(f"[ship] lights: {count}, {dropped} outside the ship dropped; "
-          f"hull room glow {[len(g[1]) for g in glow.values()]}")
+    print(f"[ship] round downlights: {count} ({n_cab_lights} in 8 m cabins), "
+          f"{dropped} outside the ship dropped")
 
 
 def _add_interior_lights(coll, root):
@@ -1415,7 +1473,7 @@ def _add_decks(coll, root):
     """
     T, names = _world_triangles(coll)
     # cabin partitions are interior walls; they must not split the slab
-    keep = names != "Cabin_Partitions"
+    keep = ~np.isin(names, ("Cabin_Partitions", "Hull_Cabin_Partitions"))
     T, names = T[keep], names[keep]
     x0, y0 = -176.0, -36.0
     nx, ny = int(352 / DECK_CELL), int(72 / DECK_CELL)
@@ -2775,6 +2833,76 @@ def _add_curved_bow(coll, root):
           f"raked stem x={BOW_STEM_WL_X:.1f}..{BOW_STEM_TOP_X:.1f})")
 
 
+def _add_bow_anchors(coll, root):
+    """Add symmetric port/starboard Icon-of-the-Seas-style rectangular bow
+    anchor pockets (dark recessed-look cutouts with a stylized dark-steel
+    stockless anchor nestled inside) near the waterline on Hull_Bow."""
+    dz = BOW_FLARE_TOP_Z - BOW_FLARE_BOT_Z
+
+    def bow_surf(x, z, sgn, off):
+        s = (z - BOW_FLARE_BOT_Z) / dz
+        xs, xe = _bow_x_stem(s), _bow_x_shoulder(s)
+        u = (x - xs) / (xe - xs)
+        p0 = _bow_point(u, s, BOW_OUTER_BEAM_Y)
+        pu = _bow_point(u + 1e-3, s, BOW_OUTER_BEAM_Y)
+        ps = _bow_point(u, s + 1e-3, BOW_OUTER_BEAM_Y)
+        v0 = np.array((p0[0], sgn * p0[1], p0[2]))
+        du = np.array((pu[0], sgn * pu[1], pu[2])) - v0
+        ds = np.array((ps[0], sgn * ps[1], ps[2])) - v0
+        n = np.cross(du, ds)
+        n /= np.linalg.norm(n) + 1e-12
+        if float(n @ np.array((-0.35, sgn * 0.90, 0.0))) < 0:
+            n = -n
+        return tuple(float(c) for c in (v0 + off * n))
+
+    def add_patch(verts, faces, x0, x1, z0, z1, sgn, off_in, off_out):
+        b = len(verts)
+        corners = ((x0, z0), (x1, z0), (x1, z1), (x0, z1))
+        for off in (off_in, off_out):
+            for cx, cz in corners:
+                verts.append(bow_surf(cx, cz, sgn, off))
+        # Ensure outward winding on front face (b+4..b+7)
+        v4, v5, v6 = np.array(verts[b + 4]), np.array(verts[b + 5]), np.array(verts[b + 6])
+        want = np.array((-0.35, sgn * 0.90, 0.0))
+        if float(np.cross(v5 - v4, v6 - v4) @ want) > 0:
+            faces += [(b + 4, b + 5, b + 6, b + 7), (b, b + 3, b + 2, b + 1),
+                      (b, b + 1, b + 5, b + 4), (b + 1, b + 2, b + 6, b + 5),
+                      (b + 2, b + 3, b + 7, b + 6), (b + 3, b, b + 4, b + 7)]
+        else:
+            faces += [(b + 4, b + 7, b + 6, b + 5), (b, b + 1, b + 2, b + 3),
+                      (b, b + 4, b + 5, b + 1), (b + 1, b + 5, b + 6, b + 2),
+                      (b + 2, b + 6, b + 7, b + 3), (b + 3, b + 7, b + 4, b)]
+
+    pocket_mat = bpy.data.materials.new("Bow_Anchor_Pocket")
+    pocket_mat.use_nodes = True
+    pb = pocket_mat.node_tree.nodes["Principled BSDF"]
+    pb.inputs["Base Color"].default_value = (0.012, 0.014, 0.018, 1.0)
+    pb.inputs["Roughness"].default_value = 0.88
+    pb.inputs["Specular IOR Level"].default_value = 0.15
+
+    anchor_mat = bpy.data.materials.new("Bow_Anchor_Steel")
+    anchor_mat.use_nodes = True
+    ab = anchor_mat.node_tree.nodes["Principled BSDF"]
+    ab.inputs["Base Color"].default_value = (0.11, 0.12, 0.14, 1.0)
+    ab.inputs["Metallic"].default_value = 0.72
+    ab.inputs["Roughness"].default_value = 0.34
+
+    pv, pf, av, af = [], [], [], []
+    for sgn in (1.0, -1.0):
+        # Dark rectangular recessed anchor pocket directly below the bridge, close to waterline
+        add_patch(pv, pf, -137.2, -134.2, 0.6, 4.0, sgn, -0.04, 0.06)
+        # Stylized stockless anchor crown/flukes + upper shank nestled in the pocket
+        add_patch(av, af, -136.75, -134.65, 0.95, 2.25, sgn, 0.04, 0.16)
+        add_patch(av, af, -135.95, -135.45, 2.20, 3.45, sgn, 0.04, 0.14)
+
+    for name, v, f, mat in (("Bow_Anchor_Pockets", pv, pf, pocket_mat),
+                            ("Bow_Anchors", av, af, anchor_mat)):
+        ob = _add_object(coll, root, name, v, f, mat)
+        for p in ob.data.polygons:
+            p.use_smooth = False
+    print("[ship] bow anchor pockets: port & starboard recessed pockets + anchors at x=[-137.2,-134.2], z=[0.6,4.0]")
+
+
 def _add_underwater_hull(coll, root):
     """Build the 8.7 m red antifouling underwater hull (z = -0.05 down to
     -8.75 m) seamlessly matching the curved bow waterline, parallel midbody,
@@ -3256,6 +3384,7 @@ def build_ship() -> dict:
     rooms = _add_decks(coll, root)
     _add_porthole_storey(coll, root)
     _add_underwater_hull(coll, root)
+    _add_bow_anchors(coll, root)
     _add_yacht_railings(coll, root, railing_chains)
     _add_glass_frames(coll, root)
     _add_lights(coll, root, rooms, cabins, hull_rooms)
