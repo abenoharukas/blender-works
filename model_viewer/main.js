@@ -17,8 +17,8 @@ const metricHeight = document.querySelector('#metric-height');
 const metricStoreys = document.querySelector('#metric-storeys');
 const metricFootprint = document.querySelector('#metric-footprint');
 const sectionToggle = document.querySelector('#section-toggle');
-const sectionSlider = document.querySelector('#section-slider');
 const sectionReadout = document.querySelector('#section-readout');
+const sectionHint = document.querySelector('#section-hint');
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color('#8e9d93');
@@ -299,7 +299,8 @@ function renderFrame() {
 }
 controls.addEventListener('change', requestRender);
 
-// Section cutter: clips anything above sectionHeight (y > cutY) without mutating materials.
+// 3D Section Frame: clips anything above sectionHeight (y > cutY) without mutating materials.
+// Hollow colored perimeter frame tightly hugging the current building's cross-section so the floor plan stays 100% clear.
 const sectionPlane = new THREE.Plane(new THREE.Vector3(0, -1, 0), 305);
 const modelGroup = new THREE.ClippingGroup();
 modelGroup.clippingPlanes = [sectionPlane];
@@ -307,39 +308,245 @@ modelGroup.enabled = false;
 scene.add(modelGroup);
 
 const sectionGuide = new THREE.Group();
-const sectionFill = new THREE.Mesh(
-  new THREE.PlaneGeometry(1, 1),
-  new THREE.MeshBasicMaterial({
-    color: '#86bd56',
-    transparent: true,
-    opacity: 0.08,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-  })
+const sectionRimMat = new THREE.MeshBasicMaterial({
+  color: '#86bd56',
+  transparent: true,
+  opacity: 0.78,
+  depthWrite: false,
+  side: THREE.DoubleSide,
+});
+const sectionRim = new THREE.Mesh(new THREE.BufferGeometry(), sectionRimMat);
+sectionRim.renderOrder = 10;
+
+const sectionRimHit = new THREE.Mesh(
+  new THREE.BufferGeometry(),
+  new THREE.MeshBasicMaterial({ visible: false, side: THREE.DoubleSide })
 );
-sectionFill.rotation.x = -Math.PI / 2;
-const sectionBorderGeo = new THREE.BufferGeometry().setFromPoints([
-  new THREE.Vector3(-0.5, 0, -0.5),
-  new THREE.Vector3(0.5, 0, -0.5),
-  new THREE.Vector3(0.5, 0, 0.5),
-  new THREE.Vector3(-0.5, 0, 0.5),
-]);
-const sectionBorder = new THREE.LineLoop(
-  sectionBorderGeo,
-  new THREE.LineBasicMaterial({ color: '#202421', transparent: true, opacity: 0.45 })
-);
-sectionGuide.add(sectionFill, sectionBorder);
+
+const sectionBorderMat = new THREE.LineBasicMaterial({
+  color: '#c8f36b',
+  transparent: true,
+  opacity: 0.95,
+});
+const sectionBorder = new THREE.LineLoop(new THREE.BufferGeometry(), sectionBorderMat);
+sectionBorder.renderOrder = 11;
+
+sectionGuide.add(sectionRim, sectionRimHit, sectionBorder);
 sectionGuide.visible = false;
 scene.add(sectionGuide);
 
 let sectionEnabled = false;
 let sectionHeight = 150;
+let sectionMinY = 0;
+let sectionMaxY = 305;
+let isHoveringSection = false;
+let isDraggingSection = false;
+
+const SECTION_BUCKET_COUNT = 64;
+let sectionTriCoords = [];
+let sectionBuckets = [];
+
+function buildSectionIndex(root, minY, maxY) {
+  sectionTriCoords = [];
+  sectionBuckets = Array.from({ length: SECTION_BUCKET_COUNT }, () => []);
+  const span = Math.max(1e-3, maxY - minY);
+  const v0 = new THREE.Vector3();
+  const v1 = new THREE.Vector3();
+  const v2 = new THREE.Vector3();
+  root.updateMatrixWorld(true);
+  root.traverse((obj) => {
+    if (!obj.isMesh || !obj.geometry?.attributes?.position) return;
+    if (/(ground|site|plaza|^plane$)/i.test(obj.name || '')) return;
+    const pos = obj.geometry.attributes.position;
+    const idx = obj.geometry.index;
+    const mat = obj.matrixWorld;
+    const triCount = idx ? Math.floor(idx.count / 3) : Math.floor(pos.count / 3);
+    for (let t = 0; t < triCount; t++) {
+      const i0 = idx ? idx.getX(t * 3) : t * 3;
+      const i1 = idx ? idx.getX(t * 3 + 1) : t * 3 + 1;
+      const i2 = idx ? idx.getX(t * 3 + 2) : t * 3 + 2;
+      v0.fromBufferAttribute(pos, i0).applyMatrix4(mat);
+      v1.fromBufferAttribute(pos, i1).applyMatrix4(mat);
+      v2.fromBufferAttribute(pos, i2).applyMatrix4(mat);
+      const tMinY = Math.min(v0.y, v1.y, v2.y);
+      const tMaxY = Math.max(v0.y, v1.y, v2.y);
+      if (tMaxY <= 0.5 || tMaxY - tMinY < 1e-4) continue;
+      const base = sectionTriCoords.length;
+      sectionTriCoords.push(v0.x, v0.y, v0.z, v1.x, v1.y, v1.z, v2.x, v2.y, v2.z);
+      const b0 = Math.max(0, Math.min(SECTION_BUCKET_COUNT - 1, Math.floor(((tMinY - minY) / span) * SECTION_BUCKET_COUNT)));
+      const b1 = Math.max(0, Math.min(SECTION_BUCKET_COUNT - 1, Math.floor(((tMaxY - minY) / span) * SECTION_BUCKET_COUNT)));
+      for (let b = b0; b <= b1; b++) {
+        sectionBuckets[b].push(base);
+      }
+    }
+  });
+}
+
+function cross2D(o, a, b) {
+  return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+}
+
+function convexHull2D(points) {
+  if (points.length < 3) return points;
+  points.sort((a, b) => (a[0] !== b[0] ? a[0] - b[0] : a[1] - b[1]));
+  const lower = [];
+  for (const p of points) {
+    while (lower.length >= 2 && cross2D(lower[lower.length - 2], lower[lower.length - 1], p) <= 0) {
+      lower.pop();
+    }
+    lower.push(p);
+  }
+  const upper = [];
+  for (let i = points.length - 1; i >= 0; i--) {
+    const p = points[i];
+    while (upper.length >= 2 && cross2D(upper[upper.length - 2], upper[upper.length - 1], p) <= 0) {
+      upper.pop();
+    }
+    upper.push(p);
+  }
+  lower.pop();
+  upper.pop();
+  return lower.concat(upper);
+}
+
+function slicePointsAtHeight(cutY) {
+  if (!sectionBuckets.length) return [];
+  const span = Math.max(1e-3, sectionMaxY - sectionMinY);
+  const b = Math.max(0, Math.min(SECTION_BUCKET_COUNT - 1, Math.floor(((cutY - sectionMinY) / span) * SECTION_BUCKET_COUNT)));
+  const bucket = sectionBuckets[b];
+  const pts = [];
+  const coords = sectionTriCoords;
+  for (let i = 0; i < bucket.length; i++) {
+    const base = bucket[i];
+    const x0 = coords[base], y0 = coords[base + 1], z0 = coords[base + 2];
+    const x1 = coords[base + 3], y1 = coords[base + 4], z1 = coords[base + 5];
+    const x2 = coords[base + 6], y2 = coords[base + 7], z2 = coords[base + 8];
+    const d0 = y0 - cutY;
+    const d1 = y1 - cutY;
+    const d2 = y2 - cutY;
+    if ((d0 > 0 && d1 > 0 && d2 > 0) || (d0 < 0 && d1 < 0 && d2 < 0)) continue;
+    if ((d0 <= 0 && d1 > 0) || (d0 > 0 && d1 <= 0)) {
+      const t = d0 / (d0 - d1);
+      pts.push([x0 + t * (x1 - x0), z0 + t * (z1 - z0)]);
+    }
+    if ((d1 <= 0 && d2 > 0) || (d1 > 0 && d2 <= 0)) {
+      const t = d1 / (d1 - d2);
+      pts.push([x1 + t * (x2 - x1), z1 + t * (z2 - z1)]);
+    }
+    if ((d2 <= 0 && d0 > 0) || (d2 > 0 && d0 <= 0)) {
+      const t = d2 / (d2 - d0);
+      pts.push([x2 + t * (x0 - x2), z2 + t * (z0 - z2)]);
+    }
+  }
+  return pts;
+}
+
+function offsetHullOutward(hull, margin) {
+  let cx = 0;
+  let cz = 0;
+  for (const [x, z] of hull) {
+    cx += x;
+    cz += z;
+  }
+  cx /= hull.length;
+  cz /= hull.length;
+  return hull.map(([x, z]) => {
+    const dx = x - cx;
+    const dz = z - cz;
+    const len = Math.hypot(dx, dz) || 1;
+    return [x + (dx / len) * margin, z + (dz / len) * margin];
+  });
+}
+
+function buildHollowRibbonGeo(innerLoop, outerLoop, yOffset = 0) {
+  const n = innerLoop.length;
+  const positions = new Float32Array(n * 18);
+  for (let i = 0; i < n; i++) {
+    const next = (i + 1) % n;
+    const [ix0, iz0] = innerLoop[i];
+    const [ix1, iz1] = innerLoop[next];
+    const [ox0, oz0] = outerLoop[i];
+    const [ox1, oz1] = outerLoop[next];
+    const o = i * 18;
+    positions[o]      = ix0; positions[o + 1]  = yOffset; positions[o + 2]  = iz0;
+    positions[o + 3]  = ox0; positions[o + 4]  = yOffset; positions[o + 5]  = oz0;
+    positions[o + 6]  = ox1; positions[o + 7]  = yOffset; positions[o + 8]  = oz1;
+    positions[o + 9]  = ix0; positions[o + 10] = yOffset; positions[o + 11] = iz0;
+    positions[o + 12] = ox1; positions[o + 13] = yOffset; positions[o + 14] = oz1;
+    positions[o + 15] = ix1; positions[o + 16] = yOffset; positions[o + 17] = iz1;
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.computeBoundingBox();
+  geo.computeBoundingSphere();
+  return geo;
+}
+
+function updateSectionCrossSection(cutY) {
+  const probes = [0, -0.8, 0.8, -2.5, 2.5, -6, 6];
+  let hull = [];
+  for (const dy of probes) {
+    hull = convexHull2D(slicePointsAtHeight(cutY + dy));
+    if (hull.length >= 3) break;
+  }
+  if (hull.length < 3) return;
+
+  const innerLoop = offsetHullOutward(hull, 0.4);
+  const outerLoop = offsetHullOutward(hull, 1.8);
+  const hitInnerLoop = offsetHullOutward(hull, -2.2);
+  const hitOuterLoop = offsetHullOutward(hull, 5.5);
+
+  const nextRimGeo = buildHollowRibbonGeo(innerLoop, outerLoop, 0.04);
+  sectionRim.geometry.dispose();
+  sectionRim.geometry = nextRimGeo;
+
+  const nextHitGeo = buildHollowRibbonGeo(hitInnerLoop, hitOuterLoop, 0.04);
+  sectionRimHit.geometry.dispose();
+  sectionRimHit.geometry = nextHitGeo;
+
+  const borderPositions = new Float32Array(outerLoop.length * 3);
+  for (let i = 0; i < outerLoop.length; i++) {
+    borderPositions[i * 3] = outerLoop[i][0];
+    borderPositions[i * 3 + 1] = 0.08;
+    borderPositions[i * 3 + 2] = outerLoop[i][1];
+  }
+  const nextBorderGeo = new THREE.BufferGeometry();
+  nextBorderGeo.setAttribute('position', new THREE.BufferAttribute(borderPositions, 3));
+  sectionBorder.geometry.dispose();
+  sectionBorder.geometry = nextBorderGeo;
+}
+
+const sectionRaycaster = new THREE.Raycaster();
+const sectionPointerNdc = new THREE.Vector2();
+const sectionDragPlane = new THREE.Plane();
+const sectionDragHit = new THREE.Vector3();
+const sectionCamDir = new THREE.Vector3();
+let sectionDragStartY = 0;
+let sectionDragStartHitY = 0;
+
+function updateSectionGlassVisuals() {
+  const active = isDraggingSection || isHoveringSection;
+  sectionRimMat.color.set(active ? '#c8f36b' : '#86bd56');
+  sectionRimMat.opacity = isDraggingSection ? 0.96 : isHoveringSection ? 0.90 : 0.72;
+  sectionBorderMat.color.set(active ? '#ffffff' : '#c8f36b');
+  renderer.domElement.style.cursor = isDraggingSection
+    ? 'grabbing'
+    : (sectionEnabled && isHoveringSection ? 'ns-resize' : '');
+}
 
 function syncSectionCut() {
   sectionPlane.constant = sectionHeight;
   modelGroup.enabled = sectionEnabled;
   sectionGuide.visible = sectionEnabled;
-  sectionGuide.position.y = sectionHeight;
+  sectionGuide.position.set(0, sectionHeight, 0);
+  if (sectionEnabled) {
+    updateSectionCrossSection(sectionHeight);
+  } else {
+    isHoveringSection = false;
+    isDraggingSection = false;
+    controls.enabled = true;
+  }
+  updateSectionGlassVisuals();
   if (sectionToggle) {
     sectionToggle.textContent = sectionEnabled ? 'On' : 'Off';
     sectionToggle.classList.toggle('is-active', sectionEnabled);
@@ -348,7 +555,18 @@ function syncSectionCut() {
   if (sectionReadout) {
     sectionReadout.textContent = sectionEnabled ? `${sectionHeight.toFixed(1)} m` : 'Off';
   }
+  if (sectionHint) {
+    sectionHint.textContent = sectionEnabled ? 'Drag frame edge in 3D' : 'Press C or toggle';
+  }
   requestRender();
+}
+
+function toggleSectionCut() {
+  sectionEnabled = !sectionEnabled;
+  if (sectionEnabled && (sectionHeight >= sectionMaxY - 1 || sectionHeight <= sectionMinY + 1)) {
+    sectionHeight = Math.round((sectionMinY + sectionMaxY) * 0.5);
+  }
+  syncSectionCut();
 }
 
 const hemiLight = new THREE.HemisphereLight('#f4f7ed', '#7e8d83', 0.9);
@@ -550,18 +768,13 @@ function frameModel(object) {
   defaultView = { position: perspCamera.position.clone(), target: center.clone() };
   updateOrthoFrustum();
 
-  const minY = Math.floor(box.min.y);
-  const maxY = Math.ceil(box.max.y);
-  if (sectionSlider) {
-    sectionSlider.min = String(minY);
-    sectionSlider.max = String(maxY);
-    if (sectionHeight < minY || sectionHeight > maxY) {
-      sectionHeight = Math.round((minY + maxY) * 0.5);
-    }
-    sectionSlider.value = String(sectionHeight);
+  sectionMinY = Math.floor(box.min.y);
+  sectionMaxY = Math.ceil(box.max.y);
+  buildSectionIndex(object, box.min.y, box.max.y);
+  if (sectionHeight < sectionMinY || sectionHeight > sectionMaxY) {
+    sectionHeight = Math.round((sectionMinY + sectionMaxY) * 0.5);
   }
-  sectionGuide.scale.set(size.x + 18, 1, size.z + 18);
-  sectionGuide.position.set(center.x, sectionHeight, center.z);
+  sectionGuide.scale.set(1, 1, 1);
   syncSectionCut();
 
   if (activeViewName === 'axon') {
@@ -670,22 +883,79 @@ resetButton.addEventListener('click', () => {
   }
 });
 
-if (sectionToggle) {
-  sectionToggle.addEventListener('click', () => {
-    sectionEnabled = !sectionEnabled;
-    if (sectionEnabled && sectionSlider && sectionHeight >= Number(sectionSlider.max) - 1) {
-      sectionHeight = Math.round((Number(sectionSlider.min) + Number(sectionSlider.max)) * 0.5);
-      sectionSlider.value = String(sectionHeight);
-    }
-    syncSectionCut();
-  });
+function updatePointerNdc(event) {
+  const rect = renderer.domElement.getBoundingClientRect();
+  sectionPointerNdc.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+  sectionPointerNdc.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
 }
-if (sectionSlider) {
-  sectionSlider.addEventListener('input', () => {
-    sectionHeight = parseFloat(sectionSlider.value);
-    if (!sectionEnabled) sectionEnabled = true;
-    syncSectionCut();
-  });
+
+function raycastSectionGlass(event) {
+  if (!sectionEnabled || !sectionGuide.visible) return null;
+  updatePointerNdc(event);
+  sectionRaycaster.setFromCamera(sectionPointerNdc, activeCamera);
+  const hits = sectionRaycaster.intersectObject(sectionRimHit, false);
+  return hits.length > 0 ? hits[0] : null;
+}
+
+renderer.domElement.addEventListener('pointerdown', (event) => {
+  if (event.button !== 0) return;
+  const hit = raycastSectionGlass(event);
+  if (!hit) return;
+  event.preventDefault();
+  event.stopPropagation();
+  isDraggingSection = true;
+  isHoveringSection = true;
+  controls.enabled = false;
+  activeCamera.getWorldDirection(sectionCamDir);
+  sectionCamDir.y = 0;
+  if (sectionCamDir.lengthSq() < 1e-6) sectionCamDir.set(0, 0, 1);
+  sectionCamDir.normalize();
+  sectionDragPlane.setFromNormalAndCoplanarPoint(sectionCamDir, hit.point);
+  sectionDragStartY = sectionHeight;
+  sectionDragStartHitY = hit.point.y;
+  renderer.domElement.setPointerCapture(event.pointerId);
+  updateSectionGlassVisuals();
+  requestRender();
+}, { capture: true });
+
+renderer.domElement.addEventListener('pointermove', (event) => {
+  if (isDraggingSection) {
+    event.preventDefault();
+    updatePointerNdc(event);
+    sectionRaycaster.setFromCamera(sectionPointerNdc, activeCamera);
+    if (sectionRaycaster.ray.intersectPlane(sectionDragPlane, sectionDragHit)) {
+      const nextHeight = sectionDragStartY + (sectionDragHit.y - sectionDragStartHitY);
+      sectionHeight = THREE.MathUtils.clamp(nextHeight, sectionMinY, sectionMaxY);
+      syncSectionCut();
+    }
+    return;
+  }
+  if (!sectionEnabled) return;
+  const hit = raycastSectionGlass(event);
+  const nextHover = Boolean(hit);
+  if (nextHover !== isHoveringSection) {
+    isHoveringSection = nextHover;
+    updateSectionGlassVisuals();
+    requestRender();
+  }
+});
+
+function stopSectionDrag(event) {
+  if (!isDraggingSection) return;
+  isDraggingSection = false;
+  controls.enabled = true;
+  if (renderer.domElement.hasPointerCapture(event.pointerId)) {
+    renderer.domElement.releasePointerCapture(event.pointerId);
+  }
+  isHoveringSection = Boolean(raycastSectionGlass(event));
+  updateSectionGlassVisuals();
+  requestRender();
+}
+renderer.domElement.addEventListener('pointerup', stopSectionDrag);
+renderer.domElement.addEventListener('pointercancel', stopSectionDrag);
+
+if (sectionToggle) {
+  sectionToggle.addEventListener('click', toggleSectionCut);
 }
 
 const sunDial = document.querySelector('#sun-dial');
@@ -861,11 +1131,14 @@ function bindSunDial() {
 
 bindSunDial();
 window.addEventListener('keydown', (event) => {
-  if (event.key.toLowerCase() === 'r') resetButton.click();
-  if (event.key === '1') applyView('overview');
-  if (event.key === '2') applyView('garden');
-  if (event.key === '3') applyView('base');
-  if (event.key === '4') applyView('axon');
+  if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
+  const key = event.key.toLowerCase();
+  if (key === 'r') resetButton.click();
+  if (key === 'c') toggleSectionCut();
+  if (key === '1') applyView('overview');
+  if (key === '2') applyView('garden');
+  if (key === '3') applyView('base');
+  if (key === '4') applyView('axon');
 });
 
 renderModelList();
