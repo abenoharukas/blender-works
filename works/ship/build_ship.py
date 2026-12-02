@@ -33,6 +33,7 @@ import bpy
 import numpy as np
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
+from mathutils.geometry import tessellate_polygon
 from mathutils.kdtree import KDTree
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -1124,31 +1125,282 @@ def _raster_tris(tris, x0, y0, nx, ny):
     return grid
 
 
-def _rect_boxes(mask, x0, y0, z0, z1):
-    """Greedy rectangles over ``mask`` turned into closed box geometry."""
-    verts, faces = [], []
+def _label_components(mask):
+    """4-connected components via row runs + union-find.
+
+    Returns a list of ``(area_cells, (j0, j1, i0, i1), submask)`` sorted by
+    descending area, where ``submask`` is padded by 1 False cell on all sides.
+    """
     ny, nx = mask.shape
-    open_rects = {}           # (i0, i1) -> start row
-    rects = []
-    for j in range(ny + 1):
-        row = mask[j] if j < ny else np.zeros(nx, bool)
-        d = np.diff(np.concatenate([[0], row.astype(np.int8), [0]]))
-        cur = set(zip(np.where(d == 1)[0], np.where(d == -1)[0]))
-        for key in list(open_rects):
-            if key not in cur:
-                rects.append((key[0], key[1], open_rects.pop(key), j))
-        for key in cur:
-            open_rects.setdefault(key, j)
-    for i0, i1, j0, j1 in rects:
-        xa, xb = x0 + i0 * DECK_CELL, x0 + i1 * DECK_CELL
-        ya, yb = y0 + j0 * DECK_CELL, y0 + j1 * DECK_CELL
+    run_ids = _runs(mask)
+    n_runs = int(run_ids.max()) + 1
+    if n_runs <= 0:
+        return []
+    parent = list(range(n_runs))
+
+    def find(a):
+        while parent[a] != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+
+    def union(a, b):
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[rb] = ra
+
+    # Link vertically adjacent True cells across consecutive rows.
+    adj = (run_ids[:-1] >= 0) & (run_ids[1:] >= 0)
+    ys, xs = np.where(adj)
+    for a, b in zip(run_ids[ys, xs], run_ids[ys + 1, xs]):
+        union(int(a), int(b))
+
+    # Map each run id to its canonical root id.
+    roots = np.array([find(i) for i in range(n_runs)], dtype=np.int32)
+    labels = np.where(run_ids >= 0, roots[np.maximum(run_ids, 0)], -1)
+    uniq, counts = np.unique(labels[labels >= 0], return_counts=True)
+    comps = []
+    for root, cnt in sorted(zip(uniq.tolist(), counts.tolist()),
+                            key=lambda kv: -kv[1]):
+        ys_c, xs_c = np.where(labels == root)
+        j0, j1 = int(ys_c.min()), int(ys_c.max()) + 1
+        i0, i1 = int(xs_c.min()), int(xs_c.max()) + 1
+        sub = np.zeros((j1 - j0 + 2, i1 - i0 + 2), bool)
+        sub[1:-1, 1:-1] = labels[j0:j1, i0:i1] == root
+        comps.append((cnt, (j0 - 1, j1 + 1, i0 - 1, i1 + 1), sub))
+    return comps
+
+
+def _trace_mask_loops(sub):
+    """Extract closed boundary loops (CCW outer, CW holes) on a padded 4-connected mask."""
+    ny, nx = sub.shape
+    # Directed boundary edges with filled cell on the LEFT.
+    out_edges = {}
+
+    def add(u, v):
+        out_edges.setdefault(u, []).append(v)
+
+    ys, xs = np.where(sub)
+    for j, i in zip(ys.tolist(), xs.tolist()):
+        if not sub[j - 1, i]:
+            add((i, j), (i + 1, j))
+        if not sub[j, i + 1]:
+            add((i + 1, j), (i + 1, j + 1))
+        if not sub[j + 1, i]:
+            add((i + 1, j + 1), (i, j + 1))
+        if not sub[j, i - 1]:
+            add((i, j + 1), (i, j))
+
+    used = set()
+    loops = []
+    for u, vs in out_edges.items():
+        for v in vs:
+            if (u, v) in used:
+                continue
+            loop = [u]
+            prev, cur = u, v
+            used.add((prev, cur))
+            while cur != u:
+                loop.append(cur)
+                dx, dy = cur[0] - prev[0], cur[1] - prev[1]
+                cands = [w for w in out_edges[cur] if (cur, w) not in used]
+                if len(cands) == 1:
+                    nxt = cands[0]
+                else:
+                    # Saddle vertex: turn LEFT (-dy, dx) to hug the filled side.
+                    left = (cur[0] - dy, cur[1] + dx)
+                    nxt = left if left in cands else cands[0]
+                used.add((cur, nxt))
+                prev, cur = cur, nxt
+            loops.append(loop)
+    return loops
+
+
+def _rdp_open(pts, eps):
+    """Ramer-Douglas-Peucker simplification on an open 2D polyline."""
+    if len(pts) <= 2:
+        return list(pts)
+    a, b = pts[0], pts[-1]
+    ab = b - a
+    lab = math.hypot(ab[0], ab[1])
+    best_i, best_d = -1, -1.0
+    for i in range(1, len(pts) - 1):
+        ap = pts[i] - a
+        d = (abs(ab[0] * ap[1] - ab[1] * ap[0]) / lab
+             if lab > 1e-9 else math.hypot(ap[0], ap[1]))
+        if d > best_d:
+            best_d, best_i = d, i
+    if best_d > eps:
+        left = _rdp_open(pts[:best_i + 1], eps)
+        right = _rdp_open(pts[best_i:], eps)
+        return left[:-1] + right
+    return [a, b]
+
+
+def _smooth_contour(pts):
+    """Turn a rasterised pixel-staircase loop into a smooth architectural polygon.
+
+    True architectural corners (both incident edges >= 1.0 m) stay pinned;
+    short pixel-grid staircase steps are replaced by dual edge-midpoint chords,
+    lightly smoothed along gentle curves, and simplified with RDP.
+    """
+    # 1. Collapse collinear grid runs.
+    raw = [np.asarray(p, float) for p in pts]
+    clean = []
+    n = len(raw)
+    for i in range(n):
+        a, b, c = raw[(i - 1) % n], raw[i], raw[(i + 1) % n]
+        u, v = b - a, c - b
+        if abs(u[0] * v[1] - u[1] * v[0]) > 1e-9 or (u[0] * v[0] + u[1] * v[1]) < 0:
+            clean.append(b)
+    if len(clean) < 3:
+        return clean
+
+    # 2. Pin corners whose two incident runs are both >= 1.0 m.
+    m = len(clean)
+    lens = [float(np.linalg.norm(clean[(i + 1) % m] - clean[i])) for i in range(m)]
+    pinned = [lens[(i - 1) % m] >= 1.0 and lens[i] >= 1.0 for i in range(m)]
+
+    # 3. Dual edge-midpoint corner cutting on unpinned staircase steps.
+    cut = []
+    cap = 1.2
+    for i in range(m):
+        p0, p1 = clean[i], clean[(i + 1) % m]
+        L = lens[i]
+        if L < 1e-6:
+            continue
+        t0 = 0.0 if pinned[i] else min(0.5, cap / L)
+        t1 = 1.0 if pinned[(i + 1) % m] else max(0.5, 1.0 - cap / L)
+        q0 = p0 + t0 * (p1 - p0)
+        if not cut or np.linalg.norm(q0 - cut[-1]) > 1e-4:
+            cut.append(q0)
+        if t1 > t0 + 1e-5:
+            q1 = p0 + t1 * (p1 - p0)
+            if np.linalg.norm(q1 - cut[-1]) > 1e-4:
+                cut.append(q1)
+    if len(cut) > 1 and np.linalg.norm(cut[0] - cut[-1]) < 1e-4:
+        cut.pop()
+    if len(cut) < 3:
+        return clean
+
+    # 4. One light Laplacian pass on gentle curve vertices (keep sharp turns >= 35 deg).
+    k = len(cut)
+    sm = list(cut)
+    for i in range(k):
+        a, b, c = cut[(i - 1) % k], cut[i], cut[(i + 1) % k]
+        u, v = b - a, c - b
+        lu, lv = float(np.linalg.norm(u)), float(np.linalg.norm(v))
+        if lu < 1e-6 or lv < 1e-6:
+            continue
+        cos_a = float(np.clip(np.dot(u, v) / (lu * lv), -1.0, 1.0))
+        if cos_a > 0.82 and min(lu, lv) < 2.0:  # < ~35 deg turn
+            sm[i] = 0.25 * a + 0.5 * b + 0.25 * c
+
+    # 5. RDP simplification anchored at sharp corners (>= 30 deg).
+    k = len(sm)
+    anchors = []
+    for i in range(k):
+        a, b, c = sm[(i - 1) % k], sm[i], sm[(i + 1) % k]
+        u, v = b - a, c - b
+        lu, lv = float(np.linalg.norm(u)), float(np.linalg.norm(v))
+        if lu < 1e-6 or lv < 1e-6:
+            continue
+        cos_a = float(np.clip(np.dot(u, v) / (lu * lv), -1.0, 1.0))
+        if cos_a < 0.866:  # >= 30 deg corner
+            anchors.append(i)
+    if not anchors:
+        anchors = [0, k // 2]
+    out = []
+    for idx in range(len(anchors)):
+        i0 = anchors[idx]
+        i1 = anchors[(idx + 1) % len(anchors)]
+        if i1 > i0:
+            seg = sm[i0:i1 + 1]
+        else:
+            seg = sm[i0:] + sm[:i1 + 1]
+        simp = _rdp_open(seg, 0.035)
+        out.extend(simp[:-1])
+    return out if len(out) >= 3 else clean
+
+
+def _smooth_mask_slab(mask, x0, y0, z0, z1, min_area_m2=4.0, min_hole_m2=0.5):
+    """Convert a 2D boolean mask into watertight smooth-edged extruded slabs."""
+    verts, faces = [], []
+    min_cells = max(1, int(round(min_area_m2 / (DECK_CELL ** 2))))
+    min_hole_cells = max(1, int(round(min_hole_m2 / (DECK_CELL ** 2))))
+    nslabs = 0
+    for cnt, (j0, _j1, i0, _i1), sub in _label_components(mask):
+        if cnt < min_cells:
+            continue
+        # Fill tiny interior pinholes inside this component.
+        bg = ~sub
+        outside = _flood_outside(bg)
+        holes_mask = bg & ~outside
+        if holes_mask.any():
+            for h_cnt, (hj0, _hj1, hi0, _hi1), hsub in _label_components(holes_mask):
+                if h_cnt < min_hole_cells:
+                    ys_h, xs_h = np.where(hsub[1:-1, 1:-1])
+                    sub[hj0 + 1 + ys_h, hi0 + 1 + xs_h] = True
+        raw_loops = _trace_mask_loops(sub)
+        outer = None
+        holes = []
+        for loop in raw_loops:
+            world = [(x0 + (i0 + i) * DECK_CELL, y0 + (j0 + j) * DECK_CELL)
+                     for i, j in loop]
+            area2 = sum(world[k][0] * world[(k + 1) % len(world)][1]
+                        - world[(k + 1) % len(world)][0] * world[k][1]
+                        for k in range(len(world)))
+            sm = _smooth_contour(world)
+            if len(sm) < 3:
+                continue
+            sm_area2 = sum(sm[k][0] * sm[(k + 1) % len(sm)][1]
+                           - sm[(k + 1) % len(sm)][0] * sm[k][1]
+                           for k in range(len(sm)))
+            if area2 > 0:
+                if sm_area2 < 0:
+                    sm.reverse()
+                outer = sm
+            else:
+                if sm_area2 > 0:
+                    sm.reverse()
+                holes.append(sm)
+        if outer is None:
+            continue
+        loops = [outer] + holes
+        poly_loops = [[Vector((float(p[0]), float(p[1]), 0.0)) for p in lp]
+                      for lp in loops]
+        tris = tessellate_polygon(poly_loops)
+        if not tris:
+            continue
+        flat_xy = [p for lp in loops for p in lp]
+        n_pts = len(flat_xy)
         b = len(verts)
-        verts += [(xa, ya, z0), (xb, ya, z0), (xb, yb, z0), (xa, yb, z0),
-                  (xa, ya, z1), (xb, ya, z1), (xb, yb, z1), (xa, yb, z1)]
-        faces += [(b, b + 3, b + 2, b + 1), (b + 4, b + 5, b + 6, b + 7),
-                  (b, b + 1, b + 5, b + 4), (b + 1, b + 2, b + 6, b + 5),
-                  (b + 2, b + 3, b + 7, b + 6), (b + 3, b, b + 4, b + 7)]
-    return verts, faces, len(rects)
+        for p in flat_xy:
+            verts.append((float(p[0]), float(p[1]), z0))
+        for p in flat_xy:
+            verts.append((float(p[0]), float(p[1]), z1))
+        for i1, i2, i3 in tris:
+            p1, p2, p3 = flat_xy[i1], flat_xy[i2], flat_xy[i3]
+            cross = ((p2[0] - p1[0]) * (p3[1] - p1[1])
+                     - (p2[1] - p1[1]) * (p3[0] - p1[0]))
+            if abs(cross) < 1e-8:
+                continue
+            if cross < 0:
+                i2, i3 = i3, i2
+            # Top cap (+Z) and bottom cap (-Z).
+            faces.append((b + n_pts + i1, b + n_pts + i2, b + n_pts + i3))
+            faces.append((b + i1, b + i3, b + i2))
+        # Side walls along outer (CCW) and hole (CW) boundaries — outward normals.
+        off = 0
+        for lp in loops:
+            ln = len(lp)
+            for k in range(ln):
+                u = off + k
+                v = off + (k + 1) % ln
+                faces.append((b + u, b + v, b + n_pts + v, b + n_pts + u))
+            off += ln
+        nslabs += 1
+    return verts, faces, nslabs
 
 
 def _add_decks(coll, root):
@@ -1226,7 +1478,13 @@ def _add_decks(coll, root):
         # grow back to the wall line, never past the dilated wall band
         deck = _dilate(inside & ~closed, DECK_GAP) & inside
         room = deck.copy()
-        existing = horiz & (np.abs(z.mean(1) - level) < 0.3)
+        if abs(level - 36.5) < 0.01:
+            # Forward skylight floor sits at 36.45 m while the aft tower floor
+            # sits at 35.95 m; recognise both as existing so we never float a
+            # duplicate slab 0.5 m above the real aft floor.
+            existing = horiz & (np.abs(z.mean(1) - 36.2) < 0.45)
+        else:
+            existing = horiz & (np.abs(z.mean(1) - level) < 0.3)
         # Porthole storey: SKP only has a thin outer walkway at 18 m, so
         # subtracting those faces would leave the cabin floor empty. Keep
         # the interior fill; skip the existing-deck subtraction here only.
@@ -1241,22 +1499,20 @@ def _add_decks(coll, root):
         if level >= 26.5:
             # Midship open pool & glass-atrium cutout between the two curved
             # tower facades (R=50.83 m arcs centred at x=-62.38 and x=+83.38).
-            # Superstructure_White & Deck_Wood already carry every real floor
-            # and terrace here; Interior_Decks would float with jagged voxel
-            # edges above the indoor pool and inside the double-height void.
+            # Tuck slab edges 10 cm behind the curved glass mullions so they
+            # never poke outside or leave a floating air gap behind the glass.
             xs_c = x0 + (np.arange(nx) + 0.5) * DECK_CELL
             ys_c = y0 + (np.arange(ny) + 0.5) * DECK_CELL
             dy = np.minimum(np.abs(ys_c), 24.0)
             arc = np.sqrt(np.maximum(50.83 ** 2 - dy ** 2, 0.0))
-            midship = ((xs_c[None, :] >= (-62.38 + arc)[:, None] - 0.35)
-                       & (xs_c[None, :] <= (83.38 - arc)[:, None] + 0.35))
+            midship = ((xs_c[None, :] >= (-62.38 + arc)[:, None] - 0.10)
+                       & (xs_c[None, :] <= (83.38 - arc)[:, None] + 0.10))
             deck &= ~midship
             room &= ~midship
         rooms[level] = room
-        # morphological opening drops sub-metre speckles left in balcony bays;
-        # inset lower-hull slabs by 1 cell (0.2 m) so they never poke through
-        # the curved bow or vertical stern transom skin.
-        deck &= _dilate(~_dilate(~deck, DECK_SPECKLE), DECK_SPECKLE)
+        # Light 1-cell opening breaks single-pixel bridges without chewing off
+        # tapered room corners; _smooth_mask_slab drops islands < 4 m2.
+        deck &= _dilate(~_dilate(~deck, 1), 1)
         if level < 17.5:
             deck &= ~_dilate(~deck, 1)
         if abs(level - 18.0) < 0.01:
@@ -1267,7 +1523,7 @@ def _add_decks(coll, root):
             ys_c = y0 + (np.arange(ny) + 0.5) * DECK_CELL
             deck &= (xs_c[None, :] >= -125.3) & (np.abs(ys_c[:, None]) <= 21.6)
         top = level - DECK_DROP
-        v, f, nrect = _rect_boxes(deck, x0, y0, top - DECK_T, top)
+        v, f, nrect = _smooth_mask_slab(deck, x0, y0, top - DECK_T, top)
         off = len(verts)
         verts += v
         faces += [tuple(i + off for i in face) for face in f]
@@ -1975,6 +2231,228 @@ def _lower_midship_pool(T, UV, M):
     return T, UV, M
 
 
+def _recess_midship_pools(T, UV, M):
+    """Recess both midship pools (outdoor semi-circular pool on y > 0 and
+    indoor rectangular pool on y < 0) flush into thickened deck slabs,
+    matching the stern infinity pool's sunken coping/water construction.
+    """
+    cx, cy = SHIP_CENTER
+    z_out_deck = 27.9529
+    z_out_rim = 27.980
+    z_out_water = 27.850
+    z_out_basin = 27.050
+    z_out_soffit = 26.150
+
+    z_in_deck = 26.9529
+    z_in_rim = 26.980
+    z_in_water = 26.850
+    z_in_basin = 25.550
+    z_in_soffit = 25.350
+    coping_w = 0.45
+
+    lx = T[:, :, 0] - cx
+    ly = T[:, :, 1] - cy
+    lz = T[:, :, 2]
+    xmin, xmax = lx.min(1), lx.max(1)
+    ymin, ymax = ly.min(1), ly.max(1)
+    zmin, zmax = lz.min(1), lz.max(1)
+
+    n = np.cross(T[:, 1] - T[:, 0], T[:, 2] - T[:, 0])
+    ln = np.linalg.norm(n, axis=1) + 1e-12
+    horiz = np.abs(n[:, 2] / ln) > 0.9
+
+    # 1) Extract exact outer arc vertices of the outdoor pool from the raw SKP
+    #    Pool_Water top polygon so the coping rim meets Deck_Wood with 0 mm gap.
+    out_box = (xmin >= -4.6) & (xmax <= 25.6) & (ymin >= 11.9) & (ymax <= 21.9)
+    out_water_top = out_box & (M == 25) & (zmin >= 28.90)
+    raw_pts = np.unique(
+        np.round(np.column_stack([lx[out_water_top].ravel(),
+                                  ly[out_water_top].ravel()]), 4),
+        axis=0,
+    )
+    arc_pts = sorted([(float(x), float(y)) for x, y in raw_pts if y <= 20.05])
+    # Full D-shaped outer loop (CCW in plan: left side -> curve -> right side -> outer edge)
+    out_outer = [(-4.5, 21.92)] + arc_pts + [(25.5, 21.92)]
+    # Inset inner water loop by coping_w toward the pool interior (center near (10.5, 21.8))
+    out_inner = []
+    for k, (px, py) in enumerate(out_outer):
+        if k == 0:
+            out_inner.append((-4.5 + coping_w, 21.35))
+        elif k == len(out_outer) - 1:
+            out_inner.append((25.5 - coping_w, 21.35))
+        elif k == 1:
+            out_inner.append((-4.5 + coping_w, py + 0.15))
+        elif k == len(out_outer) - 2:
+            out_inner.append((25.5 - coping_w, py + 0.15))
+        else:
+            # Inward normal along the circular arc (center at (10.5, 30.0))
+            dx, dy = 10.5 - px, 30.0 - py
+            d = math.hypot(dx, dy) + 1e-12
+            out_inner.append((px + coping_w * dx / d, py + coping_w * dy / d))
+
+    # 2) Drop old raised outdoor & indoor pool tank faces and outdoor z=27.95 cap
+    drop_out = (out_box & np.isin(M, (0, 25)) & (zmin >= 27.40) & (zmax <= 29.10))
+    drop_out_cap = (out_box & (M == 6) & horiz & (np.abs(lz.mean(1) - z_out_deck) < 0.08))
+    in_box = (xmin >= -4.6) & (xmax <= 25.6) & (ymin >= -21.75) & (ymax <= -13.90)
+    drop_in = (in_box & np.isin(M, (0, 6, 21, 25))
+               & (zmin >= 26.90) & (zmax > 27.05) & (zmax <= 28.60))
+
+    # 3) Punch exact convex cutouts for BOTH pools out of the surrounding
+    #    horizontal deck triangles (SKP's Deck_Wood/Hull_White triangle fan at
+    #    z=27.95 spans across the outdoor semi-circle, and the z=26.95 floor
+    #    spans across the indoor pool rectangle).
+    def punch_convex_hole(ts, uvs, ms, loop, center_xy):
+        parts = []
+        rt, ru, rm = ts, uvs, ms
+        npts = len(loop)
+        for i in range(npts):
+            if not len(rt):
+                break
+            o0, o1 = loop[i], loop[(i + 1) % npts]
+            ex, ey = o1[0] - o0[0], o1[1] - o0[1]
+            nx_e, ny_e = ey, -ex
+            if (nx_e * (0.5 * (o0[0] + o1[0]) - center_xy[0])
+                    + ny_e * (0.5 * (o0[1] + o1[1]) - center_xy[1])) < 0:
+                nx_e, ny_e = -nx_e, -ny_e
+            ox, oy = cx + o0[0], cy + o0[1]
+            # Keep pieces strictly outside this edge; continue clipping the inside
+            ot, ou, om = _clip_tris_plane(
+                rt, ru, rm, lambda p, ox=ox, oy=oy, nx_e=nx_e, ny_e=ny_e:
+                -((p[:, 0] - ox) * nx_e + (p[:, 1] - oy) * ny_e))
+            if len(ot):
+                parts.append((ot, ou, om))
+            rt, ru, rm = _clip_tris_plane(
+                rt, ru, rm, lambda p, ox=ox, oy=oy, nx_e=nx_e, ny_e=ny_e:
+                (p[:, 0] - ox) * nx_e + (p[:, 1] - oy) * ny_e)
+        return parts
+
+    in_rx0, in_rx1 = -4.5, 25.5
+    in_ry0, in_ry1 = -21.65, -14.0
+    in_outer = [(in_rx0, in_ry0), (in_rx1, in_ry0), (in_rx1, in_ry1), (in_rx0, in_ry1)]
+
+    alive = ~(drop_out | drop_out_cap | drop_in)
+    out_floor_hit = (
+        alive & horiz
+        & (np.abs(lz.mean(1) - z_out_deck) < 0.08)
+        & (xmax > -4.45) & (xmin < 25.45)
+        & (ymax > 12.05) & (ymin < 21.85)
+    )
+    in_floor_hit = (
+        alive & horiz
+        & (np.abs(lz.mean(1) - z_in_deck) < 0.08)
+        & (xmax > in_rx0 + 0.05) & (xmin < in_rx1 - 0.05)
+        & (ymax > in_ry0 + 0.05) & (ymin < in_ry1 - 0.05)
+    )
+    keep_base = alive & ~out_floor_hit & ~in_floor_hit
+
+    c_parts = []
+    if out_floor_hit.any():
+        c_parts.extend(punch_convex_hole(
+            T[out_floor_hit], UV[out_floor_hit], M[out_floor_hit],
+            out_outer, (10.5, 20.5)))
+    if in_floor_hit.any():
+        c_parts.extend(punch_convex_hole(
+            T[in_floor_hit], UV[in_floor_hit], M[in_floor_hit],
+            in_outer, (10.5, -17.825)))
+
+    # 4) Build new flush recessed pool geometry + thickened midship deck slab fascia/soffit
+    new_t, new_uv, new_m = [], [], []
+
+    def add_tri(a, b, c, mat, want_n):
+        va = np.array((cx + a[0], cy + a[1], a[2]), dtype=np.float64)
+        vb = np.array((cx + b[0], cy + b[1], b[2]), dtype=np.float64)
+        vc = np.array((cx + c[0], cy + c[1], c[2]), dtype=np.float64)
+        if float(np.cross(vb - va, vc - va) @ np.array(want_n)) < 0:
+            vb, vc = vc, vb
+        new_t.append([va, vb, vc])
+        new_uv.append(np.zeros((3, 2)))
+        new_m.append(mat)
+
+    def add_quad(a, b, c, d, mat, want_n):
+        add_tri(a, b, c, mat, want_n)
+        add_tri(a, c, d, mat, want_n)
+
+    def build_recessed_pool(outer_loop, inner_loop, center_xy,
+                            z_deck, z_rim, z_water, z_basin):
+        npts = len(outer_loop)
+        for i in range(npts):
+            j = (i + 1) % npts
+            o0, o1 = outer_loop[i], outer_loop[j]
+            i0, i1 = inner_loop[i], inner_loop[j]
+            ex, ey = o1[0] - o0[0], o1[1] - o0[1]
+            # Outward edge normal in plan (pointing away from center_xy)
+            nx_e, ny_e = ey, -ex
+            if nx_e * (0.5 * (o0[0] + o1[0]) - center_xy[0]) + ny_e * (0.5 * (o0[1] + o1[1]) - center_xy[1]) < 0:
+                nx_e, ny_e = -nx_e, -ny_e
+            # Flush coping top strip
+            add_quad((o0[0], o0[1], z_rim), (o1[0], o1[1], z_rim),
+                     (i1[0], i1[1], z_rim), (i0[0], i0[1], z_rim), 6, (0, 0, 1))
+            # Crisp 2.7 cm outer coping lip down to deck surface
+            add_quad((o0[0], o0[1], z_deck), (o1[0], o1[1], z_deck),
+                     (o1[0], o1[1], z_rim), (o0[0], o0[1], z_rim), 6, (nx_e, ny_e, 0))
+            # Recessed inner white basin wall down from coping to basin floor
+            add_quad((i0[0], i0[1], z_basin), (i1[0], i1[1], z_basin),
+                     (i1[0], i1[1], z_rim), (i0[0], i0[1], z_rim), 6, (-nx_e, -ny_e, 0))
+            # Recessed water surface fan & white basin floor fan
+            add_tri((center_xy[0], center_xy[1], z_water),
+                    (i0[0], i0[1], z_water), (i1[0], i1[1], z_water), 25, (0, 0, 1))
+            add_tri((center_xy[0], center_xy[1], z_basin),
+                    (i0[0], i0[1], z_basin), (i1[0], i1[1], z_basin), 6, (0, 0, 1))
+
+    # Outdoor semi-circular pool (sunk flush into z=27.953 deck)
+    build_recessed_pool(out_outer, out_inner, (10.5, 20.5),
+                        z_out_deck, z_out_rim, z_out_water, z_out_basin)
+
+    # Indoor rectangular pool (sunk flush into z=26.953 indoor hall floor)
+    in_inner = [(in_rx0 + coping_w, in_ry0 + coping_w),
+                (in_rx1 - coping_w, in_ry0 + coping_w),
+                (in_rx1 - coping_w, in_ry1 - coping_w),
+                (in_rx0 + coping_w, in_ry1 - coping_w)]
+    build_recessed_pool(in_outer, in_inner, (10.5, -17.825),
+                        z_in_deck, z_in_rim, z_in_water, z_in_basin)
+
+    # Thickened midship deck slab fascia & pool-belly soffit enclosure
+    # (1.80 m total slab thickness under outdoor deck, 1.60 m under indoor pool)
+    for s in (-1.0, 1.0):
+        add_quad((MIDSHIP_X0, s * 21.95, z_out_soffit),
+                 (MIDSHIP_X1, s * 21.95, z_out_soffit),
+                 (MIDSHIP_X1, s * 21.95, z_in_deck),
+                 (MIDSHIP_X0, s * 21.95, z_in_deck), 6, (0, s, 0))
+    # Outdoor pool thickened underside slab box (z = 26.15 .. 26.953)
+    for i in range(len(out_outer)):
+        j = (i + 1) % len(out_outer)
+        o0, o1 = out_outer[i], out_outer[j]
+        ex, ey = o1[0] - o0[0], o1[1] - o0[1]
+        nx_e, ny_e = ey, -ex
+        if nx_e * (0.5 * (o0[0] + o1[0]) - 10.5) + ny_e * (0.5 * (o0[1] + o1[1]) - 20.5) < 0:
+            nx_e, ny_e = -nx_e, -ny_e
+        add_quad((o0[0], o0[1], z_out_soffit), (o1[0], o1[1], z_out_soffit),
+                 (o1[0], o1[1], z_in_deck), (o0[0], o0[1], z_in_deck), 6, (nx_e, ny_e, 0))
+        add_tri((10.5, 20.5, z_out_soffit), (o0[0], o0[1], z_out_soffit),
+                (o1[0], o1[1], z_out_soffit), 6, (0, 0, -1))
+    # Indoor pool thickened soffit box enclosing recessed basin (z = 25.35 .. 26.953)
+    for i in range(4):
+        j = (i + 1) % 4
+        o0, o1 = in_outer[i], in_outer[j]
+        ex, ey = o1[0] - o0[0], o1[1] - o0[1]
+        nx_e, ny_e = ey, -ex
+        if nx_e * (0.5 * (o0[0] + o1[0]) - 10.5) + ny_e * (0.5 * (o0[1] + o1[1]) + 17.825) < 0:
+            nx_e, ny_e = -nx_e, -ny_e
+        add_quad((o0[0], o0[1], z_in_soffit), (o1[0], o1[1], z_in_soffit),
+                 (o1[0], o1[1], z_in_deck), (o0[0], o0[1], z_in_deck), 6, (nx_e, ny_e, 0))
+    add_quad((in_rx0, in_ry0, z_in_soffit), (in_rx1, in_ry0, z_in_soffit),
+             (in_rx1, in_ry1, z_in_soffit), (in_rx0, in_ry1, z_in_soffit), 6, (0, 0, -1))
+
+    T_all = [T[keep_base]] + [p[0] for p in c_parts] + [np.array(new_t, dtype=T.dtype)]
+    UV_all = [UV[keep_base]] + [p[1] for p in c_parts] + [np.array(new_uv, dtype=UV.dtype)]
+    M_all = [M[keep_base]] + [p[2] for p in c_parts] + [np.array(new_m, dtype=M.dtype)]
+    print(f"[ship] midship pools recessed: outdoor water z={z_out_water:.2f} (deck {z_out_deck:.2f}, "
+          f"slab {z_out_deck - z_out_soffit:.2f} m), indoor water z={z_in_water:.2f} "
+          f"(deck {z_in_deck:.2f}, slab {z_in_deck - z_in_soffit:.2f} m); "
+          f"{int((drop_out | drop_out_cap | drop_in).sum())} raised tris replaced by {len(new_t)} tris")
+    return np.concatenate(T_all), np.concatenate(UV_all), np.concatenate(M_all)
+
+
 def _trim_top_glass_houses(T, UV, M):
     """Shorten both top-deck glass houses by half (keeping the bay adjacent
     to each core shaft) and slide each outer white end cap inward to close it.
@@ -2635,6 +3113,7 @@ def build_ship() -> dict:
     T, UV, M = _mirror_arc_bay(T, UV, M)
     T, UV, M = _remove_cabin_storey(T, UV, M)
     T, UV, M = _lower_midship_pool(T, UV, M)
+    T, UV, M = _recess_midship_pools(T, UV, M)
     T, UV, M = _trim_top_glass_houses(T, UV, M)
     T, UV, M = _shorten_bow(T, UV, M)
     T, UV, M = _soften_bow_flare(T, UV, M)
