@@ -42,11 +42,11 @@ print(f"bounds:   {tuple(round(v, 2) for v in mn)} .. {tuple(round(v, 2) for v i
 
 check(20 < tris < 200000, "triangle budget")
 check(abs(mn.z) < 0.5, "hull sits on the waterline (z=0)")
-check(300 < mx.x - mn.x < 380, "ship length ~345 m")
+check(300 < mx.x - mn.x < 380, "ship length ~335 m")
 check(50 < mx.y - mn.y < 80, "beam ~64 m")
 check(45 < mx.z - mn.z < 70, "height ~58 m")
-check(abs((mn.x + mx.x) / 2) < 2.0 and abs((mn.y + mx.y) / 2) < 2.0,
-      "ship centred on the origin")
+check(abs((mn.x + mx.x) / 2) < 6.0 and abs((mn.y + mx.y) / 2) < 2.0,
+      "ship centred near the origin")
 
 mats = {m.name for m in bpy.data.materials if m.users}
 for name in ("Hull_Purple", "Superstructure_White", "Window_Glass",

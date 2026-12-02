@@ -217,6 +217,21 @@ TOP_GLASS_TRIM = (
     ( 64.30, 114.40,  89.35, 110.33, -20.98),   # aft: drop stern half
 )
 
+# Pull the sharp bow stem edge (centered x = -172.5 m) aft by 10 m so the
+# forward lower hull protrusion is 21.3 m instead of 31.3 m.
+BOW_SHORTEN = 10.0
+
+# Align the lower hull stern transom (z <= 17.95 m) with the upper aft
+# superstructure slope running from top parapet (119.60, 42.45) through the
+# lower sloped glass base (140.60, 22.95), unioned with a vertical trapezoidal
+# prism matching the overhanging z=22.5 stern deck ((149, +-22) -> (161.6, +-4)).
+STERN_SLOPE_X0, STERN_SLOPE_Z0 = 140.60, 22.95
+STERN_SLOPE_DX_DZ = (140.60 - 119.60) / (42.45 - 22.95)  # ~1.0769 (42.9 deg)
+STERN_CHAMFER_Y0, STERN_CHAMFER_Y1 = 14.67, 22.00
+STERN_CHAMFER_DX = 4.50
+STERN_PRISM_X0, STERN_PRISM_Y0 = 161.60, 4.00
+STERN_PRISM_X1, STERN_PRISM_Y1 = 149.00, 22.00
+
 # Balcony cabins (storeys 26.95-35.95 m after removing one 3 m storey):
 # the SKP back wall of every balcony is one opaque sheet at |y|=20.
 # It is replaced by a sliding glass door per balcony bay, a wall surface
@@ -469,6 +484,18 @@ def _open_hull_windows(T, UV, M):
             pts = [(round(float(x), 3), round(float(z), 3))
                    for x, z in T[k][:, :, [0, 2]].reshape(-1, 2)]
             P = _convex_hull(pts)
+            # Preserve the reflex stern corner (STERN_PRISM_X1, z2) where the
+            # vertical stern prism meets the 43-deg sloped hull on |y| = 22.
+            z2 = (STERN_SLOPE_X0 + STERN_SLOPE_DX_DZ * STERN_SLOPE_Z0
+                  - STERN_CHAMFER_DX - STERN_PRISM_X1) / STERN_SLOPE_DX_DZ
+            if z0 + 0.05 < z2 < z0 + 2.95:
+                P2 = []
+                for a_pt, b_pt in zip(P, P[1:] + P[:1]):
+                    P2.append(a_pt)
+                    if (a_pt[0] > STERN_PRISM_X1 + 0.05 and abs(b_pt[0] - STERN_PRISM_X1) < 0.05
+                            and a_pt[1] < z2 < b_pt[1]):
+                        P2.append((round(STERN_PRISM_X1, 3), round(z2, 3)))
+                P = P2
             print(f"[ship] hull plate s={s:+d} z={z0}: outline {_poly_area(P):.1f} m2,"
                   f" SKP {a[k].sum():.1f} m2")
             plates[(s, z0)] = (P, float(ay[k].mean()))
@@ -1675,6 +1702,180 @@ def _trim_top_glass_houses(T, UV, M):
     return T, UV, M
 
 
+def _shorten_bow(T, UV, M):
+    """Pull the forward bow stem vertices (centered x < -170 m) aft by
+    BOW_SHORTEN metres, keeping all adjoining hull/foredeck faces watertight.
+    """
+    if BOW_SHORTEN == 0.0:
+        return T, UV, M
+    T = T.copy()
+    stem_x = SHIP_CENTER[0] - 170.0
+    mask = T[:, :, 0] < stem_x
+    T[mask, 0] += BOW_SHORTEN
+    print(f"[ship] bow shortened by {BOW_SHORTEN:.1f} m ({int(mask.sum())} stem verts shifted)")
+    return T, UV, M
+
+
+def _clip_tris_plane(T, UV, M, dist_fn):
+    """Clip triangles to the half-space dist_fn(pts) <= 0."""
+    if len(T) == 0:
+        return T, UV, M
+    d = dist_fn(T.reshape(-1, 3)).reshape(-1, 3)
+    all_in = (d <= 1e-6).all(1)
+    all_out = (d > 1e-6).all(1)
+    cross = ~all_in & ~all_out
+    out_T, out_UV, out_M = [T[all_in]], [UV[all_in]], [M[all_in]]
+    if cross.any():
+        st, suv, sm = [], [], []
+        for tri, uv, mat, di in zip(T[cross], UV[cross], M[cross], d[cross]):
+            poly_v, poly_u = [], []
+            for j in range(3):
+                k = (j + 1) % 3
+                dj, dk = float(di[j]), float(di[k])
+                if dj <= 1e-6:
+                    poly_v.append(tri[j])
+                    poly_u.append(uv[j])
+                if (dj <= 1e-6) != (dk <= 1e-6):
+                    f = dj / (dj - dk)
+                    poly_v.append(tri[j] + f * (tri[k] - tri[j]))
+                    poly_u.append(uv[j] + f * (uv[k] - uv[j]))
+            for j in range(1, len(poly_v) - 1):
+                st.append([poly_v[0], poly_v[j], poly_v[j + 1]])
+                suv.append([poly_u[0], poly_u[j], poly_u[j + 1]])
+                sm.append(mat)
+        if st:
+            out_T.append(np.array(st, dtype=T.dtype))
+            out_UV.append(np.array(suv, dtype=UV.dtype))
+            out_M.append(np.array(sm, dtype=M.dtype))
+    return np.concatenate(out_T), np.concatenate(out_UV), np.concatenate(out_M)
+
+
+def _align_stern_hull(T, UV, M):
+    """Build the lower stern hull (z <= 17.95 m) as the exact watertight union
+    of:
+      1) the 42.9-deg sloped stern ramp continuing the upper superstructure line,
+      2) a vertical trapezoidal prism extruded from the overhanging z=22.5 stern
+         deck plan ((149, +-22) -> (161.6, +-4)) down to intersect the ramp.
+    """
+    cx, cy = SHIP_CENTER
+    k_ch = STERN_CHAMFER_DX / (STERN_CHAMFER_Y1 - STERN_CHAMFER_Y0)
+    k_pr = (STERN_PRISM_X0 - STERN_PRISM_X1) / (STERN_PRISM_Y1 - STERN_PRISM_Y0)  # 0.70
+
+    def x_center(z):
+        return cx + STERN_SLOPE_X0 + STERN_SLOPE_DX_DZ * (STERN_SLOPE_Z0 - z)
+
+    def x_side(z):
+        return x_center(z) - STERN_CHAMFER_DX
+
+    # Exact 3D intersection heights z_int(y) where the vertical prism meets the
+    # 42.9-deg sloped hull (y0=4.0, y1=14.67, y2=22.0).
+    y0, y1, y2 = STERN_PRISM_Y0, STERN_CHAMFER_Y0, STERN_CHAMFER_Y1
+    x_p0 = cx + STERN_PRISM_X0
+    x_p1 = cx + STERN_PRISM_X0 - k_pr * (y1 - y0)
+    x_p2 = cx + STERN_PRISM_X1
+    z_bot, z_top = -0.05, 17.95
+    x_c0 = cx + STERN_SLOPE_X0 + STERN_SLOPE_DX_DZ * STERN_SLOPE_Z0  # x_center(0)
+    z0 = (x_c0 - x_p0) / STERN_SLOPE_DX_DZ
+    z1 = (x_c0 - x_p1) / STERN_SLOPE_DX_DZ
+    z2 = (x_c0 - STERN_CHAMFER_DX - x_p2) / STERN_SLOPE_DX_DZ
+    x_b1 = x_center(z_bot)
+    x_b2 = x_side(z_bot)
+
+    zmax = T[:, :, 2].max(1)
+    zmin = T[:, :, 2].min(1)
+    xmin = T[:, :, 0].min(1)
+    xmax = T[:, :, 0].max(1)
+    n = np.cross(T[:, 1] - T[:, 0], T[:, 2] - T[:, 0])
+    ln = np.linalg.norm(n, axis=1) + 1e-12
+    nu = n / ln[:, None]
+
+    lower = (zmax <= 18.05) & (xmax > cx + 140.0)
+    # Keep the z=17.95 underside of the overhanging porthole storey intact
+    prom_soffit = (M == 6) & (zmin >= 17.85) & (zmax <= 18.05) & (xmax <= cx + 149.2)
+    # Drop old stern transom/chamfer faces and old z=17.95 aft terrace caps
+    stern_face = lower & (xmin >= cx + 157.5) & (np.abs(nu[:, 1]) < 0.9) & (np.abs(nu[:, 2]) < 0.9)
+    old_cap = lower & (zmin >= 17.85) & (xmax > cx + 149.2)
+    # Classify remaining lower-hull tris to clip: side plates vs horizontal decks
+    to_clip = lower & ~stern_face & ~old_cap & ~prom_soffit
+    is_side = to_clip & (np.abs(nu[:, 1]) > 0.9)
+    is_horiz = to_clip & ~is_side
+
+    T_keep = T[~(stern_face | old_cap | to_clip)]
+    UV_keep = UV[~(stern_face | old_cap | to_clip)]
+    M_keep = M[~(stern_face | old_cap | to_clip)]
+
+    # 1) Clip hull side plates (|y| = 22): x <= x_p2 for z >= z2, x <= x_side(z) for z <= z2
+    Ts, UVs, Ms = T[is_side], UV[is_side], M[is_side]
+    Ts_hi, UVs_hi, Ms_hi = _clip_tris_plane(Ts, UVs, Ms, lambda p: z2 - p[:, 2])
+    Ts_lo, UVs_lo, Ms_lo = _clip_tris_plane(Ts, UVs, Ms, lambda p: p[:, 2] - z2)
+    Ts_hi, UVs_hi, Ms_hi = _clip_tris_plane(Ts_hi, UVs_hi, Ms_hi, lambda p: p[:, 0] - x_p2)
+    Ts_lo, UVs_lo, Ms_lo = _clip_tris_plane(Ts_lo, UVs_lo, Ms_lo, lambda p: p[:, 0] - x_side(p[:, 2]))
+
+    # 2) Clip interior horizontal slabs (z=-0.05 waterline -> slope, z=14.95 -> prism)
+    Th, UVh, Mh = T[is_horiz], UV[is_horiz], M[is_horiz]
+    h_hi = Th[:, :, 2].mean(1) > z2
+    Th_hi, UVh_hi, Mh_hi = Th[h_hi], UVh[h_hi], Mh[h_hi]
+    Th_lo, UVh_lo, Mh_lo = Th[~h_hi], UVh[~h_hi], Mh[~h_hi]
+    for fn in (
+        lambda p: p[:, 0] - x_p0,
+        lambda p: p[:, 0] + k_pr * ((p[:, 1] - cy) - y0) - x_p0,
+        lambda p: p[:, 0] + k_pr * (-(p[:, 1] - cy) - y0) - x_p0,
+    ):
+        Th_hi, UVh_hi, Mh_hi = _clip_tris_plane(Th_hi, UVh_hi, Mh_hi, fn)
+    for fn in (
+        lambda p: p[:, 0] - x_center(p[:, 2]),
+        lambda p: p[:, 0] + k_ch * ((p[:, 1] - cy) - y1) - x_center(p[:, 2]),
+        lambda p: p[:, 0] + k_ch * (-(p[:, 1] - cy) - y1) - x_center(p[:, 2]),
+    ):
+        Th_lo, UVh_lo, Mh_lo = _clip_tris_plane(Th_lo, UVh_lo, Mh_lo, fn)
+
+    # 3) Build exact watertight union surface (vertical prism + sloped ramp + terrace deck)
+    new_t, new_uv, new_m = [], [], []
+
+    def add_quad(a, b, c, d, mat, want_n):
+        va, vb, vc, vd = (np.array(p, dtype=np.float64) for p in (a, b, c, d))
+        if float(np.cross(vb - va, vc - va) @ np.array(want_n)) < 0:
+            vb, vd = vd, vb
+        new_t.append([va, vb, vc])
+        new_t.append([va, vc, vd])
+        new_uv.extend([np.zeros((3, 2)), np.zeros((3, 2))])
+        new_m.extend([mat, mat])
+
+    # Vertical prism: center aft face (|y| <= 4)
+    add_quad((x_p0, cy - y0, z0), (x_p0, cy + y0, z0),
+             (x_p0, cy + y0, z_top), (x_p0, cy - y0, z_top), 26, (1, 0, 0))
+    # Vertical prism: port & starboard angled walls (each split at |y| = 14.67)
+    for s in (-1, 1):
+        add_quad((x_p0, cy + s * y0, z0), (x_p1, cy + s * y1, z1),
+                 (x_p1, cy + s * y1, z_top), (x_p0, cy + s * y0, z_top), 26, (1, s, 0))
+        add_quad((x_p1, cy + s * y1, z1), (x_p2, cy + s * y2, z2),
+                 (x_p2, cy + s * y2, z_top), (x_p1, cy + s * y1, z_top), 26, (1, s, 0))
+    # Sloped hull: center transom below intersection ridge (|y| <= 14.67)
+    add_quad((x_b1, cy - y0, z_bot), (x_b1, cy + y0, z_bot),
+             (x_p0, cy + y0, z0), (x_p0, cy - y0, z0), 26, (1, 0, 1))
+    for s in (-1, 1):
+        add_quad((x_b1, cy + s * y0, z_bot), (x_b1, cy + s * y1, z_bot),
+                 (x_p1, cy + s * y1, z1), (x_p0, cy + s * y0, z0), 26, (1, 0, 1))
+    # Sloped hull: port & starboard chamfers below intersection ridge (|y| in [14.67, 22])
+    for s in (-1, 1):
+        add_quad((x_b1, cy + s * y1, z_bot), (x_b2, cy + s * y2, z_bot),
+                 (x_p2, cy + s * y2, z2), (x_p1, cy + s * y1, z1), 26, (1, s, 1))
+    # Top open aft terrace deck at z = 17.95 (Deck_Wood, mat 13)
+    add_quad((x_p2, cy - y2, z_top), (x_p0, cy - y0, z_top),
+             (x_p0, cy + y0, z_top), (x_p2, cy + y2, z_top), 13, (0, 0, 1))
+
+    T_new = np.array(new_t, dtype=T.dtype)
+    UV_new = np.array(new_uv, dtype=UV.dtype)
+    M_new = np.array(new_m, dtype=M.dtype)
+
+    T = np.concatenate([T_keep, Ts_hi, Ts_lo, Th_hi, Th_lo, T_new])
+    UV = np.concatenate([UV_keep, UVs_hi, UVs_lo, UVh_hi, UVh_lo, UV_new])
+    M = np.concatenate([M_keep, Ms_hi, Ms_lo, Mh_hi, Mh_lo, M_new])
+    print(f"[ship] stern hull union (prism + 43-deg slope): {len(T_new)} union tris, "
+          f"intersection z=({z0:.2f}, {z1:.2f}, {z2:.2f}) m, waterline x={x_b1 - cx:.2f} m")
+    return T, UV, M
+
+
 def _add_core_shafts(coll, root):
     """Add full-height structural core shafts under the two top-deck white
     core boxes (forward mast core and aft funnel core), running continuously
@@ -1697,6 +1898,8 @@ def build_ship() -> dict:
     T, UV, M = _remove_cabin_storey(T, UV, M)
     T, UV, M = _lower_midship_pool(T, UV, M)
     T, UV, M = _trim_top_glass_houses(T, UV, M)
+    T, UV, M = _shorten_bow(T, UV, M)
+    T, UV, M = _align_stern_hull(T, UV, M)
     T, UV, M = _hull_porthole_band(T, UV, M)
     T, UV, M = _fix_asymmetric_glass(T, UV, M)
     T, UV, M = _fix_coplanar(T, UV, M)
