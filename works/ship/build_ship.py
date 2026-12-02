@@ -97,9 +97,9 @@ SHIP_WATERLINE = 0.0
 
 # Storey levels (m above waterline) that get a full deck slab: the hull
 # decks behind the portholes and every superstructure storey, read from the
-# SKP glazing/cladding bands (18-22.5-27, then 3 m to 39, roof 39.5, top 44).
-DECK_LEVELS = (6.0, 9.0, 12.0, 15.0, 18.0, 22.5, 27.0, 30.0, 33.0, 36.0,
-               39.5, 44.0)
+# SKP glazing/cladding bands (18-22.5-27, then 3 m to 36 after removing one
+# 3 m cabin storey, roof 36.5, top 41).
+DECK_LEVELS = (6.0, 9.0, 12.0, 15.0, 18.0, 22.5, 27.0, 30.0, 33.0, 36.5, 41.0)
 DECK_CELL = 0.2          # raster resolution of the deck outline
 DECK_T = 0.30            # slab thickness
 DECK_DROP = 0.04         # slab top below the storey level (under SKP decks)
@@ -186,12 +186,19 @@ ARC_BAY_Y = (21.9, 27.3)
 ARC_BAY_MATS = (11, 18)   # Window_Glass wall, Glass_Ribbed_Back roof
 
 
-# Balcony cabins (storeys 26.95-38.95 m): the SKP back wall of every
-# balcony is one opaque sheet at |y|=20 (18.7 on the lowest +y storey).
+# Remove the lowest 3 m balcony-cabin storey (z 26.95-29.95 m) and drop
+# everything above it by 3 m so the 4 cabin storeys become 3 while keeping
+# the 45-degree bow/stern setback slope intact.
+DROP_STOREY_Z0 = 26.95
+DROP_STOREY_Z1 = 29.95
+DROP_STOREY_H = DROP_STOREY_Z1 - DROP_STOREY_Z0
+
+# Balcony cabins (storeys 26.95-35.95 m after removing one 3 m storey):
+# the SKP back wall of every balcony is one opaque sheet at |y|=20.
 # It is replaced by a sliding glass door per balcony bay, a wall surface
 # round it, partitions between the cabins and one ceiling light per cabin.
 CABIN_WALL_Y = (20.0, 18.7)
-CABIN_Z = (26.9, 39.0)
+CABIN_Z = (26.9, 36.0)
 CABIN_STOREY_H = 3.0
 CABIN_Y = 19.98          # new wall plane, just inside the divider ends
 CABIN_DEPTH = 7.0        # partition length into the ship
@@ -214,16 +221,17 @@ CABIN_LIGHT = (1.2, 0.6, 0.05)   # x, y, z size
 CABIN_LIGHT_IN = 2.5             # centre distance inside the wall
 LIGHT_CEIL_MAX = 1.2   # a fixture needs a ceiling this close above it
 LIGHT_RAYS = 8         # horizontal rays that must all hit the ship
-# Top-deck glass houses (z 44 deck, ceilings 46-48 m): the deck mask has no
-# room there, so their strip rows follow the ceiling found by ray casts.
-TOP_DECK_Z = 43.98
+# Top-deck glass houses (z 41 deck, ceilings 43-45 m after -3 m drop):
+# the deck mask has no room there, so their strip rows follow the ceiling
+# found by ray casts.
+TOP_DECK_Z = 40.98
 TOP_ROWS_Y = 7.5          # rows at |y| <= this, LIGHT_ROW_PITCH apart
 TOP_CEIL_MAX = 5.0        # ceiling search height above the deck
 TOP_SAMPLE = 0.5          # x step of the ceiling scan
 # A few real light sources so the whole ship glows from inside.  They cast
 # no shadows (light goes straight through decks and walls) and the floors
 # are light-linked out, so slabs neither block nor receive this light.
-INTERIOR_LIGHTS = tuple((x, 0.0, z) for z in (14.0, 34.0)
+INTERIOR_LIGHTS = tuple((x, 0.0, z) for z in (14.0, 31.0)
                         for x in (-100.0, -35.0, 35.0, 100.0))
 INTERIOR_LIGHT_POWER = 150000.0  # W per light
 INTERIOR_LIGHT_RADIUS = 6.0
@@ -1297,9 +1305,32 @@ def _add_glass_frames(coll, root):
     print(f"[ship] glass frames: {len(faces) // 6} bars")
 
 
+def _remove_cabin_storey(T, UV, M):
+    """Drop the lowest 3 m cabin storey (z 26.95-29.95 m) and shift
+    everything above it down by 3 m.
+
+    The flat deck/roof at z=26.95 (including the mirrored arc-bay roof) is
+    kept; the removed storey's walls and its top deck at z=29.95 are
+    dropped so they do not overlap z=26.95 after the shift.
+    """
+    zmin = T[:, :, 2].min(1)
+    zmax = T[:, :, 2].max(1)
+    at_z0 = (zmin >= DROP_STOREY_Z0 - 0.05) & (zmax <= DROP_STOREY_Z0 + 0.05)
+    drop = (zmin >= DROP_STOREY_Z0 - 0.05) & (zmax <= DROP_STOREY_Z1 + 0.05) & ~at_z0
+    T = T[~drop].copy()
+    UV = UV[~drop]
+    M = M[~drop]
+    above = T[:, :, 2].min(1) >= DROP_STOREY_Z1 - 0.05
+    T[above, :, 2] -= DROP_STOREY_H
+    print(f"[ship] remove storey {DROP_STOREY_Z0:.2f}-{DROP_STOREY_Z1:.2f} m: "
+          f"{int(drop.sum())} tris dropped, {int(above.sum())} tris shifted -{DROP_STOREY_H:.2f} m")
+    return T, UV, M
+
+
 def build_ship() -> dict:
     T, UV, M = _load_ship_triangles()
     T, UV, M = _mirror_arc_bay(T, UV, M)
+    T, UV, M = _remove_cabin_storey(T, UV, M)
     T, UV, M = _hull_porthole_band(T, UV, M)
     T, UV, M = _fix_coplanar(T, UV, M)
     T = T - np.array(
