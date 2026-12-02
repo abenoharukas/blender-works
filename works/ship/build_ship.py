@@ -229,17 +229,23 @@ TOP_GLASS_TRIM = (
     ( 64.30, 114.40,  89.35, 110.33, -20.98),   # aft: drop stern half
 )
 
-# Pull the sharp bow stem edge (centered x = -172.5 m) aft by 10 m so the
-# forward lower hull protrusion is 21.3 m instead of 31.3 m.
+# Smooth multi-station vertical axe bow (Icon of the Seas style, x in [-162.5, -78.5],
+# z in [-0.05, 14.95]): completely vertical stem at x = -162.5 m from forecastle down
+# through the waterline, lofted smoothly across BOW_STATIONS to meet full beam
+# (|y|=22.03) C1-tangently along the gentle crease (-128.5, 14.95) -> (-78.5, -0.05).
 BOW_SHORTEN = 10.0
-
-# Soften the bow hull shoulder flare: keep the top shoulder at (-128.5, +-22, 14.95)
-# and bow waterline knuckle at (-140.8, +-14.67, -0.05), but move the full-beam
-# waterline shoulder aft from x=-106.5 to x=-78.5 m so the hull widens gradually.
+BOW_STEM_TOP_X = -162.50
+BOW_STEM_WL_X = -162.50
 BOW_FLARE_TOP_X, BOW_FLARE_TOP_Z = -128.50, 14.95
 BOW_FLARE_BOT_X, BOW_FLARE_BOT_Z = -78.50, -0.05
-BOW_FLARE_KNUCKLE_X, BOW_FLARE_KNUCKLE_Y = -140.80, 14.67
 BOW_FLARE_BEAM_Y = 22.00
+BOW_OUTER_BEAM_Y = 22.03       # matches coplanar-offset Hull_Purple side plate
+BOW_STATIONS = 10
+BOW_Z_LEVELS = (-0.05, 2.95, 5.95, 8.95, 11.95, 14.95)
+
+# Red antifouling underwater hull (draft 8.7 m below waterline z = -0.05 m).
+HULL_DRAFT = 8.70
+HULL_KEEL_Z = BOW_FLARE_BOT_Z - HULL_DRAFT  # -8.75 m
 
 # Align the lower hull stern transom (z <= 17.95 m) with the upper aft
 # superstructure slope running from top parapet (119.60, 42.45) through the
@@ -1196,8 +1202,12 @@ def _add_decks(coll, root):
             deck &= ~core_cells
             room &= ~core_cells
         rooms[level] = room
-        # morphological opening drops sub-metre speckles left in balcony bays
+        # morphological opening drops sub-metre speckles left in balcony bays;
+        # inset lower-hull slabs by 1 cell (0.2 m) so they never poke through
+        # the curved bow or vertical stern transom skin.
         deck &= _dilate(~_dilate(~deck, DECK_SPECKLE), DECK_SPECKLE)
+        if level < 17.5:
+            deck &= ~_dilate(~deck, 1)
         top = level - DECK_DROP
         v, f, nrect = _rect_boxes(deck, x0, y0, top - DECK_T, top)
         off = len(verts)
@@ -1961,40 +1971,62 @@ def _shorten_bow(T, UV, M):
     return T, UV, M
 
 
+def _bow_u_vals():
+    return [(k / BOW_STATIONS) ** 1.15 for k in range(BOW_STATIONS + 1)]
+
+
+def _bow_x_stem(s: float) -> float:
+    return BOW_STEM_WL_X + (BOW_STEM_TOP_X - BOW_STEM_WL_X) * (s ** 1.25)
+
+
+def _bow_x_shoulder(s: float) -> float:
+    return BOW_FLARE_BOT_X + (BOW_FLARE_TOP_X - BOW_FLARE_BOT_X) * s
+
+
+def _bow_point(u: float, s: float, beam_y: float = BOW_OUTER_BEAM_Y):
+    """Centered (x, half_beam, z) on the smooth flared naval bow surface."""
+    xs = _bow_x_stem(s)
+    xe = _bow_x_shoulder(s)
+    x = xs + (xe - xs) * u
+    p = 1.15 - 0.43 * (s ** 0.85)
+    y = beam_y * (math.sin(0.5 * math.pi * u) ** p)
+    z = BOW_FLARE_BOT_Z + (BOW_FLARE_TOP_Z - BOW_FLARE_BOT_Z) * s
+    return (x, y, z)
+
+
 def _soften_bow_flare(T, UV, M):
-    """Widen the bow lower hull more gradually by moving the full-beam waterline
-    shoulder aft from x=-106.5 to BOW_FLARE_BOT_X (-78.5 m), trimming hull side
-    plates, interior partitions, bottom plates, and bow hull windows that fall
-    forward of the new gentler crease.
-    """
+    """Drop the 4-plane blocky SKP bow (x < -78.5, z <= 14.95), replace the
+    triangular foredeck with the matching curved foredeck, clip hull side
+    plates & interior walls cleanly inside the smooth curved bow envelope,
+    and remove intersecting bow hull windows.  The smooth welded curved bow
+    skin itself is added in _add_curved_bow() using Hull_Purple."""
     cx, cy = SHIP_CENTER
     dz = BOW_FLARE_TOP_Z - BOW_FLARE_BOT_Z
     dx_crease = BOW_FLARE_BOT_X - BOW_FLARE_TOP_X  # +50.0 m over 15.0 m
-    k_y = (BOW_FLARE_BEAM_Y - BOW_FLARE_KNUCKLE_Y) / (BOW_FLARE_BOT_X - BOW_FLARE_KNUCKLE_X)
 
     def x_crease(z):
         return cx + BOW_FLARE_TOP_X + (dx_crease / dz) * (BOW_FLARE_TOP_Z - z)
 
+    zmin = T[:, :, 2].min(1)
     zmax = T[:, :, 2].max(1)
     xmin = T[:, :, 0].min(1)
-    xmax = T[:, :, 0].max(1)
+    ay_min = np.abs(T[:, :, 1] - cy).min(1)
     n = np.cross(T[:, 1] - T[:, 0], T[:, 2] - T[:, 0])
     ln = np.linalg.norm(n, axis=1) + 1e-12
     nu = n / ln[:, None]
 
-    # 1) Drop old steeper bow flare triangles (Hull_Purple / Hull_White)
-    old_flare = (
-        np.isin(M, (0, 26))
-        & (zmax <= 15.05)
-        & (xmin >= cx - 141.0)
-        & (xmax <= cx - 106.0)
-        & (np.abs(nu[:, 1]) > 0.70)
-        & (np.abs(nu[:, 1]) < 0.98)
-        & (np.abs(nu[:, 2]) > 0.15)
-    )
+    # 1) Drop old blocky bow cheeks/flare (Hull_Purple / Hull_White not on |y|=22),
+    #    old interior diagonal bow bulkheads (x < -127.5, below z=14.95),
+    #    old triangular foredeck (z=14.95, x<-129), and old flat waterline bottom
+    #    caps (z<=0.05; closed below by the new 8.7 m underwater hull).
+    is_flat_side = (np.abs(nu[:, 1]) > 0.98) & (ay_min > 21.5)
+    old_bow_skin = np.isin(M, (0, 26)) & (zmax <= 15.05) & (xmin < cx - 106.0) & ~is_flat_side
+    old_bow_bulkhead = np.isin(M, (0, 6)) & (zmax <= 15.05) & (zmin < 14.85) & (xmin < cx - 127.5)
+    old_foredeck = (M == 6) & (zmin >= 14.85) & (zmax <= 15.05) & (xmin < cx - 129.0)
+    old_bottom = zmax <= 0.05
 
     # 2) Drop whole hull windows (Glass_Canopy / Glass_Canopy_Back) that fall
-    #    forward of or intersect the new gentler crease (with 0.5 m hull margin).
+    #    forward of or within 1.5 m of the gentle shoulder crease.
     drop_win = np.zeros(len(T), bool)
     win_idx = np.where(np.isin(M, HULL_WINDOW_MATS) & (zmax <= 15.05) & (xmin < cx + BOW_FLARE_BOT_X + 2.0))[0]
     if len(win_idx):
@@ -2025,11 +2057,9 @@ def _soften_bow_flare(T, UV, M):
     else:
         n_dropped_wins = 0
 
-    # 3) Clip all remaining lower-hull triangles (z <= 15.05) in the flare zone
-    #    against the two new flare half-spaces (|y| <= y_flare(x, z)).
-    #    Inset interior walls/partitions by 0.12 m so their cut edges stay
-    #    strictly behind the outer Hull_Purple bow flare skin (zero bleed-through).
-    drop_mask = old_flare | drop_win
+    # 3) Clip hull side plates at x >= x_crease(z) and clip interior walls/floors
+    #    cleanly inside the curved bow envelope (inset 0.25 m across 5 chords).
+    drop_mask = old_bow_skin | old_bow_bulkhead | old_foredeck | old_bottom | drop_win
     to_clip = ~drop_mask & (zmax <= 15.05) & (xmin < cx + BOW_FLARE_BOT_X + 0.5) & ~np.isin(M, HULL_WINDOW_MATS)
     T_keep = T[~(drop_mask | to_clip)]
     UV_keep = UV[~(drop_mask | to_clip)]
@@ -2037,58 +2067,200 @@ def _soften_bow_flare(T, UV, M):
 
     Tc, UVc, Mc = T[to_clip], UV[to_clip], M[to_clip]
     ay_c = np.abs(Tc[:, :, 1] - cy).min(1)
-    is_outer_skin = (zmax[to_clip] <= 0.1) | ((Mc == 26) & (ay_c > 21.5))
-    To, UVo, Mo = Tc[is_outer_skin], UVc[is_outer_skin], Mc[is_outer_skin]
-    Ti, UVi, Mi = Tc[~is_outer_skin], UVc[~is_outer_skin], Mc[~is_outer_skin]
-    for s in (-1.0, 1.0):
-        To, UVo, Mo = _clip_tris_plane(
-            To, UVo, Mo,
-            lambda p, s=s: s * (p[:, 1] - cy) - (BOW_FLARE_BEAM_Y + k_y * (p[:, 0] - x_crease(p[:, 2]))),
-        )
-        Ti, UVi, Mi = _clip_tris_plane(
-            Ti, UVi, Mi,
-            lambda p, s=s: s * (p[:, 1] - cy) - (BOW_FLARE_BEAM_Y - 0.12 + k_y * (p[:, 0] - x_crease(p[:, 2]))),
-        )
+    is_outer_side = (Mc == 26) & (ay_c > 21.5)
+    To, UVo, Mo = Tc[is_outer_side], UVc[is_outer_side], Mc[is_outer_side]
+    Ti, UVi, Mi = Tc[~is_outer_side], UVc[~is_outer_side], Mc[~is_outer_side]
+
+    To, UVo, Mo = _clip_tris_plane(To, UVo, Mo, lambda p: x_crease(p[:, 2]) - p[:, 0])
+
+    chord_planes = []
+    for ua, ub in ((0.0, 0.20), (0.20, 0.40), (0.40, 0.60), (0.60, 0.80), (0.80, 1.0)):
+        p0 = np.array(_bow_point(ua, 0.0, BOW_FLARE_BEAM_Y))
+        p1 = np.array(_bow_point(ub, 0.0, BOW_FLARE_BEAM_Y))
+        p2 = np.array(_bow_point(ub, 1.0, BOW_FLARE_BEAM_Y))
+        pn = np.cross(p1 - p0, p2 - p0)
+        if pn[1] < 0:
+            pn = -pn
+        pn /= np.linalg.norm(pn)
+        d0 = float(pn @ p0) - 0.25
+        chord_planes.append((pn, d0))
+
+    for pn, d0 in chord_planes:
+        for s in (-1.0, 1.0):
+            ns = np.array((pn[0], s * pn[1], pn[2]))
+            Ti, UVi, Mi = _clip_tris_plane(
+                Ti, UVi, Mi,
+                lambda p, ns=ns, d0=d0: (p[:, 0] - cx) * ns[0] + (p[:, 1] - cy) * ns[1] + p[:, 2] * ns[2] - d0,
+            )
     Tc = np.concatenate([To, Ti])
     UVc = np.concatenate([UVo, UVi])
     Mc = np.concatenate([Mo, Mi])
 
-    # 4) Add the new clean bow flare faces (Hull_Purple, outward normal).
-    #    Split port side at the collinear vertex (-138.51, +16.03, 2.75) shared
-    #    with the forward bow cheek so the seam stays watertight.
+    # 4) Replace triangular foredeck with exact curved forecastle deck at z = 14.95
+    u_vals = _bow_u_vals()
+    top_row = [_bow_point(u, 1.0, BOW_OUTER_BEAM_Y) for u in u_vals]
     new_t, new_uv, new_m = [], [], []
-
-    def add_tri(a, b, c, want_n):
-        va, vb, vc = (np.array(p, dtype=np.float64) for p in (a, b, c))
-        if float(np.cross(vb - va, vc - va) @ np.array(want_n)) < 0:
-            vb, vc = vc, vb
-        new_t.append([va, vb, vc])
-        new_uv.append(np.zeros((3, 2)))
-        new_m.append(26)
-
-    for s in (-1, 1):
-        A = (cx + BOW_FLARE_KNUCKLE_X, cy + s * BOW_FLARE_KNUCKLE_Y, BOW_FLARE_BOT_Z)
-        B = (cx + BOW_FLARE_TOP_X, cy + s * BOW_FLARE_BEAM_Y, BOW_FLARE_TOP_Z)
-        C = (cx + BOW_FLARE_BOT_X, cy + s * BOW_FLARE_BEAM_Y, BOW_FLARE_BOT_Z)
-        want = (-0.11, s * 0.93, -0.36)
-        if s == 1:
-            t_mid = (2.75 - BOW_FLARE_BOT_Z) / dz
-            P_mid = (
-                A[0] + t_mid * (B[0] - A[0]),
-                A[1] + t_mid * (B[1] - A[1]),
-                2.75,
-            )
-            add_tri(A, P_mid, C, want)
-            add_tri(P_mid, B, C, want)
+    for iu in range(len(u_vals) - 1):
+        p0, p1 = top_row[iu], top_row[iu + 1]
+        aL = np.array((cx + p0[0], cy + p0[1], BOW_FLARE_TOP_Z))
+        bL = np.array((cx + p1[0], cy + p1[1], BOW_FLARE_TOP_Z))
+        bR = np.array((cx + p1[0], cy - p1[1], BOW_FLARE_TOP_Z))
+        aR = np.array((cx + p0[0], cy - p0[1], BOW_FLARE_TOP_Z))
+        if iu == 0:
+            new_t.append([aL, bR, bL])
+            new_uv.append(np.zeros((3, 2)))
+            new_m.append(6)
         else:
-            add_tri(A, B, C, want)
+            new_t.extend([[aL, aR, bR], [aL, bR, bL]])
+            new_uv.extend([np.zeros((3, 2)), np.zeros((3, 2))])
+            new_m.extend([6, 6])
 
     T = np.concatenate([T_keep, Tc, np.array(new_t, dtype=T.dtype)])
     UV = np.concatenate([UV_keep, UVc, np.array(new_uv, dtype=UV.dtype)])
     M = np.concatenate([M_keep, Mc, np.array(new_m, dtype=M.dtype)])
-    print(f"[ship] bow flare softened to x={BOW_FLARE_BOT_X:.1f} m: {int(old_flare.sum())} old flare tris "
-          f"replaced, {n_dropped_wins} bow hull windows removed, {int(to_clip.sum())} -> {len(Tc)} tris clipped")
+    print(f"[ship] curved bow prep: {len(new_t)} foredeck tris, "
+          f"{n_dropped_wins} bow hull windows removed, {int(to_clip.sum())} -> {len(Tc)} tris clipped")
     return T, UV, M
+
+
+def _add_curved_bow(coll, root):
+    """Add the smooth-shaded welded multi-station curved purple bow skin
+    (10x5 quads per side) meeting Hull_Purple / Hull_Cabin_Plate_Purple at
+    |y| = 22.03 m C1-tangently with zero step or diagonal faceting."""
+    dz = BOW_FLARE_TOP_Z - BOW_FLARE_BOT_Z
+    u_vals = _bow_u_vals()
+    s_vals = [(z - BOW_FLARE_BOT_Z) / dz for z in BOW_Z_LEVELS]
+    grid = [[_bow_point(u, s, BOW_OUTER_BEAM_Y) for u in u_vals] for s in s_vals]
+
+    verts, faces = [], []
+    # Separate port and starboard vertex grids so the sharp stem crease (u=0)
+    # stays crisp while each curved cheek smooth-shades seamlessly.
+    for sgn in (1.0, -1.0):
+        idx = []
+        for iz in range(len(s_vals)):
+            row = []
+            for iu in range(len(u_vals)):
+                x, y, z = grid[iz][iu]
+                row.append(len(verts))
+                verts.append((float(x), float(sgn * y), float(z)))
+            idx.append(row)
+        for iz in range(len(s_vals) - 1):
+            for iu in range(len(u_vals) - 1):
+                i00, i10 = idx[iz][iu], idx[iz][iu + 1]
+                i11, i01 = idx[iz + 1][iu + 1], idx[iz + 1][iu]
+                v0, v1, v2 = np.array(verts[i00]), np.array(verts[i10]), np.array(verts[i11])
+                want = np.array((-0.35, sgn * 0.90, -0.25))
+                if float(np.cross(v1 - v0, v2 - v0) @ want) < 0:
+                    faces.append((i00, i01, i11, i10))
+                else:
+                    faces.append((i00, i10, i11, i01))
+
+    ob = _add_object(coll, root, "Hull_Bow", verts, faces, bpy.data.materials["Hull_Purple"])
+    for p in ob.data.polygons:
+        p.use_smooth = True
+    print(f"[ship] smooth curved bow: {len(faces)} quads ({BOW_STATIONS}x{len(s_vals)-1} per side, "
+          f"raked stem x={BOW_STEM_WL_X:.1f}..{BOW_STEM_TOP_X:.1f})")
+
+
+def _add_underwater_hull(coll, root):
+    """Build the 8.7 m red antifouling underwater hull (z = -0.05 down to
+    -8.75 m) seamlessly matching the curved bow waterline, parallel midbody,
+    and sloped stern waterline, with rounded bilges, stern cut-up, flat keel
+    bottom, and a sleek naval bulbous bow."""
+    mat = bpy.data.materials.new("Hull_Antifouling_Red")
+    mat.use_nodes = True
+    b = mat.node_tree.nodes["Principled BSDF"]
+    b.inputs["Base Color"].default_value = (0.36, 0.045, 0.038, 1.0)
+    b.inputs["Metallic"].default_value = 0.05
+    b.inputs["Roughness"].default_value = 0.34
+    b.inputs["Coat Weight"].default_value = 0.15
+    b.inputs["Coat Roughness"].default_value = 0.18
+
+    z_wl = BOW_FLARE_BOT_Z  # -0.05 m
+    z_keel_max = HULL_KEEL_Z  # -8.75 m
+
+    # Build longitudinal stations: (x_wl, y_wl, x_keel, y_keel, z_keel)
+    stations = []
+    # 1) Bow stations (exact match to _bow_point(u, 0.0) waterline, vertical axe bow)
+    for u in _bow_u_vals():
+        xw, yw, _ = _bow_point(u, 0.0, BOW_OUTER_BEAM_Y)
+        # Vertical axe stem down through upper/mid draft, curving smoothly into
+        # the flat keel at the bottom forefoot (x = -157.5 at z = -8.75).
+        xk = max(xw, -157.5 + (xw - BOW_STEM_WL_X) * 0.85)
+        s_w = u * u * (3.0 - 2.0 * u)
+        yk = max(0.0, yw - 3.8) * s_w
+        stations.append((xw, yw, xk, yk, z_keel_max))
+
+    # 2) Parallel midbody (full beam 22.03 m, flat keel 18.2 m at z = -8.75 m)
+    for xm in (0.0, 115.0):
+        stations.append((xm, BOW_OUTER_BEAM_Y, xm, 18.2, z_keel_max))
+
+    # 3) Stern cut-up / skeg run (x = 115.0 -> 160.87)
+    x_st_c0 = STERN_SLOPE_X0 + STERN_SLOPE_DX_DZ * (STERN_SLOPE_Z0 - z_wl)  # 165.37
+    x_st_side = x_st_c0 - STERN_CHAMFER_DX                                   # 160.87
+    n_stern = 6
+    for k in range(1, n_stern + 1):
+        v = k / n_stern
+        xw = 115.0 + v * (x_st_side - 115.0)
+        zk = z_keel_max + (z_wl - 1.40 - z_keel_max) * (v ** 1.45)
+        yk = 18.2 - 5.2 * (v ** 1.2)
+        stations.append((xw, BOW_OUTER_BEAM_Y, xw, yk, zk))
+
+    # 4) Stern chamfer waterline closure to transom tip (165.37, +-14.67 -> 0)
+    stations.append((x_st_c0, STERN_CHAMFER_Y0, x_st_c0 - 0.8, 10.5, z_wl - 0.45))
+    stations.append((x_st_c0, 0.0, x_st_c0, 0.0, z_wl))
+
+    # Cross-section bilge curve from waterline (0) down to keel chine (5)
+    bilge = (
+        (0.00, 1.000),
+        (0.32, 1.000),
+        (0.60, 0.960),
+        (0.80, 0.810),
+        (0.94, 0.520),
+        (1.00, 0.000),
+    )
+    n_st = len(stations)
+    n_r = len(bilge)
+
+    verts, faces = [], []
+    grid_idx = {1: [], -1: []}
+    for sgn in (1, -1):
+        for xw, yw, xk, yk, zk in stations:
+            col = []
+            for tz, ty in bilge:
+                z = z_wl + tz * (zk - z_wl)
+                x = xw + (tz ** 3.2) * (xk - xw)
+                y = sgn * (yk + ty * (yw - yk))
+                col.append(len(verts))
+                verts.append((float(x), float(y), float(z)))
+            grid_idx[sgn].append(col)
+
+    def add_quad_idx(i0, i1, i2, i3, want_n):
+        v0, v1, v2 = np.array(verts[i0]), np.array(verts[i1]), np.array(verts[i2])
+        if float(np.cross(v1 - v0, v2 - v0) @ np.array(want_n)) < 0:
+            faces.append((i0, i3, i2, i1))
+        else:
+            faces.append((i0, i1, i2, i3))
+
+    for sgn in (1, -1):
+        g = grid_idx[sgn]
+        for i in range(n_st - 1):
+            for r in range(n_r - 1):
+                i00, i10 = g[i][r], g[i + 1][r]
+                i11, i01 = g[i + 1][r + 1], g[i][r + 1]
+                add_quad_idx(i00, i10, i11, i01, (0.0, sgn * 0.9, -0.3))
+
+    gp, gs = grid_idx[1], grid_idx[-1]
+    for i in range(n_st - 1):
+        p0, p1 = gp[i][-1], gp[i + 1][-1]
+        s0, s1 = gs[i][-1], gs[i + 1][-1]
+        add_quad_idx(p0, p1, s1, s0, (0.0, 0.0, -1.0))
+
+    ob = _add_object(coll, root, "Hull_Underwater", verts, faces, mat)
+    for p in ob.data.polygons:
+        p.use_smooth = abs(p.normal[2]) < 0.95
+    print(f"[ship] underwater red hull (axe bow): draft {HULL_DRAFT:.1f} m "
+          f"(keel z={z_keel_max:.2f} m), {len(faces)} faces")
 
 
 def _clip_tris_plane(T, UV, M, dist_fn):
@@ -2340,8 +2512,10 @@ def build_ship() -> dict:
     _add_cabin_fronts(coll, root, cabins)
     hull_rooms = _add_hull_cabins(coll, root, hull_plates, hull_windows)
     _add_core_shafts(coll, root)
+    _add_curved_bow(coll, root)
     rooms = _add_decks(coll, root)
     _add_porthole_storey(coll, root)
+    _add_underwater_hull(coll, root)
     _add_yacht_railings(coll, root, railing_chains)
     _add_glass_frames(coll, root)
     _add_lights(coll, root, rooms, cabins, hull_rooms)

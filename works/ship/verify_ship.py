@@ -41,10 +41,10 @@ print(f"geometry: {verts} verts, {tris} tris")
 print(f"bounds:   {tuple(round(v, 2) for v in mn)} .. {tuple(round(v, 2) for v in mx)}")
 
 check(20 < tris < 200000, "triangle budget")
-check(abs(mn.z) < 0.5, "hull sits on the waterline (z=0)")
+check(abs(mn.z + 8.75) < 0.5, "keel sits at ~8.7 m draft")
 check(300 < mx.x - mn.x < 380, "ship length ~335 m")
 check(50 < mx.y - mn.y < 80, "beam ~64 m")
-check(45 < mx.z - mn.z < 70, "height ~58 m")
+check(55 < mx.z - mn.z < 75, "total height ~64 m (incl. 8.7 m draft)")
 check(abs((mn.x + mx.x) / 2) < 6.0 and abs((mn.y + mx.y) / 2) < 2.0,
       "ship centred near the origin")
 
@@ -67,7 +67,8 @@ for extra in ("Hull_Decks", "Bow_Front_Fill", "Bow_Front_Wall",
     check(extra not in bpy.data.objects, f"no invented geometry {extra}")
 for invented in ("Bow_Shell", "Stern_Shell", "Bow_Deck"):
     check(invented not in bpy.data.objects, f"hull not reshaped: no {invented}")
-for needed in ("Interior_Decks", "Window_Frames", "Deck_Bulwarks", "Deck_Railings"):
+for needed in ("Interior_Decks", "Window_Frames", "Deck_Bulwarks", "Deck_Railings",
+               "Hull_Underwater"):
     ob = bpy.data.objects.get(needed)
     check(ob is not None and len(ob.data.polygons) > 100, f"{needed} present")
 for name in ("Window_Glass", "Glass_Ribbed"):
