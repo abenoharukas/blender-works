@@ -10,6 +10,7 @@
 // @ts-expect-error Resolved at runtime by ComfyUI's web frontend (`/scripts/app.js`)
 import { app } from '../../scripts/app.js';
 import suzuranWorkflow from '../workflows/suzuran_hill_town.json';
+import { runComfyAutoLayout, type LGCanvas, type LGGraph } from './auto-layout';
 
 interface LiteGraphWidget {
   name: string;
@@ -191,7 +192,7 @@ function injectExtensionStyles(): void {
   const style = document.createElement('style');
   style.id = STYLE_ID;
   style.textContent = `
-    .bw-quickload-pill {
+    .bw-floating-bar {
       position: fixed;
       top: 50px;
       left: 196px;
@@ -199,30 +200,36 @@ function injectExtensionStyles(): void {
       display: flex;
       align-items: center;
       gap: 6px;
-      height: 34px;
-      padding: 0 14px;
+    }
+    .bw-quickload-pill {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      height: 32px;
+      padding: 0 12px;
       border-radius: 8px;
-      border: 1px solid rgba(200, 243, 107, 0.65);
-      background: rgba(18, 26, 21, 0.94);
-      backdrop-filter: blur(8px);
-      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
-      color: #d8fc83;
-      font: 600 12.5px/1 -apple-system, BlinkMacSystemFont, 'Space Grotesk', sans-serif;
+      border: 1px solid var(--border-color, #d4d9d5);
+      background: var(--comfy-menu-bg, #fafbfa);
+      box-shadow: 0 2px 8px rgba(38, 48, 41, 0.10);
+      color: var(--fg-color, #202522);
+      font: 600 12px/1 -apple-system, BlinkMacSystemFont, 'DM Sans', sans-serif;
       cursor: pointer;
-      transition: transform 0.14s, background 0.14s, border-color 0.14s, opacity 0.14s;
+      transition: transform 0.14s, background 0.14s, border-color 0.14s, color 0.14s;
     }
     .bw-quickload-pill.is-compact {
       height: 30px;
       padding: 0 11px;
-      font-size: 12px;
-      border-color: rgba(200, 243, 107, 0.38);
-      background: rgba(18, 26, 21, 0.84);
     }
     .bw-quickload-pill:hover {
       transform: translateY(-1px);
-      background: #c8f36b;
-      border-color: #c8f36b;
-      color: #10140f;
+      background: #edf2df;
+      border-color: #789800;
+      color: #4d6100;
+    }
+    .bw-layout-pill.is-done {
+      border-color: #789800;
+      background: #edf2df;
+      color: #4d6100;
     }
   `;
   document.head.appendChild(style);
@@ -232,9 +239,82 @@ function getGraph(): LiteGraphCanvasGraph | null {
   return (app?.graph as LiteGraphCanvasGraph | undefined) ?? null;
 }
 
+let layoutFeedbackTimer: number | null = null;
+
+function triggerAutoLayout(layoutBtn?: HTMLButtonElement | null): void {
+  const g = getGraph() as unknown as LGGraph | null;
+  const c = (app as { canvas?: LGCanvas })?.canvas ?? null;
+  const res = runComfyAutoLayout(g, c);
+  const btn = layoutBtn ?? (document.getElementById('bw-autolayout-pill') as HTMLButtonElement | null);
+  if (btn && res.movedCount > 0) {
+    const scopeText =
+      res.scope === 'group' ? '分组' : res.scope === 'selection' ? '选中' : '全图';
+    btn.textContent = `✓ 已整理${scopeText} (${res.movedCount})`;
+    btn.classList.add('is-done');
+    if (layoutFeedbackTimer !== null) window.clearTimeout(layoutFeedbackTimer);
+    layoutFeedbackTimer = window.setTimeout(() => {
+      btn.textContent = '✨ 自动布局';
+      btn.classList.remove('is-done');
+    }, 1600);
+  }
+}
+
+function patchCanvasContextMenuForAutoLayout(): void {
+  const canvas = (
+    app as {
+      canvas?: {
+        getCanvasMenuOptions?: (() => unknown[]) & { __bwLayoutPatched?: boolean };
+      };
+    }
+  )?.canvas;
+  const orig = canvas?.getCanvasMenuOptions;
+  if (!canvas || !orig || orig.__bwLayoutPatched) return;
+
+  const wrapped = function (this: unknown) {
+    const items = orig.call(this);
+    if (Array.isArray(items)) {
+      items.push(null, {
+        content: '✨ 自动布局 (Auto Layout · Shift+L)',
+        callback: () => triggerAutoLayout(),
+      });
+    }
+    return items;
+  };
+  wrapped.__bwLayoutPatched = true;
+  canvas.getCanvasMenuOptions = wrapped;
+}
+
+function bindAutoLayoutShortcut(): void {
+  const win = window as unknown as { __bwLayoutKeyBound?: boolean; __bwAutoLayout?: () => void };
+  win.__bwAutoLayout = () => triggerAutoLayout();
+  if (win.__bwLayoutKeyBound) return;
+  win.__bwLayoutKeyBound = true;
+
+  window.addEventListener('keydown', (event: KeyboardEvent) => {
+    if (!event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (event.key !== 'L' && event.key !== 'l') return;
+    const target = event.target as HTMLElement | null;
+    if (
+      target &&
+      (target.tagName === 'INPUT' ||
+        target.tagName === 'TEXTAREA' ||
+        target.tagName === 'SELECT' ||
+        target.isContentEditable)
+    ) {
+      return;
+    }
+    event.preventDefault();
+    triggerAutoLayout();
+  });
+}
+
 function mountTownLauncherButton(): void {
   injectExtensionStyles();
-  if (document.getElementById('bw-quickload-pill')) return;
+  if (document.getElementById('bw-floating-bar')) return;
+
+  const bar = document.createElement('div');
+  bar.id = 'bw-floating-bar';
+  bar.className = 'bw-floating-bar';
 
   const pill = document.createElement('button');
   pill.id = 'bw-quickload-pill';
@@ -242,6 +322,14 @@ function mountTownLauncherButton(): void {
   pill.className = 'bw-quickload-pill';
   pill.textContent = '🏙️ 一键加载日式坡道小镇';
   pill.title = '加载 / 重置默认日式坡道小镇 PCG 节点图 (Suzuran Hillside Town)';
+
+  const layoutBtn = document.createElement('button');
+  layoutBtn.id = 'bw-autolayout-pill';
+  layoutBtn.type = 'button';
+  layoutBtn.className = 'bw-quickload-pill bw-layout-pill is-compact';
+  layoutBtn.textContent = '✨ 自动布局';
+  layoutBtn.title = '自动排列节点（未选排全图，选中节点/分组只排局部 · 快捷键 Shift+L，Cmd+Z 可撤销）';
+  layoutBtn.addEventListener('click', () => triggerAutoLayout(layoutBtn));
 
   let isLoading = false;
   const syncVisibility = () => {
@@ -282,7 +370,8 @@ function mountTownLauncherButton(): void {
     syncVisibility();
   });
 
-  document.body.appendChild(pill);
+  bar.append(pill, layoutBtn);
+  document.body.appendChild(bar);
   syncVisibility();
   window.setInterval(() => {
     syncVisibility();
@@ -345,6 +434,7 @@ function applyForge3DCanvasStyle(): void {
       migrateAndHealTramNode(n);
     }
     canvas.setDirty?.(true, true);
+    patchCanvasContextMenuForAutoLayout();
   }
 }
 
@@ -352,6 +442,7 @@ app.registerExtension({
   name: 'BlenderWorks.TownViewport',
   async setup() {
     mountTownLauncherButton();
+    bindAutoLayoutShortcut();
     applyForge3DCanvasStyle();
     healAllGraphNodes();
     queueMicrotask(() => {
