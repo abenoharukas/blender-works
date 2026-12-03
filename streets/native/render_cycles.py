@@ -57,6 +57,13 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 from cycles_interiors import upgrade_cycles_interiors
+from cycles_realism import (
+    animate_camera_walk,
+    configure_camera_optics,
+    enhance_cycles_materials,
+    set_world_blue_cinematic,
+    setup_compositor,
+)
 ROOT = os.path.dirname(os.path.dirname(HERE))
 OUT = os.path.join(HERE, "out")
 ASSETS = "/Users/raku/repos/others/threert-assets"
@@ -130,8 +137,12 @@ def _parse_vec3(raw):
 
 def argv():
     args = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else sys.argv[1:]
-    opts = {"sky": "day", "view": "street", "model": DEFAULT_MODEL, "samples": None, "width": 1920,
-            "height": 1080, "tag": None, "pos": None, "target": None, "dir": None, "fov": None}
+    opts = {
+        "sky": "day", "view": "street", "model": DEFAULT_MODEL, "samples": None, "width": 1920,
+        "height": 1080, "tag": None, "pos": None, "target": None, "dir": None, "fov": None,
+        "cinematic": True, "wetness": 0.65, "focus_dist": 32.0, "fstop": 5.6,
+        "mist": 0.36, "bloom": 0.24, "frames": 1, "fps": 24, "glide_dist": 14.0,
+    }
     i = 0
     while i < len(args):
         if args[i] == "--sky":
@@ -156,6 +167,24 @@ def argv():
             opts["dir"] = _parse_vec3(args[i + 1]); i += 2
         elif args[i] == "--fov":
             opts["fov"] = float(args[i + 1]); i += 2
+        elif args[i] == "--no-cinematic":
+            opts["cinematic"] = False; i += 1
+        elif args[i] == "--wetness":
+            opts["wetness"] = float(args[i + 1]); i += 2
+        elif args[i] == "--focus-dist":
+            opts["focus_dist"] = float(args[i + 1]); i += 2
+        elif args[i] == "--fstop":
+            opts["fstop"] = float(args[i + 1]); i += 2
+        elif args[i] == "--mist":
+            opts["mist"] = float(args[i + 1]); i += 2
+        elif args[i] == "--bloom":
+            opts["bloom"] = float(args[i + 1]); i += 2
+        elif args[i] == "--frames":
+            opts["frames"] = int(args[i + 1]); i += 2
+        elif args[i] == "--fps":
+            opts["fps"] = int(args[i + 1]); i += 2
+        elif args[i] == "--glide-dist":
+            opts["glide_dist"] = float(args[i + 1]); i += 2
         else:
             i += 1
     return opts
@@ -536,6 +565,8 @@ def configure_render(samples, width, height):
     scene.cycles.adaptive_threshold = 0.02
     scene.cycles.use_denoising = True
     scene.cycles.denoiser = "OPENIMAGEDENOISE"
+    if hasattr(scene.cycles, "denoising_input_passes"):
+        scene.cycles.denoising_input_passes = "RGB_ALBEDO_NORMAL"
     scene.cycles.max_bounces = 10
     scene.cycles.diffuse_bounces = 4
     scene.cycles.glossy_bounces = 4
@@ -549,11 +580,11 @@ def configure_render(samples, width, height):
     scene.render.image_settings.file_format = "PNG"
     scene.render.image_settings.color_mode = "RGB"
     scene.render.film_transparent = False
-    scene.view_settings.view_transform = "Khronos PBR Neutral"
+    scene.view_settings.view_transform = "AgX"
     try:
         scene.view_settings.look = "AgX - Medium High Contrast"
     except TypeError:
-        pass
+        scene.view_settings.look = "None"
 
     # Metal GPU when available; otherwise Cycles falls back to CPU.
     prefs = bpy.context.preferences.addons.get("cycles")
@@ -565,6 +596,12 @@ def configure_render(samples, width, height):
                 dev.use = True
         except Exception as exc:  # noqa: BLE001 - optional backend
             print(f"[cycles] GPU setup skipped: {exc}")
+
+
+def render_animation(scene, frames_dir, opts):
+    scene.render.filepath = os.path.join(frames_dir, "frame_")
+    print(f"[cycles] animating {opts['frames']} frames @ {opts['fps']}fps -> {frames_dir}", flush=True)
+    bpy.ops.render.render(animation=True)
 
 
 def base_is_fresh(model_id):
@@ -629,13 +666,16 @@ def main():
         scene.view_settings.exposure = -1.0
         samples = opts["samples"] or 48
     elif opts["sky"] == "blue":
-        set_world_blue()
+        if opts["cinematic"]:
+            set_world_blue_cinematic()
+        else:
+            set_world_blue()
         add_sun((-0.75, 0.30, -0.35), 0.35, (0.58, 0.74, 1.0), angle_deg=8.0)
         # Clean exposure = 0.0 baseline: deeper blue-hour contrast & warm pools under each streetlamp
         add_street_lights(data, watt=260.0, cam_pos=cam_obj.location)
         tower_scale = 0.0018 if model_id == "stack" else 7.2
         apply_emission(emissions, 0.0062, tower_scale, sky="blue", tower_materials=tower_materials)
-        scene.view_settings.exposure = 0.0
+        scene.view_settings.exposure = 0.25 if opts["cinematic"] else 0.0
         samples = opts["samples"] or 128
     else:
         set_world_night()
@@ -643,16 +683,51 @@ def main():
         add_street_lights(data, watt=185.0, cam_pos=cam_obj.location)
         tower_scale = 0.0016 if model_id == "stack" else 6.0
         apply_emission(emissions, 0.0045, tower_scale, sky="night", tower_materials=tower_materials)
-        scene.view_settings.exposure = 0.0
+        scene.view_settings.exposure = 0.20 if opts["cinematic"] else 0.0
         samples = opts["samples"] or 96
 
     configure_render(samples, opts["width"], opts["height"])
+    if opts["cinematic"]:
+        enhance_cycles_materials(wetness=opts["wetness"])
+        configure_camera_optics(cam_obj, focus_dist=opts["focus_dist"], fstop=opts["fstop"])
+        setup_compositor(scene, sky=opts["sky"], mist_strength=opts["mist"], bloom_strength=opts["bloom"])
+    else:
+        scene.view_settings.view_transform = "Khronos PBR Neutral"
+        scene.view_settings.look = "None"
+
     tag = opts["tag"] or f"clear-{opts['sky']}"
     if opts["tag"] is None and model_id != DEFAULT_MODEL:
         tag += f"-{model_id}"
-    scene.render.filepath = os.path.join(OUT, f"cycles-{tag}-{view_label}.png")
-    print(f"[cycles] model={model_id} {tag} {opts['width']}x{opts['height']} {samples}spp -> {scene.render.filepath}")
-    bpy.ops.render.render(write_still=True)
+
+    if opts["frames"] > 1:
+        scene.render.use_persistent_data = True
+        scene.cycles.use_animated_seed = False
+        scene.cycles.max_bounces = 8
+        scene.cycles.diffuse_bounces = 3
+        scene.cycles.glossy_bounces = 4
+        scene.cycles.transmission_bounces = 8
+        scene.cycles.adaptive_threshold = 0.015
+        scene.cycles.sample_clamp_indirect = 8.0
+        scene.cycles.blur_glossy = 0.50
+        frames_dir = os.path.join(OUT, f"frames-{tag}-{view_label}")
+        os.makedirs(frames_dir, exist_ok=True)
+        animate_camera_walk(cam_obj, frames=opts["frames"], fps=opts["fps"], glide_dist=opts["glide_dist"])
+        render_animation(scene, frames_dir, opts)
+        ffmpeg = shutil.which("ffmpeg") or "/opt/homebrew/bin/ffmpeg"
+        mp4_path = os.path.join(OUT, f"cycles-{tag}-{view_label}.mp4")
+        if os.path.exists(ffmpeg):
+            subprocess.run([
+                ffmpeg, "-y", "-framerate", str(opts["fps"]),
+                "-i", os.path.join(frames_dir, "frame_%04d.png"),
+                "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18",
+                "-movflags", "+faststart", mp4_path,
+            ], check=True)
+            print(f"[cycles] encoded video -> {mp4_path}", flush=True)
+    else:
+        scene.render.filepath = os.path.join(OUT, f"cycles-{tag}-{view_label}.png")
+        print(f"[cycles] model={model_id} {tag} {opts['width']}x{opts['height']} {samples}spp -> {scene.render.filepath}")
+        bpy.ops.render.render(write_still=True)
 
 
-main()
+if __name__ == "__main__":
+    main()

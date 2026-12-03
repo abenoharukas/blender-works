@@ -145,6 +145,7 @@ def _parse_vec3(raw):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sky", choices=("day", "blue", "night"), default="blue")
+    parser.add_argument("--weather", choices=("clear", "cloudy", "rain", "fog"), default="clear")
     parser.add_argument("--view", choices=tuple(VIEWS.keys()), default="street")
     parser.add_argument("--samples", "--spp", dest="samples", type=int, default=128)
     parser.add_argument("--width", type=int, default=1920)
@@ -175,7 +176,7 @@ def main():
     fov = round(args.fov, 4) if args.fov is not None else round(vfov_50mm_deg(args.width, args.height), 4)
     view_label = "custom" if (has_custom_cam and args.view == "street") else args.view
 
-    tag = args.tag or f"clear-{args.sky}"
+    tag = args.tag or f"{args.weather}-{args.sky}"
     out_png = os.path.join(OUT, f"threert-{tag}-{view_label}.png")
     out_json = os.path.join(OUT, f"threert-{tag}-{view_label}.json")
     camera = {
@@ -188,7 +189,7 @@ def main():
         "hourSeq": 1,
         "playing": False,
         "speed": 1,
-        "weather": "clear",
+        "weather": args.weather,
         "view": args.view if args.view in ("street", "shotengai", "ikkodate", "overview") else "street",
         "viewSeq": 0,
     }

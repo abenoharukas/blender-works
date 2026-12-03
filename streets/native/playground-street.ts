@@ -47,11 +47,11 @@ const TIME_PRESETS = [
   { id: "night", label: "黑夜 22:30", hour: 22.5 },
 ] as const;
 
-const WEATHERS: { id: WeatherId; label: string; cloud: number; rain: number; fogDensity: number; fogIntensity: number }[] = [
-  { id: "clear", label: "晴朗 Clear", cloud: 0.12, rain: 0.0, fogDensity: 0.00002, fogIntensity: 4 },
-  { id: "cloudy", label: "多云 Cloudy", cloud: 0.78, rain: 0.0, fogDensity: 0.00005, fogIntensity: 8 },
-  { id: "rain", label: "下雨 Rain", cloud: 0.94, rain: 0.85, fogDensity: 0.00018, fogIntensity: 14 },
-  { id: "fog", label: "大雾 Fog", cloud: 0.58, rain: 0.0, fogDensity: 0.0014, fogIntensity: 28 },
+const WEATHERS: { id: WeatherId; label: string; cloud: number; rain: number; wetness: number; fogDensity: number; fogIntensity: number }[] = [
+  { id: "clear", label: "晴朗 Clear", cloud: 0.12, rain: 0.0, wetness: 0.0, fogDensity: 0.00002, fogIntensity: 4 },
+  { id: "cloudy", label: "多云 Cloudy", cloud: 0.78, rain: 0.0, wetness: 0.0, fogDensity: 0.00005, fogIntensity: 8 },
+  { id: "rain", label: "下雨 Rain", cloud: 0.52, rain: 0.85, wetness: 0.92, fogDensity: 0.00038, fogIntensity: 24 },
+  { id: "fog", label: "大雾 Fog", cloud: 0.58, rain: 0.0, wetness: 0.25, fogDensity: 0.0014, fogIntensity: 28 },
 ];
 
 const VIEWS: Record<ViewId, { label: string; pos: [number, number, number]; target: [number, number, number] }> = {
@@ -170,6 +170,7 @@ let liveHour = DEFAULT_HOUR;
 let syncedHourSeq = 0;
 let syncedViewSeq = 0;
 let currentRain = 0;
+let currentWetness = 0;
 let currentCloud = 0.12;
 let currentFogDensity = 0.00002;
 let currentFogIntensity = 4;
@@ -216,19 +217,20 @@ function applyLighting(
     // Keep heavy Mie haze (10x) for golden sunset scattering, taper to clean twilight air (~1.5x) at blue hour.
     sky.mieScale = 10.0 * (1.0 - 0.85 * blueHour);
     // Real civil-twilight sky luminance is ~40-80 nits (matching Cycles' cobalt BlueHourSky dome);
-    // 0.2 nits was negligible at EV100 8.0 (middle gray = 32 nits), leaving the sky dark purple.
+    // boost blue-hour sky glow under rain clouds so the twilight sky stays luminous cobalt instead of muddy brown.
+    const rainSkyBoost = weather === "rain" ? 1.85 : 1.0;
     sky.glow.setRGB(
       0.85 * (1 - blueHour) + 0.08 * blueHour,
-      0.95 * (1 - blueHour) + 0.24 * blueHour,
-      1.45 * (1 - blueHour) + 0.85 * blueHour,
+      0.95 * (1 - blueHour) + 0.26 * blueHour,
+      1.45 * (1 - blueHour) + 0.92 * blueHour,
     );
-    sky.glowIntensity = 0.08 * (1 - blueHour) + 52.0 * blueHour;
+    sky.glowIntensity = 0.08 * (1 - blueHour) + 52.0 * rainSkyBoost * blueHour;
     sky.horizonGlow.setRGB(
-      1.25 * (1 - blueHour) + 0.18 * blueHour,
+      1.25 * (1 - blueHour) + 0.16 * blueHour,
       0.90 * (1 - blueHour) + 0.34 * blueHour,
-      0.82 * (1 - blueHour) + 0.82 * blueHour,
+      0.82 * (1 - blueHour) + 0.88 * blueHour,
     );
-    sky.horizonGlowIntensity = 0.55 * (1 - blueHour) + 28.0 * blueHour;
+    sky.horizonGlowIntensity = 0.55 * (1 - blueHour) + 28.0 * rainSkyBoost * blueHour;
   }
 
   if (moon) {
@@ -340,6 +342,7 @@ export default defineGame<State>({
     syncedHourSeq = 0;
     syncedViewSeq = 0;
     currentRain = 0;
+    currentWetness = 0;
     currentCloud = 0.12;
     currentFogDensity = 0.00002;
     currentFogIntensity = 4;
@@ -348,12 +351,16 @@ export default defineGame<State>({
 
     const street = new GLTFModel("assets/playground_street_rt.glb", {
       functions: {
+        road_paint: wetLayer({ wet: 0.9, puddles: 0.75, puddleScale: 8 }),
         road: wetLayer({ wet: 1, puddles: 1, puddleScale: 8 }),
         lane: wetLayer({ wet: 1, puddles: 0.7, puddleScale: 8 }),
         asphalt: wetLayer({ wet: 1, puddles: 0.85, puddleScale: 7 }),
-        sidewalk: wetLayer({ wet: 0.85, puddles: 0.45, puddleScale: 6 }),
-        promenade_paver: wetLayer({ wet: 0.92, puddles: 0.65, puddleScale: 7 }),
+        sidewalk: wetLayer({ wet: 0.85, puddles: 0.55, puddleScale: 6 }),
+        promenade_paver: wetLayer({ wet: 0.92, puddles: 0.75, puddleScale: 7 }),
+        tactile_yellow: wetLayer({ wet: 0.85, puddles: 0.45, puddleScale: 6 }),
         plaza: wetLayer({ wet: 0.9, puddles: 0.8, puddleScale: 9 }),
+        lot_pad: wetLayer({ wet: 0.85, puddles: 0.6, puddleScale: 8 }),
+        ground: wetLayer({ wet: 0.75, puddles: 0.5, puddleScale: 10 }),
         // 3D Parallax Interior Mapping (WGSL) ONLY for windows without 3D interior geometry
         // (1F commercial storefronts now have real 3D furnished rooms behind clear transmissive `shop_glass`).
         // Keep more-specific prefixes (window_unlit_blinds) ahead of shorter prefixes (window_unlit).
@@ -415,8 +422,9 @@ export default defineGame<State>({
     scene.fog = fog;
 
     scene.rain = 0;
+    scene.wetness = 0;
     scene.cloudCover = 0.12;
-    scene.add(new RainCurtain());
+    scene.add(new RainCurtain({ drops: 24000, width: 0.012, length: 0.65, opacity: 0.52, emissive: [3.5, 4.2, 5.5] }));
 
     const v0 = VIEWS.street;
     const camera = new PerspectiveCamera(data.camera.fov, 16 / 9, 1.5, 24000);
@@ -538,14 +546,23 @@ export default defineGame<State>({
       Math.abs(target - cur) <= eps ? target : cur + (target - cur) * alpha;
     currentCloud = approach(currentCloud, wCfg.cloud, 1e-4);
     currentRain = approach(currentRain, wCfg.rain, 1e-4);
+    currentWetness = approach(currentWetness, wCfg.wetness, 1e-4);
     currentFogDensity = approach(currentFogDensity, wCfg.fogDensity, 1e-7);
     currentFogIntensity = approach(currentFogIntensity, wCfg.fogIntensity, 1e-3);
 
     f.scene.cloudCover = currentCloud;
     f.scene.rain = currentRain;
+    f.scene.wetness = currentWetness;
     if (f.scene.fog) {
       f.scene.fog.density = currentFogDensity;
       f.scene.fog.intensity = currentFogIntensity;
+      const hh = ((liveHour % 24) + 24) % 24;
+      const bh = smoothstep(18.0, 18.6, hh) * (1.0 - smoothstep(19.1, 20.0, hh));
+      if (bh > 0.05) {
+        f.scene.fog.color.setRGB(0.16, 0.27, 0.48);
+      } else {
+        f.scene.fog.color.setHex(parseInt(data.fog.color, 16));
+      }
     }
 
     if (f.state.viewSeq !== syncedViewSeq) {
