@@ -121,20 +121,13 @@ def build_blue_hour_ocean_world() -> None:
 
 
 def setup_blue_hour_lights() -> None:
-    """Replace harsh midday sun with a low twilight rim sun and dial back the
-    EEVEE interior fill lights so the starry ceiling downlights drive the mood."""
+    """Replace midday sun and remove any legacy shadowless interior point lights
+    so only the modelled starry ceiling downlights illuminate the ship interior."""
     for ob in list(bpy.data.objects):
         if ob.type != "LIGHT":
             continue
-        if ob.name in ("Sun", "Sky_Fill"):
+        if ob.name in ("Sun", "Sky_Fill") or ob.name.startswith("Ship_Interior_Light_"):
             bpy.data.objects.remove(ob, do_unlink=True)
-        elif ob.name.startswith("Ship_Interior_Light_"):
-            # Keep a very gentle warm core bounce fill for deep public halls;
-            # the 8 m enclosed cabins are lit primarily by their own downlights.
-            ob.data.energy = 10000.0
-            ob.data.color = (1.0, 0.80, 0.56)
-            ob.visible_camera = False
-            ob.visible_glossy = False
 
     # Soft low-angle dusk rim light grazing the bow and superstructure.
     rim_data = bpy.data.lights.new("BlueHour_RimSun", type="SUN")

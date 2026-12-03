@@ -307,16 +307,6 @@ TOP_DECK_Z = 40.98
 TOP_ROWS_Y = 7.5             # rows at |y| <= this, LIGHT_ROW_PITCH apart
 TOP_CEIL_MAX = 5.0           # ceiling search height above the deck
 TOP_SAMPLE = 0.5             # x step of the ceiling scan
-# A few real light sources so the whole ship glows from inside.  They cast
-# no shadows (light goes straight through decks and walls) and the floors
-# are light-linked out, so slabs neither block nor receive this light.
-INTERIOR_LIGHTS = tuple((x, 0.0, z) for z in (14.0, 31.0)
-                        for x in (-100.0, -35.0, 35.0, 100.0))
-INTERIOR_LIGHT_POWER = 150000.0  # W per light
-INTERIOR_LIGHT_RADIUS = 6.0
-INTERIOR_LIGHT_COLOR = (1.0, 0.86, 0.68)
-INTERIOR_LIGHT_CUTOFF = 120.0
-INTERIOR_LIGHT_SKIP = ("Interior_Decks", "Deck_", "Pool_Water")
 
 
 def _open_cabin_fronts(T, UV, M):
@@ -930,30 +920,6 @@ def _add_lights(coll, root, rooms, cabins, hull_rooms):
     print(f"[ship] round downlights: {count} ({n_cab_lights} in 8 m cabins), "
           f"{dropped} outside the ship dropped")
 
-
-def _add_interior_lights(coll, root):
-    """Shadowless point lights inside the ship; floors are light-linked out."""
-    skip = bpy.data.collections.new("Ship_Light_Skip")
-    for ob in coll.objects:
-        if ob.type == "MESH" and any(ob.name.startswith(k) for k in INTERIOR_LIGHT_SKIP):
-            skip.objects.link(ob)
-    for i, loc in enumerate(INTERIOR_LIGHTS):
-        ld = bpy.data.lights.new(f"Ship_Interior_Light_{i}", "POINT")
-        ld.energy = INTERIOR_LIGHT_POWER
-        ld.color = INTERIOR_LIGHT_COLOR
-        ld.shadow_soft_size = INTERIOR_LIGHT_RADIUS
-        ld.use_shadow = False
-        ld.use_custom_distance = True
-        ld.cutoff_distance = INTERIOR_LIGHT_CUTOFF
-        ob = bpy.data.objects.new(ld.name, ld)
-        ob.location = loc
-        coll.objects.link(ob)
-        ob.parent = root
-        ob.light_linking.receiver_collection = skip
-        for item in skip.collection_objects:
-            item.light_linking.link_state = "EXCLUDE"
-    print(f"[ship] interior lights: {len(INTERIOR_LIGHTS)} shadowless, "
-          f"{len(skip.objects)} floor objects excluded")
 
 
 def _mirror_arc_bay(T, UV, M):
@@ -3383,7 +3349,6 @@ def build_ship() -> dict:
     _add_yacht_railings(coll, root, railing_chains)
     _add_glass_frames(coll, root)
     _add_lights(coll, root, rooms, cabins, hull_rooms)
-    _add_interior_lights(coll, root)
 
     return {"verts": total_v, "tris": total_t, "objects": len(set(M.tolist()))}
 
@@ -3556,10 +3521,6 @@ def main() -> None:
     clear_scene()
     stats = build_ship()
     add_environment()
-    skip = bpy.data.collections["Ship_Light_Skip"]
-    skip.objects.link(bpy.data.objects["Sea"])
-    for item in skip.collection_objects:
-        item.light_linking.link_state = "EXCLUDE"
     add_cameras()
     setup_render()
     print(f"[ship] geometry: {stats['verts']} verts, {stats['tris']} tris, "
