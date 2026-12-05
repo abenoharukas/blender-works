@@ -14,8 +14,6 @@
     "web:dev": "vite --config works/shared/vite.config.mjs",
     "// web:build": "Bundle model_viewer + streets/web for Cloudflare -> model_viewer/out/cloudflare/",
     "web:build": "vite build --config works/shared/vite.config.mjs",
-    "// web:build:py": "Stage the same Cloudflare site with plain file copies (no JS bundling).",
-    "web:build:py": "python3 model_viewer/build_cloudflare_site.py",
     "// web:deploy": "web:build, then deploy to Cloudflare Workers with wrangler.",
     "web:deploy": "npm run web:build && wrangler deploy --config model_viewer/wrangler.jsonc",
 
