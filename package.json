@@ -7,25 +7,50 @@
     "doc": "docs"
   },
   "scripts": {
+    "// test": "No test suite in this repo; kept only because npm expects the key.",
     "test": "echo \"Error: no test specified\" && exit 1",
+
+    "// web:dev": "Start here: Vite dev server with hot reload -> http://localhost:8123/streets/web/",
     "web:dev": "vite --config works/shared/vite.config.mjs",
+    "// web:build": "Bundle model_viewer + streets/web for Cloudflare -> model_viewer/out/cloudflare/",
     "web:build": "vite build --config works/shared/vite.config.mjs",
+    "// web:build:py": "Stage the same Cloudflare site with plain file copies (no JS bundling).",
     "web:build:py": "python3 model_viewer/build_cloudflare_site.py",
+    "// web:deploy": "web:build, then deploy to Cloudflare Workers with wrangler.",
     "web:deploy": "npm run web:build && wrangler deploy --config model_viewer/wrangler.jsonc",
+
+    "// street:export": "Re-export streets/native/out/playground_street_rt.glb from Blender (bakes offline_emissive.json).",
     "street:export": "node streets/native/export_street_glb.mjs",
+    "// street:bundle": "Bundle streets/native/playground-street.ts into streets/native/out/playground-street.js for ThreeRT.",
     "street:bundle": "node /Users/raku/repos/others/ThreeRT/tools/bundle-game.ts streets/native/playground-street.ts -o streets/native/out/playground-street.js",
+    "// street:play": "street:bundle, then open the ThreeRT path-traced player window (native app, not the browser page).",
     "street:play": "npm run street:bundle && (test -f streets/native/out/playground_street_rt.glb && cp -f streets/native/out/playground_street_rt.glb /Users/raku/repos/others/ThreeRT/assets/playground_street_rt.glb 2>/dev/null || true) && /Users/raku/repos/others/ThreeRT/renderer/target/release/threert-render play streets/native/out/playground-street.js --assets /Users/raku/repos/others/ThreeRT",
+    "// threert:build": "Rebuild the ThreeRT renderer binary itself (bun; source lives in the sibling ThreeRT repo).",
     "threert:build": "bun /Users/raku/repos/others/ThreeRT/renderer/build.ts",
+
+    "// optics:diamond:bundle": "Bundle optics/diamond/diamond-optics.ts for ThreeRT.",
     "optics:diamond:bundle": "node /Users/raku/repos/others/ThreeRT/tools/bundle-game.ts optics/diamond/diamond-optics.ts -o optics/diamond/out/diamond-optics.js",
+    "// optics:diamond:render": "Offline ThreeRT render of the diamond caustics study -> optics/diamond/out/.",
     "optics:diamond:render": "node optics/diamond/render-diamond.mjs",
+    "// optics:prism:bundle": "Bundle optics/prism/prism-optics.ts for ThreeRT.",
     "optics:prism:bundle": "node /Users/raku/repos/others/ThreeRT/tools/bundle-game.ts optics/prism/prism-optics.ts -o optics/prism/out/prism-optics.js",
+    "// optics:prism:render": "Offline ThreeRT render of the prism study -> optics/prism/out/.",
     "optics:prism:render": "node optics/prism/render-prism.mjs",
+
+    "// comfy:build": "Build the ComfyUI townscape extension -> streets/comfy/dist/.",
     "comfy:build": "vite build --config streets/comfy/vite.extension.config.mjs",
+    "// comfy:watch": "Same as comfy:build, rebuilt on every source change.",
     "comfy:watch": "vite build --watch --config streets/comfy/vite.extension.config.mjs",
+    "// comfy:link": "Symlink the extension into ComfyUI/custom_nodes (pass -- /path/to/ComfyUI or set COMFYUI_PATH).",
     "comfy:link": "node streets/comfy/install_to_comfy.mjs",
+    "// comfy:start": "Launch the local ComfyUI server (hard-coded venv path).",
     "comfy:start": "/Users/raku/repos/others/ComfyUI/.venv/bin/python /Users/raku/repos/others/ComfyUI/main.py",
+    "// comfy:typecheck": "TypeScript check for streets/comfy only (no emit).",
     "comfy:typecheck": "tsc -p streets/comfy/tsconfig.json --noEmit",
+
+    "// plateau:build": "Generate the Tokyo Plateau web scene (plateau/scripts/build_plateau_tokyo.mjs).",
     "plateau:build": "node plateau/scripts/build_plateau_tokyo.mjs",
+    "// gltf:optimize": "gltf-transform optimize wrapper; pass input/output/flags after -- (see README).",
     "gltf:optimize": "gltf-transform optimize"
   },
   "repository": {
