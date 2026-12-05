@@ -60,7 +60,26 @@ export const DEFAULT_TOWN_SPEC = Object.freeze({
       Object.freeze({ plot: 0, model: 'stack', yawDeg: 180 }),
     ]),
   }),
-  pcgLayers: Object.freeze([]),
+  pcgLayers: Object.freeze([
+    Object.freeze({
+      id: 'tram_0',
+      kind: 'tram',
+      enabled: true,
+      anchor: 'stack_forecourt',
+      mode: 'elevated_viaduct',
+      trackLayout: 'passing_4track',
+      passingLoopLength: 264,
+      alongZ: 112,
+      fromX: -604,
+      toX: 604,
+      deckHeight: 8.2,
+      withStation: true,
+      stationX: 0,
+      trainCount: 3,
+      carScheme: 'retro_cream_green',
+      points: Object.freeze([]),
+    }),
+  ]),
   atmosphere: Object.freeze({
     hour: 22.5,
     weather: 'clear',
@@ -314,12 +333,13 @@ export function normalizeTownSpec(input = {}) {
     }
   }
 
+  const rawPcgLayers = Array.isArray(src.pcgLayers)
+    ? src.pcgLayers
+    : DEFAULT_TOWN_SPEC.pcgLayers;
   const pcgLayers = [];
-  if (Array.isArray(src.pcgLayers)) {
-    for (let i = 0; i < src.pcgLayers.length; i++) {
-      const layer = normalizePcgLayer(src.pcgLayers[i], i);
-      if (layer) pcgLayers.push(layer);
-    }
+  for (let i = 0; i < rawPcgLayers.length; i++) {
+    const layer = normalizePcgLayer(rawPcgLayers[i], i);
+    if (layer) pcgLayers.push(layer);
   }
 
   const terrainModifiers = [];
