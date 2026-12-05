@@ -142,6 +142,7 @@ def argv():
         "height": 1080, "tag": None, "pos": None, "target": None, "dir": None, "fov": None,
         "cinematic": True, "wetness": 0.65, "focus_dist": 32.0, "fstop": 5.6,
         "mist": 0.36, "bloom": 0.24, "frames": 1, "fps": 24, "glide_dist": 14.0,
+        "truck_dist": 0.0,
     }
     i = 0
     while i < len(args):
@@ -185,6 +186,8 @@ def argv():
             opts["fps"] = int(args[i + 1]); i += 2
         elif args[i] == "--glide-dist":
             opts["glide_dist"] = float(args[i + 1]); i += 2
+        elif args[i] == "--truck-dist":
+            opts["truck_dist"] = float(args[i + 1]); i += 2
         else:
             i += 1
     return opts
@@ -702,24 +705,36 @@ def main():
     if opts["frames"] > 1:
         scene.render.use_persistent_data = True
         scene.cycles.use_animated_seed = False
+        scene.cycles.use_adaptive_sampling = True
+        scene.cycles.adaptive_threshold = 0.005
+        scene.cycles.use_denoising = True
+        scene.cycles.denoiser = "OPENIMAGEDENOISE"
+        if hasattr(scene.cycles, "denoising_input_passes"):
+            scene.cycles.denoising_input_passes = "RGB_ALBEDO_NORMAL"
+        scene.cycles.pixel_filter_type = "BLACKMAN_HARRIS"
+        scene.cycles.filter_width = 1.8
         scene.cycles.max_bounces = 8
         scene.cycles.diffuse_bounces = 3
         scene.cycles.glossy_bounces = 4
         scene.cycles.transmission_bounces = 8
-        scene.cycles.adaptive_threshold = 0.015
-        scene.cycles.sample_clamp_indirect = 8.0
-        scene.cycles.blur_glossy = 0.50
+        scene.cycles.sample_clamp_direct = 8.0
+        scene.cycles.sample_clamp_indirect = 2.5
+        scene.cycles.blur_glossy = 0.25
         frames_dir = os.path.join(OUT, f"frames-{tag}-{view_label}")
         os.makedirs(frames_dir, exist_ok=True)
-        animate_camera_walk(cam_obj, frames=opts["frames"], fps=opts["fps"], glide_dist=opts["glide_dist"])
+        animate_camera_walk(
+            cam_obj, frames=opts["frames"], fps=opts["fps"],
+            glide_dist=opts["glide_dist"], truck_dist=opts["truck_dist"],
+            motion_blur=True, shutter=0.50,
+        )
         render_animation(scene, frames_dir, opts)
         ffmpeg = shutil.which("ffmpeg") or "/opt/homebrew/bin/ffmpeg"
         mp4_path = os.path.join(OUT, f"cycles-{tag}-{view_label}.mp4")
-        if os.path.exists(ffmpeg):
+        if os.path.exists(ffmpeg) and os.path.exists(os.path.join(frames_dir, "frame_0001.png")):
             subprocess.run([
                 ffmpeg, "-y", "-framerate", str(opts["fps"]),
                 "-i", os.path.join(frames_dir, "frame_%04d.png"),
-                "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "14", "-preset", "slow",
                 "-movflags", "+faststart", mp4_path,
             ], check=True)
             print(f"[cycles] encoded video -> {mp4_path}", flush=True)

@@ -101,12 +101,13 @@ def _enhance_wet_road(mat, bsdf, wetness):
     puddle_noise.inputs["Roughness"].default_value = 0.58
     nt.links.new(geom.outputs["Position"], puddle_noise.inputs["Vector"])
 
-    # Remap noise into wet mask [0=dry, 1=puddle] controlled by wetness
+    # Remap noise into crisp wet mask [0=dry, 1=puddle] controlled by wetness
+    # Narrow transition avoids the noisy mid-roughness zone that causes OIDN blotch morphing.
     wet_ramp = nt.nodes.new("ShaderNodeValToRGB")
     wet_center = max(0.28, min(0.72, 0.72 - wetness * 0.42))
-    wet_ramp.color_ramp.elements[0].position = max(0.05, wet_center - 0.14)
+    wet_ramp.color_ramp.elements[0].position = max(0.05, wet_center - 0.05)
     wet_ramp.color_ramp.elements[0].color = (0.0, 0.0, 0.0, 1.0)
-    wet_ramp.color_ramp.elements[1].position = min(0.95, wet_center + 0.14)
+    wet_ramp.color_ramp.elements[1].position = min(0.95, wet_center + 0.05)
     wet_ramp.color_ramp.elements[1].color = (1.0, 1.0, 1.0, 1.0)
     nt.links.new(puddle_noise.outputs["Fac"], wet_ramp.inputs["Fac"])
 
@@ -130,35 +131,36 @@ def _enhance_wet_road(mat, bsdf, wetness):
     nt.links.new(dark_ramp.outputs["Color"], darken.inputs[7])
     nt.links.new(darken.outputs[2], bc_sock)
 
-    # Roughness: dry ~0.62 -> damp/puddle ~0.05
+    # Roughness: dry ~0.72 (diffuse, low noise) -> puddle ~0.018 (crisp mirror, low noise)
     rough_map = nt.nodes.new("ShaderNodeMapRange")
     rough_map.inputs["From Min"].default_value = 0.0
     rough_map.inputs["From Max"].default_value = 1.0
-    rough_map.inputs["To Min"].default_value = 0.64 if "asphalt" in mat.name else 0.56
-    rough_map.inputs["To Max"].default_value = 0.05 if "asphalt" in mat.name else 0.09
+    rough_map.inputs["To Min"].default_value = 0.72 if "asphalt" in mat.name else 0.65
+    rough_map.inputs["To Max"].default_value = 0.018 if "asphalt" in mat.name else 0.035
     nt.links.new(wet_ramp.outputs["Color"], rough_map.inputs["Value"])
     nt.links.new(rough_map.outputs["Result"], bsdf.inputs["Roughness"])
 
-    # Clearcoat sheen in damp regions to catch streetlamp & neon streaks
+    # Clearcoat sheen only in puddles so dry asphalt stays noise-free
     if "Coat Weight" in bsdf.inputs:
         coat_map = nt.nodes.new("ShaderNodeMapRange")
-        coat_map.inputs["To Min"].default_value = 0.05
-        coat_map.inputs["To Max"].default_value = 0.72 * wetness + 0.15
+        coat_map.inputs["To Min"].default_value = 0.0
+        coat_map.inputs["To Max"].default_value = 0.65 * wetness + 0.15
         nt.links.new(wet_ramp.outputs["Color"], coat_map.inputs["Value"])
         nt.links.new(coat_map.outputs["Result"], bsdf.inputs["Coat Weight"])
     if "Coat Roughness" in bsdf.inputs:
-        bsdf.inputs["Coat Roughness"].default_value = 0.035
+        bsdf.inputs["Coat Roughness"].default_value = 0.015
 
-    # Fine asphalt aggregate grain bump (flattened slightly inside wet puddles)
+    # Fine asphalt aggregate grain bump (moderate scale to prevent sub-pixel shimmering in motion)
     grain = nt.nodes.new("ShaderNodeTexNoise")
-    grain.inputs["Scale"].default_value = 28.0 if "asphalt" in mat.name else 18.0
-    grain.inputs["Detail"].default_value = 8.0
-    grain.inputs["Roughness"].default_value = 0.65
+    grain.inputs["Scale"].default_value = 8.0 if "asphalt" in mat.name else 6.0
+    grain.inputs["Detail"].default_value = 2.0
+    grain.inputs["Roughness"].default_value = 0.55
     nt.links.new(geom.outputs["Position"], grain.inputs["Vector"])
 
+    # Keep wet puddles mirror-flat (zero bump) and dry asphalt subtle to avoid OIDN road morphing.
     bump_str = nt.nodes.new("ShaderNodeMapRange")
-    bump_str.inputs["To Min"].default_value = 0.20
-    bump_str.inputs["To Max"].default_value = 0.03
+    bump_str.inputs["To Min"].default_value = 0.025
+    bump_str.inputs["To Max"].default_value = 0.0
     nt.links.new(wet_ramp.outputs["Color"], bump_str.inputs["Value"])
 
     bump = nt.nodes.new("ShaderNodeBump")
@@ -406,10 +408,10 @@ def setup_compositor(scene, sky="blue", mist_strength=0.34, bloom_strength=0.22)
     except Exception:
         glare.inputs["Type"].default_value = "Bloom"
     glare.inputs["Quality"].default_value = "High"
-    glare.inputs["Threshold"].default_value = 1.2
-    glare.inputs["Strength"].default_value = bloom_strength
-    glare.inputs["Size"].default_value = 0.72
-    glare.inputs["Smoothness"].default_value = 0.25
+    glare.inputs["Threshold"].default_value = 4.0
+    glare.inputs["Strength"].default_value = min(bloom_strength, 0.10)
+    glare.inputs["Size"].default_value = 0.65
+    glare.inputs["Smoothness"].default_value = 0.35
     ng.links.new(mist_mix.outputs[2], glare.inputs["Image"])
 
     # 3. Subtle photographic lens distortion & micro chromatic dispersion
@@ -422,27 +424,37 @@ def setup_compositor(scene, sky="blue", mist_strength=0.34, bloom_strength=0.22)
     ng.links.new(lens.outputs["Image"], out.inputs[0])
 
 
-def animate_camera_walk(cam_obj, frames, fps=24, glide_dist=14.0):
-    """Animate a rock-steady cinematic dolly glide down the street (no jitter)."""
+def animate_camera_walk(
+    cam_obj,
+    frames,
+    fps=24,
+    glide_dist=14.0,
+    truck_dist=0.0,
+    motion_blur=False,
+    shutter=0.50,
+):
+    """Animate a rock-steady cinematic dolly/truck move down the street (no jitter)."""
     from mathutils import Vector
 
     scene = bpy.context.scene
     scene.frame_start = 1
     scene.frame_end = frames
     scene.render.fps = fps
-    scene.render.use_motion_blur = True
-    scene.render.motion_blur_shutter = 0.35
+    scene.render.use_motion_blur = motion_blur
+    scene.render.motion_blur_shutter = shutter
 
     start_loc = cam_obj.location.copy()
     start_rot = cam_obj.rotation_euler.copy()
     rot_mat = start_rot.to_matrix()
     forward = (rot_mat @ Vector((0.0, 0.0, -1.0))).normalized()
+    right = (rot_mat @ Vector((1.0, 0.0, 0.0))).normalized()
 
     for f in range(1, frames + 1):
         t = (f - 1) / max(1, frames - 1)
-        # Smooth ease-in/out blended linear dolly for clean, stable motion
+        # Smooth ease-in/out blended linear motion for clean, stable parallax
         s = 0.85 * t + 0.15 * (t * t * (3.0 - 2.0 * t))
-        cam_obj.location = start_loc + forward * (glide_dist * s)
+        lateral = truck_dist * (s - 0.5)
+        cam_obj.location = start_loc + forward * (glide_dist * s) + right * lateral
         cam_obj.rotation_euler = start_rot
         cam_obj.keyframe_insert(data_path="location", frame=f)
         cam_obj.keyframe_insert(data_path="rotation_euler", frame=f)

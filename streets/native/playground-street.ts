@@ -18,7 +18,6 @@ import {
   RainCurtain,
   Scene,
   SkyAtmosphere,
-  wetLayer,
 } from "@threert/scene";
 import { defineGame, host, hud, type FrameContext } from "@threert/gameplay";
 import { windowInterior } from "./rt-interior-mapping.ts";
@@ -50,7 +49,7 @@ const TIME_PRESETS = [
 const WEATHERS: { id: WeatherId; label: string; cloud: number; rain: number; wetness: number; fogDensity: number; fogIntensity: number }[] = [
   { id: "clear", label: "晴朗 Clear", cloud: 0.12, rain: 0.0, wetness: 0.0, fogDensity: 0.00002, fogIntensity: 4 },
   { id: "cloudy", label: "多云 Cloudy", cloud: 0.78, rain: 0.0, wetness: 0.0, fogDensity: 0.00005, fogIntensity: 8 },
-  { id: "rain", label: "下雨 Rain", cloud: 0.52, rain: 0.85, wetness: 0.92, fogDensity: 0.00038, fogIntensity: 24 },
+  { id: "rain", label: "下雨 Rain", cloud: 0.52, rain: 0.85, wetness: 1.0, fogDensity: 0.00038, fogIntensity: 24 },
   { id: "fog", label: "大雾 Fog", cloud: 0.58, rain: 0.0, wetness: 0.25, fogDensity: 0.0014, fogIntensity: 28 },
 ];
 
@@ -164,6 +163,90 @@ const SHOP3D_EMISSIVE_SCALE = new MaterialFunction("shop3d_emissive_scale", {
   code: /* wgsl */ `
     o.emissive = base.emissive * $Scale;`,
 });
+
+// Continuous drenched water-film + standing puddles across the entire road/sidewalk (no near-only cutoff),
+// giving organic glossy sheen variation (roughness 0.04..0.14) everywhere plus mirror puddles (0.015).
+const DRENCHED_WET_HELPERS = /* wgsl */ `
+fn pg_wet_hash(p: vec2<f32>) -> f32 {
+  let q = fract(p * vec2<f32>(127.1, 311.7));
+  let d = dot(q, q + vec2<f32>(34.23, 19.17));
+  return fract((q.x + q.y) * d);
+}
+fn pg_wet_noise(p: vec2<f32>) -> f32 {
+  let i0 = floor(p);
+  let f = fract(p);
+  let u = f * f * (3.0 - 2.0 * f);
+  let a = pg_wet_hash(i0);
+  let b = pg_wet_hash(i0 + vec2<f32>(1.0, 0.0));
+  let c = pg_wet_hash(i0 + vec2<f32>(0.0, 1.0));
+  let d = pg_wet_hash(i0 + vec2<f32>(1.0, 1.0));
+  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+fn pg_wet_fbm(p: vec2<f32>) -> f32 {
+  var v = 0.0;
+  var a = 0.5;
+  var q = p;
+  for (var k = 0; k < 4; k = k + 1) {
+    v += a * pg_wet_noise(q);
+    q = q * 2.03 + vec2<f32>(17.3, 9.7);
+    a *= 0.5;
+  }
+  return v;
+}
+`;
+
+const DRENCHED_WET_LAYER = new MaterialFunction("pg_drenched_wet_layer", {
+  params: { Wet: 1.0, Puddles: 1.0, Scale: 5.5, FilmMinRough: 0.04, FilmMaxRough: 0.14 },
+  helpers: DRENCHED_WET_HELPERS,
+  code: /* wgsl */ `
+    let p = i.wp;
+    let ng = i.ng;
+    var col = base.base;
+    var rough = base.roughness;
+    var metal = base.metallic;
+    var spec = base.specular;
+    var n = base.normal;
+    let wet = clamp($Wet * i.wetness, 0.0, 1.0);
+    if (wet > 0.0) {
+      let up = smoothstep(0.35, 0.75, ng.y);
+      let macro_n = pg_wet_fbm(p.xz / $Scale);
+      let micro_n = pg_wet_fbm(p.xz / ($Scale * 0.32) + vec2<f32>(5.2, 1.3));
+      let sheen = clamp(macro_n * 0.65 + micro_n * 0.35, 0.0, 1.0);
+      let level = 0.34 + 0.28 * $Puddles * wet;
+      let pud = (1.0 - smoothstep(level - 0.06, level + 0.06, macro_n)) * up;
+      let film_rough = mix($FilmMinRough, $FilmMaxRough, sheen);
+      rough = mix(rough, min(rough, film_rough), wet * up);
+      rough = mix(rough, 0.015, pud);
+      let damp = max(wet * (0.75 + 0.25 * (1.0 - sheen)), pud);
+      col *= mix(1.0, 0.45, damp * (1.0 - metal) * up);
+      spec = mix(spec, max(spec, mix(0.68, 0.48, sheen)), wet * up);
+      spec = mix(spec, 0.78, pud);
+      metal = mix(metal, 0.0, pud);
+      n = normalize(mix(n, ng, (0.55 + 0.25 * (1.0 - sheen)) * wet * up));
+      n = normalize(mix(n, ng, 0.90 * pud));
+      if (i.rain > 0.0 && up > 0.5 && i.depth == 0u) {
+        let rip_a = pg_wet_noise(p.xz * 7.5 + vec2<f32>(i.time * 3.1, -i.time * 2.4)) - 0.5;
+        let rip_b = pg_wet_noise(p.xz * 7.5 + vec2<f32>(-i.time * 2.7, i.time * 3.3)) - 0.5;
+        let amp = i.rain * (0.018 + 0.035 * pud);
+        n = normalize(n + vec3<f32>(rip_a * amp, 0.0, rip_b * amp));
+      }
+    }
+    o.base = col;
+    o.roughness = rough;
+    o.metallic = metal;
+    o.specular = spec;
+    o.normal = n;`,
+});
+
+function drenchedWet(p: { wet?: number; puddles?: number; scale?: number; minRough?: number; maxRough?: number } = {}) {
+  return DRENCHED_WET_LAYER.with({
+    Wet: p.wet ?? 1.0,
+    Puddles: p.puddles ?? 1.0,
+    Scale: p.scale ?? 5.5,
+    FilmMinRough: p.minRough ?? 0.04,
+    FilmMaxRough: p.maxRough ?? 0.14,
+  });
+}
 
 // Frame-local mutable state (never mutate the frozen `f.state` inside `frame()`).
 let liveHour = DEFAULT_HOUR;
@@ -351,16 +434,16 @@ export default defineGame<State>({
 
     const street = new GLTFModel("assets/playground_street_rt.glb", {
       functions: {
-        road_paint: wetLayer({ wet: 0.9, puddles: 0.75, puddleScale: 8 }),
-        road: wetLayer({ wet: 1, puddles: 1, puddleScale: 8 }),
-        lane: wetLayer({ wet: 1, puddles: 0.7, puddleScale: 8 }),
-        asphalt: wetLayer({ wet: 1, puddles: 0.85, puddleScale: 7 }),
-        sidewalk: wetLayer({ wet: 0.85, puddles: 0.55, puddleScale: 6 }),
-        promenade_paver: wetLayer({ wet: 0.92, puddles: 0.75, puddleScale: 7 }),
-        tactile_yellow: wetLayer({ wet: 0.85, puddles: 0.45, puddleScale: 6 }),
-        plaza: wetLayer({ wet: 0.9, puddles: 0.8, puddleScale: 9 }),
-        lot_pad: wetLayer({ wet: 0.85, puddles: 0.6, puddleScale: 8 }),
-        ground: wetLayer({ wet: 0.75, puddles: 0.5, puddleScale: 10 }),
+        road_paint: drenchedWet({ wet: 0.95, puddles: 0.9, scale: 5.5, minRough: 0.05, maxRough: 0.15 }),
+        road: drenchedWet({ wet: 1.0, puddles: 1.15, scale: 5.5, minRough: 0.038, maxRough: 0.13 }),
+        lane: drenchedWet({ wet: 1.0, puddles: 0.95, scale: 5.5, minRough: 0.042, maxRough: 0.14 }),
+        asphalt: drenchedWet({ wet: 1.0, puddles: 1.05, scale: 5.0, minRough: 0.038, maxRough: 0.13 }),
+        sidewalk: drenchedWet({ wet: 0.92, puddles: 0.85, scale: 4.8, minRough: 0.05, maxRough: 0.16 }),
+        promenade_paver: drenchedWet({ wet: 0.96, puddles: 1.0, scale: 5.0, minRough: 0.042, maxRough: 0.14 }),
+        tactile_yellow: drenchedWet({ wet: 0.9, puddles: 0.7, scale: 4.8, minRough: 0.06, maxRough: 0.17 }),
+        plaza: drenchedWet({ wet: 0.95, puddles: 1.0, scale: 6.0, minRough: 0.045, maxRough: 0.14 }),
+        lot_pad: drenchedWet({ wet: 0.9, puddles: 0.85, scale: 5.5, minRough: 0.05, maxRough: 0.16 }),
+        ground: drenchedWet({ wet: 0.85, puddles: 0.7, scale: 6.5, minRough: 0.06, maxRough: 0.18 }),
         // 3D Parallax Interior Mapping (WGSL) ONLY for windows without 3D interior geometry
         // (1F commercial storefronts now have real 3D furnished rooms behind clear transmissive `shop_glass`).
         // Keep more-specific prefixes (window_unlit_blinds) ahead of shorter prefixes (window_unlit).
