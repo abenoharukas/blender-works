@@ -16,7 +16,7 @@ Rendered offline in **Blender Cycles (Apple Metal GPU, 50 mm lens)** with a hybr
 
 ```bash
 # Interactive Three.js web sandbox (http://localhost:8123/streets/web/)
-npm run serve
+npm run web:dev
 
 # Offline Blender Cycles renders (50 mm lens, day / blue / night)
 blender --background --factory-startup --python-exit-code 1 \
@@ -138,7 +138,7 @@ blender --background --factory-startup --python-exit-code 1 \
   --source the_stack/out/the_stack.blend \
   --output model_viewer/assets/the_stack.glb
 
-npm run optimize:web -- \
+npm run gltf:optimize -- \
   model_viewer/assets/the_stack.glb \
   model_viewer/assets/the_stack.optimized.glb \
   --compress meshopt

@@ -160,7 +160,7 @@ def main():
 
     os.makedirs(OUT, exist_ok=True)
     if not args.no_bundle:
-        subprocess.run(["npm", "run", "rt:bundle"], cwd=ROOT, check=True)
+        subprocess.run(["npm", "run", "street:bundle"], cwd=ROOT, check=True)
 
     has_custom_cam = any(v is not None for v in (args.pos, args.target, args.direction, args.fov))
     view = VIEWS[args.view]

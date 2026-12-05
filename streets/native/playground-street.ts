@@ -6,7 +6,7 @@
 //   - Interactive `egui` HUD panel via `@threert/gameplay` (`hud.set` + `hud.choose`) and keyboard shortcuts
 //
 // Bundle & run from blender-works:
-//   npm run rt:play
+//   npm run street:play
 import {
   Color,
   DirectionalLight,

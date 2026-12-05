@@ -23,7 +23,7 @@ gateposts, and kei-cars).
 Serve the repository root (or this folder) and open `/streets/web/`:
 
 ```bash
-npm run serve               # python3 -m http.server 8123
+npm run web:dev             # Vite dev server on 127.0.0.1:8123
 # http://localhost:8123/streets/web/
 ```
 
@@ -64,7 +64,7 @@ walk/orbit view offline with either ThreeRT or Blender Cycles (outputs go to
 `streets/native/out/`):
 
 ```bash
-# ThreeRT (runs npm run rt:bundle automatically; omit --fov for default 50 mm lens)
+# ThreeRT (runs npm run street:bundle automatically; omit --fov for default 50 mm lens)
 python3 streets/native/render_threert.py \
   --sky blue --pos 14.3,45.6,519.5 --dir 0.07,0.12,-0.99 --fov 52 --tag clear-blue-walk
 

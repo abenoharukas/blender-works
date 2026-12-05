@@ -1,6 +1,6 @@
 // Pure Offline Diamond Crystal Optics, Tyndall Volumetric Scattering & Shimmering Caustics (ThreeRT)
 //
-// Offline Rendering Pipeline (`npm run rt:diamond` / `node playground/threeRT/render-diamond.mjs`):
+// Offline Rendering Pipeline (`npm run optics:diamond:render` / `node playground/threeRT/render-diamond.mjs`):
 //   1. Exact 58-Facet Gemological Round Brilliant Cut Diamond (`MeshPhysicalMaterial`, transmission = 1,
 //      smooth dielectric roughness = 0.012 < GLASS_DELTA, ior = 2.38) elevated on a sleek dark obsidian
 //      optical plinth so the collimated beam illuminates both the upper Crown and lower V-Pavilion.

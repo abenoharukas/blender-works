@@ -1,6 +1,6 @@
 """Local web dev server with live reload and on-demand Blender -> meshopt GLB conversion.
 
-Replaces plain `python3 -m http.server 8123` for `npm run serve`:
+Replaces plain `python3 -m http.server 8123` for `npm run web:dev:py`:
 - Serves the repository root on http://localhost:8123/ (`model_viewer/`,
   `streets/web/`, and `plateau/web/`).
 - Live-reloads open browser tabs via Server-Sent Events (`/__livereload`):
