@@ -74,6 +74,25 @@ h1 i { color: #829a79; font-style: normal; }
 .section-heading { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 12px; font: 600 11px 'DM Mono', monospace; letter-spacing: .05em; text-transform: uppercase; }
 .hint { font-size: 9px; font-weight: 400; letter-spacing: 0; text-transform: lowercase; }
 .view-buttons { display: grid; gap: 5px; }
+.style-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; }
+.style-button { display: flex; align-items: center; justify-content: space-between; padding: 9px 12px; border: 1px solid var(--line); background: transparent; text-align: left; font-size: 12px; transition: background .18s, border-color .18s, color .18s; }
+.style-button span { color: var(--muted); font: 10px 'DM Mono', monospace; }
+.style-button:hover, .style-button.is-active { border-color: var(--ink); background: var(--ink); color: var(--acid); }
+.style-button:hover span, .style-button.is-active span { color: #a5c85d; }
+.viewer-shell.is-blueprint { background: #1e2f52; }
+.viewer-shell.is-blueprint .viewer-wash { background: radial-gradient(circle at 55% 45%, transparent 45%, rgba(12, 20, 38, 0.42) 100%); }
+.viewer-shell.is-blueprint .viewer-label strong { color: #f2f6ff; }
+.viewer-shell.is-blueprint .viewer-label small { color: rgba(214, 226, 250, 0.72); }
+.viewer-shell.is-blueprint .sun-track { stroke: rgba(214, 226, 250, 0.28); }
+.viewer-shell.is-blueprint .sun-tick { stroke: rgba(214, 226, 250, 0.45); }
+.viewer-shell.is-blueprint .sun-tick.is-major { stroke: #f2f6ff; }
+.viewer-shell.is-blueprint .sun-label { fill: rgba(214, 226, 250, 0.72); }
+.viewer-shell.is-blueprint .sun-readout strong { color: #f2f6ff; }
+.viewer-shell.is-blueprint .sun-readout span { color: rgba(214, 226, 250, 0.68); }
+.viewer-shell.is-blueprint .axis-key { color: rgba(214, 226, 250, 0.65); }
+.viewer-shell.is-blueprint .axis-z { color: #f2a799; }
+.viewer-shell.is-blueprint .axis-x { color: #9ce0b2; }
+.viewer-shell.is-blueprint .axis-y { color: #9cc2f5; }
 .model-list { display: grid; gap: 5px; max-height: 190px; overflow: auto; }
 .model-button { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; padding: 9px 12px; border: 1px solid var(--line); background: transparent; color: var(--ink); text-align: left; font-size: 11px; transition: background .18s, border-color .18s, color .18s; }
 .model-button small { color: var(--muted); font: 9px 'DM Mono', monospace; text-transform: uppercase; }

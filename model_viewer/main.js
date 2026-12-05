@@ -4,9 +4,11 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 
+const viewerShell = document.querySelector('.viewer-shell');
 const viewer = document.querySelector('#viewer');
 const status = document.querySelector('#load-status');
 const loadingCard = document.querySelector('#loading-card');
+const styleButtons = [...document.querySelectorAll('.style-button')];
 const viewButtons = [...document.querySelectorAll('.view-button')];
 const resetButton = document.querySelector('#reset-view');
 const modelList = document.querySelector('#model-list');
@@ -23,8 +25,8 @@ const sectionHint = document.querySelector('#section-hint');
 const scene = new THREE.Scene();
 scene.background = new THREE.Color('#8e9d93');
 
-const perspCamera = new THREE.PerspectiveCamera(34, 1, 0.5, 2500);
-const orthoCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, -2000, 3000);
+const perspCamera = new THREE.PerspectiveCamera(34, 1, 5, 2200);
+const orthoCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, -800, 1400);
 let activeCamera = perspCamera;
 let activeViewName = 'overview';
 
@@ -598,6 +600,13 @@ grid.material.transparent = true;
 grid.material.opacity = 0.22;
 scene.add(grid);
 
+const blueprintGrid = new THREE.GridHelper(900, 90, '#7290c7', '#455f91');
+blueprintGrid.position.y = -0.26;
+blueprintGrid.material.transparent = true;
+blueprintGrid.material.opacity = 0.28;
+blueprintGrid.visible = false;
+scene.add(blueprintGrid);
+
 // The Blender scene origin is the building footprint centre at ground level.
 // Keep it visible in the viewer instead of relying on the text axis key alone.
 const originAxes = new THREE.AxesHelper(24);
@@ -707,14 +716,18 @@ function applyView(name, instant = false) {
   activeViewName = name;
   viewButtons.forEach((button) => button.classList.toggle('is-active', button.dataset.view === name));
 
+  const prevCamera = activeCamera;
   const prevPosition = activeCamera.position.clone();
   const prevTarget = controls.target.clone();
+  if (!view.ortho) lastPerspViewName = name;
   activeCamera = view.ortho ? orthoCamera : perspCamera;
   controls.object = activeCamera;
   window.__stackDebug.camera = activeCamera;
   if (view.ortho) {
     orthoCamera.zoom = view.zoom ?? 1;
     updateOrthoFrustum();
+  } else {
+    perspCamera.updateProjectionMatrix();
   }
 
   if (viewAnimId) {
@@ -722,7 +735,7 @@ function applyView(name, instant = false) {
     viewAnimId = 0;
   }
 
-  if (instant) {
+  if (instant || prevCamera !== activeCamera) {
     activeCamera.position.copy(view.position);
     controls.target.copy(view.target);
     controls.update();
@@ -765,6 +778,11 @@ function frameModel(object) {
   );
   controls.maxDistance = maxSize * 2.4;
   controls.minDistance = maxSize * 0.24;
+  perspCamera.near = Math.max(2, maxSize * 0.015);
+  perspCamera.far = Math.max(1200, maxSize * 5.5);
+  perspCamera.updateProjectionMatrix();
+  orthoCamera.near = -maxSize * 2.2;
+  orthoCamera.far = maxSize * 3.5;
   defaultView = { position: perspCamera.position.clone(), target: center.clone() };
   updateOrthoFrustum();
 
@@ -788,11 +806,190 @@ const loader = new GLTFLoader();
 loader.setMeshoptDecoder(MeshoptDecoder);
 let loadToken = 0;
 
+let activeStyle = 'realistic';
+let lastPerspViewName = 'overview';
+
+const blueprintSolidMat = new THREE.MeshStandardMaterial({
+  color: '#f7f9fc',
+  roughness: 0.96,
+  metalness: 0.0,
+  polygonOffset: true,
+  polygonOffsetFactor: 1,
+  polygonOffsetUnits: 1,
+});
+const blueprintGlassMat = new THREE.MeshStandardMaterial({
+  color: '#9eb8e6',
+  roughness: 0.4,
+  metalness: 0.0,
+  transparent: true,
+  opacity: 0.2,
+  depthWrite: false,
+  side: THREE.DoubleSide,
+  polygonOffset: true,
+  polygonOffsetFactor: 1,
+  polygonOffsetUnits: 1,
+});
+const blueprintSiteMat = new THREE.MeshStandardMaterial({
+  color: '#25395e',
+  roughness: 1.0,
+  metalness: 0.0,
+  polygonOffset: true,
+  polygonOffsetFactor: 1,
+  polygonOffsetUnits: 1,
+});
+const blueprintSolidLineMat = new THREE.LineBasicMaterial({
+  color: '#88a0cc',
+  transparent: true,
+  opacity: 0.78,
+});
+const blueprintGlassLineMat = new THREE.LineBasicMaterial({
+  color: '#e8f1ff',
+  transparent: true,
+  opacity: 0.42,
+});
+const blueprintSiteLineMat = new THREE.LineBasicMaterial({
+  color: '#8aa7db',
+  transparent: true,
+  opacity: 0.28,
+});
+
+function paintBlueprintSky() {
+  const gradient = skyContext.createLinearGradient(0, 0, 0, SKY_HEIGHT);
+  gradient.addColorStop(0, '#1b2b4a');
+  gradient.addColorStop(0.5, '#263a61');
+  gradient.addColorStop(0.501, '#203152');
+  gradient.addColorStop(1, '#182642');
+  skyContext.fillStyle = gradient;
+  skyContext.fillRect(0, 0, SKY_WIDTH, SKY_HEIGHT);
+  pushSkyTexture();
+}
+
+function isGlassMaterial(material, meshName = '') {
+  if (!material) return false;
+  if (material.transparent && (material.opacity ?? 1) < 0.95) return true;
+  if ((material.transmission ?? 0) > 0.05) return true;
+  if (/(glass|glazing|window|curtain|pane|vitrine|translucent)/i.test(material.name || '')) return true;
+  return /(glass|glazing|window|curtain|pane)/i.test(meshName);
+}
+
+function classifyBlueprintRole(mesh) {
+  if (/(ground|site|plaza|^plane$)/i.test(mesh.name || '')) return 'site';
+  const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+  if (mats.some((mat) => isGlassMaterial(mat, mesh.name || ''))) return 'glass';
+  return 'solid';
+}
+
+function applyBlueprintToModel(root, enabled) {
+  if (!root) return;
+  const meshes = [];
+  root.traverse((object) => {
+    if (object.userData?.isBlueprintEdge) {
+      object.visible = enabled;
+      return;
+    }
+    if (object.isMesh) meshes.push(object);
+  });
+  for (const object of meshes) {
+    if (object.userData.originalMaterial === undefined) {
+      object.userData.originalMaterial = object.material;
+    }
+    if (enabled) {
+      if (!object.userData.blueprintRole) {
+        object.userData.blueprintRole = classifyBlueprintRole(object);
+      }
+      const role = object.userData.blueprintRole;
+      if (!object.userData.blueprintEdges && object.geometry) {
+        const edgesGeo = new THREE.EdgesGeometry(object.geometry, 18);
+        const lineMat = role === 'site'
+          ? blueprintSiteLineMat
+          : role === 'glass'
+            ? blueprintGlassLineMat
+            : blueprintSolidLineMat;
+        const edgeLines = new THREE.LineSegments(edgesGeo, lineMat);
+        edgeLines.userData.isBlueprintEdge = true;
+        edgeLines.raycast = () => {};
+        edgeLines.renderOrder = role === 'glass' ? 2 : 1;
+        object.add(edgeLines);
+        object.userData.blueprintEdges = edgeLines;
+      }
+      if (object.userData.blueprintEdges) {
+        object.userData.blueprintEdges.visible = true;
+      }
+      const targetMat = role === 'site'
+        ? blueprintSiteMat
+        : role === 'glass'
+          ? blueprintGlassMat
+          : blueprintSolidMat;
+      object.material = Array.isArray(object.userData.originalMaterial)
+        ? object.userData.originalMaterial.map(() => targetMat)
+        : targetMat;
+    } else {
+      if (object.userData.blueprintEdges) {
+        object.userData.blueprintEdges.visible = false;
+      }
+      if (object.userData.originalMaterial !== undefined) {
+        object.material = object.userData.originalMaterial;
+      }
+    }
+  }
+}
+
+function applyRenderStyle(style, { syncCamera = true } = {}) {
+  const prevStyle = activeStyle;
+  activeStyle = style === 'blueprint' ? 'blueprint' : 'realistic';
+  const isBlueprint = activeStyle === 'blueprint';
+  styleButtons.forEach((button) => {
+    button.classList.toggle('is-active', button.dataset.style === activeStyle);
+  });
+  viewerShell?.classList.toggle('is-blueprint', isBlueprint);
+  applyBlueprintToModel(model, isBlueprint);
+
+  if (isBlueprint) {
+    renderer.toneMapping = THREE.NoToneMapping;
+    renderer.toneMappingExposure = 1.0;
+    paintBlueprintSky();
+    scene.environmentIntensity = 0;
+    hemiLight.color.set('#ffffff');
+    hemiLight.groundColor.set('#7a92bd');
+    hemiLight.intensity = 1.2;
+    keyLight.color.set('#ffffff');
+    keyLight.intensity = 0.95;
+    keyLight.position.set(280, 360, -220);
+    fillLight.color.set('#b8ccf0');
+    fillLight.intensity = 0.4;
+    fillLight.position.set(-220, 140, 220);
+    ground.material.color.set('#223458');
+    grid.visible = false;
+    blueprintGrid.visible = true;
+    originMarker.material.color.set('#d8e6ff');
+    if (syncCamera && prevStyle !== 'blueprint') {
+      if (activeViewName !== 'axon') lastPerspViewName = activeViewName;
+      applyView('axon', true);
+    } else {
+      requestRender();
+    }
+  } else {
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    grid.visible = true;
+    blueprintGrid.visible = false;
+    originMarker.material.color.set('#202421');
+    setSunHour(sunHour, true);
+    if (syncCamera && (activeViewName === 'axon' || activeCamera === orthoCamera)) {
+      applyView(lastPerspViewName || 'overview', true);
+    }
+  }
+}
+
 function disposeModel(root) {
   root.traverse((object) => {
+    if (object.userData?.isBlueprintEdge) {
+      object.geometry?.dispose();
+      return;
+    }
     if (!object.isMesh) return;
     object.geometry?.dispose();
-    const materials = Array.isArray(object.material) ? object.material : [object.material];
+    const rawMat = object.userData.originalMaterial ?? object.material;
+    const materials = Array.isArray(rawMat) ? rawMat : [rawMat];
     materials.forEach((material) => material?.dispose());
   });
   modelGroup.remove(root);
@@ -845,7 +1042,7 @@ function loadModel(id) {
       modelGroup.add(model);
       frameModel(model);
       collectLampMaterials();
-      setSunHour(sunHour, true);
+      applyRenderStyle(activeStyle, { syncCamera: false });
       requestRender();
       status.textContent = 'Model ready';
       loadingCard.classList.add('is-hidden');
@@ -866,21 +1063,11 @@ function loadModel(id) {
 
 viewButtons.forEach((button) => button.addEventListener('click', () => applyView(button.dataset.view)));
 resetButton.addEventListener('click', () => {
-  if (activeViewName === 'axon') {
+  if (activeStyle === 'blueprint' && activeViewName === 'axon') {
     applyView('axon', true);
     return;
   }
-  if (defaultView) {
-    activeCamera = perspCamera;
-    controls.object = perspCamera;
-    window.__stackDebug.camera = perspCamera;
-    perspCamera.position.copy(defaultView.position);
-    controls.target.copy(defaultView.target);
-    controls.update();
-    requestRender();
-  } else {
-    applyView('overview', true);
-  }
+  applyView('overview', true);
 });
 
 function updatePointerNdc(event) {
@@ -1019,6 +1206,17 @@ function smoothstep(edge0, edge1, value) {
 
 function setSunHour(hour, immediate = false) {
   sunHour = ((hour % 24) + 24) % 24;
+  if (activeStyle === 'blueprint') {
+    const angle = hourAngle(sunHour);
+    sunHandle.setAttribute('cx', String(SUN_CENTER + Math.cos(angle) * SUN_HANDLE_R));
+    sunHandle.setAttribute('cy', String(SUN_CENTER + Math.sin(angle) * SUN_HANDLE_R));
+    sunTime.textContent = padHour(sunHour);
+    sunPhase.textContent = sunPhaseName(sunHour);
+    sunDial.setAttribute('aria-valuenow', sunHour.toFixed(2));
+    sunDial.setAttribute('aria-valuetext', `${padHour(sunHour)} ${sunPhaseName(sunHour)}`);
+    requestRender();
+    return;
+  }
   const azimuth = (sunHour / 24) * Math.PI * 2;
   // Latitude-free sun path: rises at 06:00, peaks at 70 degrees at noon, sets
   // at 18:00 and keeps falling to -70 degrees after dark.
@@ -1129,12 +1327,16 @@ function bindSunDial() {
   setSunHour(sunHour);
 }
 
+styleButtons.forEach((button) => {
+  button.addEventListener('click', () => applyRenderStyle(button.dataset.style));
+});
 bindSunDial();
 window.addEventListener('keydown', (event) => {
   if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
   const key = event.key.toLowerCase();
   if (key === 'r') resetButton.click();
   if (key === 'c') toggleSectionCut();
+  if (key === 'b') applyRenderStyle(activeStyle === 'blueprint' ? 'realistic' : 'blueprint');
   if (key === '1') applyView('overview');
   if (key === '2') applyView('garden');
   if (key === '3') applyView('base');
