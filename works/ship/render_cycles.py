@@ -481,10 +481,40 @@ def select_camera(cam_name: str) -> None:
     print(f"[cycles] using camera: {cam.name}")
 
 
+def _configure_cycles_device(scene: bpy.types.Scene) -> None:
+    """Select the fastest available Cycles compute backend for the host OS/GPU."""
+    prefs = bpy.context.preferences.addons.get("cycles")
+    if not prefs:
+        scene.cycles.device = "CPU"
+        print("[cycles] Cycles addon preferences unavailable; using CPU")
+        return
+
+    candidates = ("METAL",) if sys.platform == "darwin" else ("OPTIX", "CUDA", "HIP", "ONEAPI")
+    cprefs = prefs.preferences
+    for backend in candidates:
+        try:
+            cprefs.compute_device_type = backend
+            cprefs.get_devices()
+            gpu_devs = [d for d in cprefs.devices if d.type != "CPU"]
+            if not gpu_devs:
+                continue
+            for dev in cprefs.devices:
+                dev.use = dev.type != "CPU"
+            scene.cycles.device = "GPU"
+            names = ", ".join(d.name for d in gpu_devs)
+            print(f"[cycles] GPU enabled ({backend}): {names}")
+            return
+        except Exception:  # noqa: BLE001
+            continue
+
+    scene.cycles.device = "CPU"
+    print("[cycles] No compatible GPU device found; falling back to CPU")
+
+
 def configure_cycles(samples: int, width: int, height: int, output_path: str) -> None:
     scene = bpy.context.scene
     scene.render.engine = "CYCLES"
-    scene.cycles.device = "GPU"
+    _configure_cycles_device(scene)
     scene.cycles.samples = samples
     scene.cycles.use_adaptive_sampling = True
     scene.cycles.adaptive_threshold = 0.015
@@ -511,16 +541,6 @@ def configure_cycles(samples: int, width: int, height: int, output_path: str) ->
     except TypeError:
         pass
     scene.view_settings.exposure = 0.15
-
-    prefs = bpy.context.preferences.addons.get("cycles")
-    if prefs:
-        try:
-            prefs.preferences.compute_device_type = "METAL"
-            prefs.preferences.get_devices()
-            for dev in prefs.preferences.devices:
-                dev.use = True
-        except Exception as exc:  # noqa: BLE001
-            print(f"[cycles] GPU setup skipped: {exc}")
 
 
 def main() -> None:
