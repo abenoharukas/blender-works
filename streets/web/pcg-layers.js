@@ -47,6 +47,7 @@ import {
   addGardenTree,
   addShotengaiLamp,
 } from './japanese-buildings.js';
+import { addRealisticTramCarBody } from './tram-models.js';
 
 function ensureCleanProto(geom) {
   if (!geom.attributes.normal) geom.computeVertexNormals();
@@ -973,106 +974,7 @@ function pierClearOfRoadways(wx, wz, spec) {
   return true;
 }
 
-/**
- * Builds one car of an articulated 2-car Japanese electric tram / express trainset,
- * oriented along `+lz`.
- */
-function addTramCarBody(lot, mats, {
-  carLen = 12.1,
-  carW = 2.52,
-  railTopY = 0.25,
-  liveryLower,
-  liveryUpper,
-  stripeMat,
-  hasCabFront = true,
-  isHead = true,
-  withPantograph = false,
-  contactWireRelY = 4.88,
-}) {
-  const yUnder = railTopY + 0.42;
-  const yFloor = railTopY + 0.68;
-  const yWaist = yFloor + 0.92;
-  const yWinTop = yWaist + 1.06;
-  const yRoof = yWinTop + 0.36;
-  const halfW = carW * 0.5;
-  const halfL = carLen * 0.5;
-
-  lot.addBox(mats.carUndercarriage ?? mats.darkMetal, carW - 0.34, 0.38, carLen - 1.2, 0, yUnder, 0);
-  for (const bz of [-halfL + 2.35, halfL - 2.35]) {
-    lot.addBox(mats.darkMetal, carW - 0.16, 0.26, 2.05, 0, railTopY + 0.34, bz);
-    for (const wz of [-0.68, 0.68]) {
-      for (const sx of [-1, 1]) {
-        lot.addProto(
-          mats.silverMetal,
-          PROTO_WHEEL_AXLE,
-          sx * 0.72,
-          railTopY + 0.34,
-          bz + wz,
-          0.09,
-          0.34,
-          0.34,
-        );
-      }
-    }
-  }
-
-  lot.addBox(liveryLower, carW, yWaist - yFloor, carLen - 0.36, 0, (yFloor + yWaist) * 0.5, 0);
-  lot.addBox(stripeMat, carW + 0.025, 0.11, carLen - 0.30, 0, yWaist + 0.02, 0);
-  lot.addBox(liveryUpper, carW - 0.02, yRoof - yWinTop, carLen - 0.44, 0, (yWinTop + yRoof) * 0.5, 0);
-  lot.addBox(mats.roofConcrete ?? mats.silverMetal, carW - 0.32, 0.14, carLen - 0.75, 0, yRoof + 0.07, 0);
-
-  const winH = yWinTop - yWaist;
-  const winMidY = (yWaist + yWinTop) * 0.5;
-  lot.addBox(mats.windowLitWarm, carW - 0.10, winH - 0.08, carLen - 1.15, 0, winMidY, 0);
-
-  const postZs = [-5.55, -4.15, -2.55, -0.85, 0.85, 2.55, 4.15, 5.55];
-  for (const pz of postZs) {
-    lot.addBox(liveryUpper, carW + 0.01, winH + 0.04, 0.24, 0, winMidY, pz);
-  }
-  for (const dz of [-3.35, 3.35]) {
-    for (const sx of [-1, 1]) {
-      const dx = sx * (halfW - 0.015);
-      lot.addBox(liveryLower, 0.04, yRoof - yFloor - 0.16, 1.32, dx, (yFloor + yRoof) * 0.5 - 0.04, dz);
-      lot.addBox(mats.windowLitModern, 0.05, 0.96, 0.48, dx + sx * 0.006, winMidY + 0.02, dz - 0.30);
-      lot.addBox(mats.windowLitModern, 0.05, 0.96, 0.48, dx + sx * 0.006, winMidY + 0.02, dz + 0.30);
-      lot.addBox(mats.silverMetal, 0.055, yRoof - yFloor - 0.18, 0.04, dx + sx * 0.008, (yFloor + yRoof) * 0.5 - 0.04, dz);
-    }
-  }
-
-  if (hasCabFront) {
-    const noseZ = halfL - 0.04;
-    lot.addBox(liveryLower, carW - 0.16, yWaist - yFloor, 0.42, 0, (yFloor + yWaist) * 0.5, noseZ - 0.02);
-    lot.addBox(mats.darkMetal, carW - 0.28, 0.24, 0.32, 0, yFloor - 0.10, noseZ + 0.06);
-    const glassW = carW - 0.32;
-    lot.addBox(mats.carGlass ?? mats.shopGlass, glassW, 1.04, 0.08, 0, winMidY + 0.02, noseZ + 0.02, -0.14, 0, 0);
-    lot.addBox(mats.darkMetal, glassW + 0.08, 0.30, 0.16, 0, yRoof - 0.16, noseZ - 0.04);
-    lot.addBox(mats.shop3dLampWarm ?? mats.warmLamp, glassW * 0.62, 0.18, 0.18, 0, yRoof - 0.16, noseZ - 0.02);
-
-    const lampMat = isHead ? (mats.carHeadlampOn ?? mats.warmLamp) : (mats.carTaillampOn ?? mats.accentRed);
-    for (const sx of [-1, 1]) {
-      lot.addBox(mats.silverMetal, 0.30, 0.18, 0.08, sx * (halfW - 0.38), yFloor + 0.44, noseZ + 0.18);
-      lot.addBox(lampMat, 0.22, 0.12, 0.09, sx * (halfW - 0.38), yFloor + 0.44, noseZ + 0.19);
-    }
-  }
-
-  lot.addBox(mats.acUnit, 1.58, 0.32, 2.85, 0, yRoof + 0.26, isHead ? -0.8 : 0.8);
-  if (withPantograph) {
-    const pz = 2.4;
-    const pBaseY = yRoof + 0.16;
-    const pTopY = Math.max(pBaseY + 0.85, contactWireRelY - 0.04);
-    const pMidY = (pBaseY + pTopY) * 0.5;
-    lot.addBox(mats.darkMetal, 1.12, 0.08, 0.95, 0, pBaseY, pz);
-    for (const sx of [-0.42, 0.42]) {
-      lot.addStrut(mats.silverMetal, [sx, pBaseY + 0.04, pz], [sx, pMidY, pz - 0.68], 0.032);
-      lot.addStrut(mats.silverMetal, [sx, pBaseY + 0.04, pz], [sx, pMidY, pz + 0.68], 0.032);
-      lot.addStrut(mats.silverMetal, [sx, pMidY, pz - 0.68], [sx, pTopY, pz], 0.028);
-      lot.addStrut(mats.silverMetal, [sx, pMidY, pz + 0.68], [sx, pTopY, pz], 0.028);
-    }
-    lot.addBox(mats.silverMetal, 1.48, 0.035, 0.08, 0, pTopY, pz - 0.08);
-    lot.addBox(mats.silverMetal, 1.48, 0.035, 0.08, 0, pTopY, pz + 0.08);
-    lot.addBox(mats.archGoldTrim, 1.56, 0.025, 0.22, 0, pTopY + 0.02, pz);
-  }
-}
+const addTramCarBody = addRealisticTramCarBody;
 
 function placeArticulatedTramTrain(mats, samples, totalLength, {
   centerArc,
