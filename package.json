@@ -9,7 +9,6 @@
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1",
     "web:dev": "vite --config works/shared/vite.config.mjs",
-    "web:dev:py": "python3 works/shared/serve_web.py",
     "web:build": "vite build --config works/shared/vite.config.mjs",
     "web:build:py": "python3 model_viewer/build_cloudflare_site.py",
     "web:deploy": "npm run web:build && wrangler deploy --config model_viewer/wrangler.jsonc",

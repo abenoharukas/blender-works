@@ -25,6 +25,9 @@ Serve the repository root (or this folder) and open `/streets/web/`:
 ```bash
 npm run web:dev             # Vite dev server on 127.0.0.1:8123
 # http://localhost:8123/streets/web/
+
+Edits hot-reload while this runs: `.css` swaps stylesheets in place, anything
+else refreshes the page and restores your camera + time/weather afterwards.
 ```
 
 `assets` is a symlink to `../../model_viewer/assets`, where the optimized browser GLBs
