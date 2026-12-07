@@ -13,6 +13,7 @@ import {
   fract,
   instancedBufferAttribute,
   length,
+  lights,
   max,
   mix,
   normalize,
@@ -544,6 +545,26 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
     nightLights.push(pt);
   }
 
+  // Dedicated 24-light per-room PointLight pool for The Stack on Layer 1:
+  // Bound ONLY to interior architectural surfaces (walls, ceilings, floors, core, desks),
+  // NEVER to exterior glass or facade mullions, so every lit apartment/office room is
+  // evenly illuminated wall-to-wall without exterior glass glare.
+  const STACK_INTERIOR_SURFACE_RE =
+    /^Stack_(Interior_Wall|Ceiling_Slab|Slabs|Core|Core_Steel|Desk_Wood|Desk_Metal|Desk_Partition)$/;
+  const STACK_EMITTER_RE =
+    /^Stack_(Light_(Daylight|Warm)_G\d+|Mall_Glow|Light_Warm)/;
+  const stackLights = [];
+  for (let i = 0; i < 24; i++) {
+    const pt = new THREE.PointLight(0xfff1dc, 0, 22, 1.35);
+    pt.layers.set(1);
+    pt.visible = true;
+    scene.add(pt);
+    stackLights.push(pt);
+  }
+  const stackInteriorLightsNode = lights([sunLight, hemisphere, ...stackLights]);
+  let lastStackSortPos = new THREE.Vector3(1e9, 1e9, 1e9);
+  const _stackWarmWhite = new THREE.Color(0xfff5e6);
+
 
   let allLampSpots = [];
   let lampPoolMesh = null;
@@ -618,6 +639,57 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
       }
       pt.position.set(item.spot.x, item.spot.y, item.spot.z);
       pt.intensity = currentGlowFactor * 26.0;
+    }
+  }
+
+  function updateStackLights(force = false) {
+    camera.getWorldDirection(_lampAim);
+    let nearestStackDist = Infinity;
+    for (const entry of placed) {
+      if (!entry || entry.hidden || !entry.group?.visible || !entry.stackEmitters?.length) continue;
+      const dx = entry.group.position.x - camera.position.x;
+      const dz = entry.group.position.z - camera.position.z;
+      const d = Math.hypot(dx, dz);
+      if (d < nearestStackDist) nearestStackDist = d;
+    }
+    const lookAhead = nearestStackDist < 120
+      ? Math.max(8, Math.min(nearestStackDist * 0.6, 18))
+      : Math.min(nearestStackDist, 48);
+    _lampFocus.copy(camera.position).addScaledVector(_lampAim, lookAhead);
+    if (!force && _lampFocus.distanceToSquared(lastStackSortPos) < 16) return;
+    lastStackSortPos.copy(_lampFocus);
+
+    const active = [];
+    for (const entry of placed) {
+      if (!entry || entry.hidden || !entry.group?.visible || !entry.stackEmitters?.length) continue;
+      for (const em of entry.stackEmitters) {
+        const inten = em.mat.emissiveIntensity ?? 0;
+        if (inten <= 0.08) continue;
+        const dx = em.x - _lampFocus.x;
+        const dy = em.y - _lampFocus.y;
+        const dz = em.z - _lampFocus.z;
+        active.push({ em, inten, d2: dx * dx + dy * dy + dz * dz });
+      }
+    }
+    if (!active.length) {
+      for (const pt of stackLights) pt.intensity = 0;
+      return;
+    }
+    active.sort((a, b) => a.d2 - b.d2);
+    for (let i = 0; i < stackLights.length; i++) {
+      const item = active[i];
+      const pt = stackLights[i];
+      if (!item) {
+        pt.intensity = 0;
+        continue;
+      }
+      pt.position.set(item.em.x, item.em.y, item.em.z);
+      if (item.em.mat.emissive) {
+        pt.color.copy(item.em.mat.emissive).lerp(_stackWarmWhite, 0.35);
+      } else {
+        pt.color.setHex(0xfff1dc);
+      }
+      pt.intensity = item.inten * 14.0;
     }
   }
 
@@ -1032,6 +1104,18 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
     const weatherOfficeFloor =
       (w === 'rain' || w === 'fog') && h >= 8.0 && h <= 17.5 ? 0.45 * inten : 0;
     for (const entry of placed) {
+      if (entry.id === 'stack' && !entry._stackInteriorBound) {
+        entry._stackInteriorBound = true;
+        entry.group.traverse((obj) => {
+          if (!obj.isMesh) return;
+          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+          for (const mat of mats) {
+            if (mat && STACK_INTERIOR_SURFACE_RE.test(mat.name || '')) {
+              mat.lightsNode = stackInteriorLightsNode;
+            }
+          }
+        });
+      }
       if (!entry.lampMaterials) {
         entry.lampMaterials = [];
         entry.group.traverse((obj) => {
@@ -1052,6 +1136,47 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
           }
         });
       }
+      if (entry.id === 'stack' && !entry.stackEmitters) {
+        entry.stackEmitters = [];
+        entry.group.updateMatrixWorld(true);
+        const cellMap = new Map();
+        const _v = new THREE.Vector3();
+        entry.group.traverse((obj) => {
+          if (!obj.isMesh || !obj.geometry) return;
+          const pos = obj.geometry.attributes?.position;
+          if (!pos || pos.count < 1) return;
+          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+          for (const mat of mats) {
+            if (!mat || !STACK_EMITTER_RE.test(mat.name || '')) continue;
+            const step = Math.max(1, Math.floor(pos.count / 600));
+            for (let vi = 0; vi < pos.count; vi += step) {
+              _v.fromBufferAttribute(pos, vi).applyMatrix4(obj.matrixWorld);
+              const cx = Math.floor(_v.x / 8);
+              const cy = Math.floor(_v.y / 4);
+              const cz = Math.floor(_v.z / 8);
+              const key = `${mat.uuid}|${cx}|${cy}|${cz}`;
+              let cell = cellMap.get(key);
+              if (!cell) {
+                cell = { mat, sx: _v.x, sy: _v.y, sz: _v.z, n: 1 };
+                cellMap.set(key, cell);
+              } else {
+                cell.sx += _v.x;
+                cell.sy += _v.y;
+                cell.sz += _v.z;
+                cell.n += 1;
+              }
+            }
+          }
+        });
+        for (const cell of cellMap.values()) {
+          entry.stackEmitters.push({
+            mat: cell.mat,
+            x: cell.sx / cell.n,
+            y: cell.sy / cell.n - 1.15,
+            z: cell.sz / cell.n,
+          });
+        }
+      }
       for (const mat of entry.lampMaterials) {
         const stackIntensity = stackLampIntensity(mat.name, h, sunUpFactor, weatherOfficeFloor);
         if (stackIntensity !== null) {
@@ -1061,6 +1186,7 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
         }
       }
     }
+    updateStackLights(true);
 
 
     // Particle visibility & opacity
@@ -1092,6 +1218,7 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
       applyAtmosphere();
     }
     updateNearestLampLights(false);
+    updateStackLights(false);
 
     const cx = camera.position.x;
     const cy = camera.position.y;
