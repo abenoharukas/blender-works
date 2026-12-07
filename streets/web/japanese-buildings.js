@@ -47,7 +47,8 @@ const PROTO_TAPER_TRUNK = ensureIndexedClean(new THREE.CylinderGeometry(0.58, 1.
 const PROTO_TAPER_LIMB = ensureIndexedClean(new THREE.CylinderGeometry(0.46, 1.0, 1, 7));
 const PROTO_POT_BODY = ensureIndexedClean(new THREE.CylinderGeometry(1.0, 0.74, 1, 14));
 const PROTO_SPHERE = ensureIndexedClean(new THREE.SphereGeometry(1, 16, 12));
-const PROTO_BULB_CORE = ensureIndexedClean(new THREE.SphereGeometry(1, 10, 7));
+const PROTO_BULB_CORE = ensureIndexedClean(new THREE.SphereGeometry(1, 6, 5));
+const PROTO_MICRO_SPHERE = ensureIndexedClean(new THREE.SphereGeometry(1, 6, 4));
 const PROTO_BELL_CAP = ensureIndexedClean(new THREE.CylinderGeometry(0.28, 1.0, 1, 12));
 const PROTO_WHEEL = (() => {
   const g = new THREE.CylinderGeometry(1, 1, 1, 14);
@@ -310,8 +311,8 @@ function buildChochinShellGeometry(segsU = 18, segsV = 14, ribs = 14) {
   return g;
 }
 
-const PROTO_CHOCHIN_RICH = buildChochinShellGeometry(20, 28, 14);
-const PROTO_CHOCHIN_LITE = buildChochinShellGeometry(12, 14, 7);
+const PROTO_CHOCHIN_RICH = buildChochinShellGeometry(14, 16, 14);
+const PROTO_CHOCHIN_LITE = buildChochinShellGeometry(10, 10, 7);
 
 // Cleaned real 3D Japanese Kei-Car assets (`suzuki_alto_kei.glb` & `kei_tall_wagon.glb`)
 // are loaded synchronously via `KEI_VEHICLE_PROTOS` from `./kei-vehicles.js`.
@@ -811,7 +812,6 @@ export class LotContext {
     _mat4.multiplyMatrices(this.worldMatrix, _localMat);
     const g = proto.clone();
     g.applyMatrix4(_mat4);
-    if (sx !== sy || sy !== sz || sx !== sz) g.computeVertexNormals();
     pushToBucket(bucket, g, _mat4, tier);
   }
 
@@ -826,7 +826,6 @@ export class LotContext {
     _mat4.multiplyMatrices(this.worldMatrix, _localMat);
     const g = PROTO_BOX.clone();
     g.applyMatrix4(_mat4);
-    if (rx !== 0 || ry !== 0 || rz !== 0 || w !== h || h !== d) g.computeVertexNormals();
     pushToBucket(bucket, g, _mat4, tier);
   }
 
@@ -850,7 +849,6 @@ export class LotContext {
     _mat4.multiplyMatrices(this.worldMatrix, _localMat);
     const g = PROTO_BOX.clone();
     g.applyMatrix4(_mat4);
-    g.computeVertexNormals();
     pushToBucket(bucket, g, _mat4, tier);
   }
 
@@ -874,7 +872,6 @@ export class LotContext {
     _mat4.multiplyMatrices(this.worldMatrix, _localMat);
     const g = PROTO_TAPER_LIMB.clone();
     g.applyMatrix4(_mat4);
-    g.computeVertexNormals();
     pushToBucket(bucket, g, _mat4, tier);
   }
 }
@@ -1431,13 +1428,13 @@ function addTerracePlanterCluster(lot, mats, x, y, z, { style = 0, width = 0.84,
     lot.addBox(mats.woodWarm, width, h, d, x, y + h * 0.5, z);
     lot.addBox(mats.darkMetal, width + 0.02, 0.03, d + 0.02, x, y + h - 0.03, z);
     lot.addBox(mats.darkMetal, width + 0.02, 0.03, d + 0.02, x, y + 0.04, z);
-    lot.addProto(greenA, PROTO_SPHERE, x, y + h + 0.08, z, width * 0.46, 0.16, d * 0.50);
+    lot.addProto(greenA, PROTO_BULB_CORE, x, y + h + 0.08, z, width * 0.46, 0.16, d * 0.50);
     const count = Math.max(3, Math.round(width / 0.18));
     for (let i = 0; i < count; i++) {
       const fx = x - width * 0.36 + (width * 0.72 * i) / Math.max(1, count - 1);
       const fz = z + ((i % 2 === 0) ? 0.04 : -0.04);
       const fb = (i % 2 === 0) ? flA : flB;
-      lot.addProto(fb, PROTO_SPHERE, fx, y + h + 0.19 + (i % 2) * 0.025, fz, 0.085, 0.072, 0.085);
+      lot.addProto(fb, PROTO_MICRO_SPHERE, fx, y + h + 0.19 + (i % 2) * 0.025, fz, 0.085, 0.072, 0.085);
     }
   } else if (style === 1) {
     // Paired Seto-indigo glazed ceramic pot + terracotta flower pot (`大小陶器鉢植え`)
@@ -1445,22 +1442,22 @@ function addTerracePlanterCluster(lot, mats, x, y, z, { style = 0, width = 0.84,
     const s = (seed % 2 === 0) ? 1 : -1;
     lot.addProto(pot1, PROTO_POT_BODY, x - s * 0.18, y + 0.18, z, 0.19, 0.36, 0.19);
     lot.addProto(mats.trunk, PROTO_TAPER_TRUNK, x - s * 0.18, y + 0.54, z, 0.028, 0.42, 0.028);
-    lot.addProto(greenB, PROTO_SPHERE, x - s * 0.18, y + 0.80, z, 0.25, 0.22, 0.24);
-    lot.addProto(greenA, PROTO_SPHERE, x - s * 0.11, y + 0.68, z + 0.06, 0.17, 0.15, 0.17);
+    lot.addProto(greenB, PROTO_BULB_CORE, x - s * 0.18, y + 0.80, z, 0.25, 0.22, 0.24);
+    lot.addProto(greenA, PROTO_BULB_CORE, x - s * 0.11, y + 0.68, z + 0.06, 0.17, 0.15, 0.17);
 
     lot.addProto(mats.ceramicPot, PROTO_POT_BODY, x + s * 0.20, y + 0.12, z + 0.05, 0.16, 0.24, 0.16);
-    lot.addProto(greenA, PROTO_SPHERE, x + s * 0.20, y + 0.27, z + 0.05, 0.17, 0.12, 0.17);
+    lot.addProto(greenA, PROTO_BULB_CORE, x + s * 0.20, y + 0.27, z + 0.05, 0.17, 0.12, 0.17);
     for (const [dx, dz, fb] of [[-0.06, 0.04, flA], [0.06, -0.03, flA], [0.0, 0.06, flB]]) {
-      lot.addProto(fb, PROTO_SPHERE, x + s * 0.20 + dx, y + 0.36, z + 0.05 + dz, 0.072, 0.062, 0.072);
+      lot.addProto(fb, PROTO_MICRO_SPHERE, x + s * 0.20 + dx, y + 0.36, z + 0.05 + dz, 0.072, 0.062, 0.072);
     }
   } else {
     // Carved stone curb shrub & seasonal blossom bed (`玉散らし低木・花壇`)
     const rimMat = mats.ivoryStone ?? mats.concrete;
     lot.addBox(rimMat, width, 0.16, 0.34, x, y + 0.08, z);
-    lot.addProto(mats.hedge, PROTO_SPHERE, x - width * 0.20, y + 0.25, z, 0.22, 0.18, 0.18);
-    lot.addProto(greenA, PROTO_SPHERE, x + width * 0.18, y + 0.22, z + 0.02, 0.20, 0.15, 0.17);
+    lot.addProto(mats.hedge, PROTO_BULB_CORE, x - width * 0.20, y + 0.25, z, 0.22, 0.18, 0.18);
+    lot.addProto(greenA, PROTO_BULB_CORE, x + width * 0.18, y + 0.22, z + 0.02, 0.20, 0.15, 0.17);
     for (const [dx, dz, fb] of [[0.10, 0.06, flA], [0.24, -0.03, flB], [-0.04, 0.07, flA]]) {
-      lot.addProto(fb, PROTO_SPHERE, x + dx, y + 0.33, z + dz, 0.075, 0.062, 0.075);
+      lot.addProto(fb, PROTO_MICRO_SPHERE, x + dx, y + 0.33, z + dz, 0.075, 0.062, 0.075);
     }
   }
 }
@@ -1919,7 +1916,7 @@ export function addBicycleCluster(lot, mats, lx, lz, count = 2, rotY = 0) {
     const rW = 0.31;
     // Slim pneumatic tires + silver alloy rims (no chunky solid blocks!)
     for (const wz of [-0.48, 0.48]) {
-      sub.addProto(mats.carTire ?? mats.darkMetal, PROTO_TIRE, 0, rW, wz, 0.045, rW, rW);
+      sub.addProto(mats.carTire ?? mats.darkMetal, PROTO_WHEEL, 0, rW, wz, 0.045, rW, rW);
       sub.addProto(mats.silverMetal, PROTO_CYL12, 0, rW, wz, 0.03, rW * 1.48, rW * 1.48, 0, 0, Math.PI * 0.5);
     }
     // Delicate step-through tubular mamachari steel frame
@@ -3695,7 +3692,6 @@ function addOrganicLimb(sub, bodyBucket, jointBucket, a, b, rBase, rTip = null) 
   _mat4.multiplyMatrices(sub.worldMatrix, _localMat);
   const g = (rTip !== null && rTip < rBase * 0.65 ? PROTO_TAPER_LIMB : PROTO_CYL12).clone();
   g.applyMatrix4(_mat4);
-  g.computeVertexNormals();
   pushToBucket(bodyBucket, g, _mat4, 1);
 
   if (jointBucket) {

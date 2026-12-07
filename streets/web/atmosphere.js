@@ -1,6 +1,30 @@
 // 24-hour Time-of-Day lighting, procedural sky/stars/moon, dynamic PMREM reflections,
 // street/tower night illumination, and multi-state Weather Simulation for Playground.
-import * as THREE from 'three';
+import * as THREE from 'three/webgpu';
+import {
+  Fn,
+  If,
+  cameraPosition,
+  clamp,
+  dot,
+  exp,
+  float,
+  floor,
+  fract,
+  instancedBufferAttribute,
+  length,
+  max,
+  mix,
+  normalize,
+  positionWorld,
+  pow,
+  sin,
+  smoothstep,
+  uniform,
+  vec2,
+  vec3,
+  vec4,
+} from 'three/tsl';
 import { terrainHeightAt, terrainPitchZAt } from './models.js';
 
 export const WEATHER_MODES = [
@@ -366,144 +390,118 @@ function createLampPoolTexture() {
 }
 
 export function createAtmosphereSystem({ scene, renderer, camera, controls, placed }) {
-  // ------------------------------------------------------------------ sky dome
-  const skyMaterial = new THREE.ShaderMaterial({
-    uniforms: {
-      uZenith: { value: new THREE.Color('#06348c') },
-      uMidSky: { value: new THREE.Color('#1562d6') },
-      uHorizon: { value: new THREE.Color('#74bcf7') },
-      uGlowColor: { value: new THREE.Color('#ffb56b') },
-      uSunColor: { value: new THREE.Color('#fff0d4') },
-      uSunDirection: { value: new THREE.Vector3(0.6, 0.55, -0.5) },
-      uMoonDirection: { value: new THREE.Vector3(-0.3, 0.55, -0.4) },
-      uStarIntensity: { value: 0.0 },
-      uMoonVisibility: { value: 0.0 },
-      uCloudCover: { value: 0.30 },
-      uCloudDarkness: { value: 0.0 },
-      uCloudTint: { value: new THREE.Color('#ffffff') },
-      uAfterglowStrength: { value: 0.0 },
-      uTime: { value: 0.0 },
-    },
-    vertexShader: /* glsl */ `
-      varying vec3 vWorldPosition;
-      void main() {
-        vec4 world = modelMatrix * vec4(position, 1.0);
-        vWorldPosition = world.xyz;
-        gl_Position = projectionMatrix * viewMatrix * world;
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      uniform vec3 uZenith;
-      uniform vec3 uMidSky;
-      uniform vec3 uHorizon;
-      uniform vec3 uGlowColor;
-      uniform vec3 uSunColor;
-      uniform vec3 uSunDirection;
-      uniform vec3 uMoonDirection;
-      uniform float uStarIntensity;
-      uniform float uMoonVisibility;
-      uniform float uCloudCover;
-      uniform float uCloudDarkness;
-      uniform vec3 uCloudTint;
-      uniform float uAfterglowStrength;
-      uniform float uTime;
-      varying vec3 vWorldPosition;
+  // ------------------------------------------------------------------ sky dome (TSL)
+  const skyUniforms = {
+    uZenith: uniform(new THREE.Color('#06348c')),
+    uMidSky: uniform(new THREE.Color('#1562d6')),
+    uHorizon: uniform(new THREE.Color('#74bcf7')),
+    uGlowColor: uniform(new THREE.Color('#ffb56b')),
+    uSunColor: uniform(new THREE.Color('#fff0d4')),
+    uSunDirection: uniform(new THREE.Vector3(0.6, 0.55, -0.5)),
+    uMoonDirection: uniform(new THREE.Vector3(-0.3, 0.55, -0.4)),
+    uStarIntensity: uniform(0.0),
+    uMoonVisibility: uniform(0.0),
+    uCloudCover: uniform(0.30),
+    uCloudDarkness: uniform(0.0),
+    uCloudTint: uniform(new THREE.Color('#ffffff')),
+    uAfterglowStrength: uniform(0.0),
+    uTime: uniform(0.0),
+  };
 
-      float hash(vec2 p) {
-        return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
-      }
-      float hash3(vec3 p) {
-        return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453);
-      }
-      float noise(vec2 p) {
-        vec2 i = floor(p);
-        vec2 f = fract(p);
-        f = f * f * (3.0 - 2.0 * f);
-        float a = hash(i);
-        float b = hash(i + vec2(1.0, 0.0));
-        float c = hash(i + vec2(0.0, 1.0));
-        float d = hash(i + vec2(1.0, 1.0));
-        return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
-      }
-      float fbm(vec2 p) {
-        float value = 0.0;
-        float amplitude = 0.5;
-        for (int i = 0; i < 5; i++) {
-          value += amplitude * noise(p);
-          p *= 2.03;
-          amplitude *= 0.5;
-        }
-        return value;
-      }
+  const tslHash2 = (p) => fract(sin(dot(p, vec2(127.1, 311.7))).mul(43758.5453));
+  const tslHash3 = (p) => fract(sin(dot(p, vec3(127.1, 311.7, 74.7))).mul(43758.5453));
 
-      void main() {
-        vec3 direction = normalize(vWorldPosition - cameraPosition);
-        float up = clamp(direction.y, 0.0, 1.0);
+  const tslNoise = Fn(([p]) => {
+    const i = floor(p);
+    const f = fract(p);
+    const u = f.mul(f).mul(float(3.0).sub(f.mul(2.0)));
+    const a = tslHash2(i);
+    const b = tslHash2(i.add(vec2(1.0, 0.0)));
+    const c = tslHash2(i.add(vec2(0.0, 1.0)));
+    const d = tslHash2(i.add(vec2(1.0, 1.0)));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+  });
 
-        // Rich 3-band Rayleigh sky gradient (deep cobalt zenith -> vibrant cerulean mid-sky -> horizon)
-        float hCurve = pow(up, 0.44);
-        vec3 lowMid = mix(uHorizon, uMidSky, smoothstep(0.0, 0.36, hCurve));
-        vec3 color = mix(lowMid, uZenith, smoothstep(0.28, 0.94, hCurve));
+  const tslFbm = Fn(([pIn]) => {
+    let value = float(0.0);
+    let p = pIn;
+    let amplitude = 0.5;
+    for (let i = 0; i < 5; i++) {
+      value = value.add(tslNoise(p).mul(amplitude));
+      p = p.mul(2.03);
+      amplitude *= 0.5;
+    }
+    return value;
+  });
 
-        vec3 sunNorm = normalize(uSunDirection);
-        float sunDot = max(dot(direction, sunNorm), 0.0);
+  const skyColorNode = Fn(() => {
+    const direction = normalize(positionWorld.sub(cameraPosition));
+    const up = clamp(direction.y, 0.0, 1.0);
 
-        // Directional dawn / sunset / blue-hour horizon afterglow belt
-        vec2 dirXZ = length(direction.xz) > 1e-4 ? normalize(direction.xz) : vec2(0.0, -1.0);
-        vec2 sunXZ = length(sunNorm.xz) > 1e-4 ? normalize(sunNorm.xz) : vec2(-0.8, -0.6);
-        float azimGlow = pow(max(dot(dirXZ, sunXZ), 0.0), 2.2);
-        float horizonBelt = exp(-up * 6.8) * (0.35 + 0.65 * azimGlow);
-        color = mix(color, uGlowColor, clamp(horizonBelt * uAfterglowStrength, 0.0, 0.88));
+    const hCurve = pow(up, 0.44);
+    const lowMid = mix(skyUniforms.uHorizon, skyUniforms.uMidSky, smoothstep(0.0, 0.36, hCurve));
+    const color = mix(lowMid, skyUniforms.uZenith, smoothstep(0.28, 0.94, hCurve)).toVar();
 
-        // Sun disc + warm atmospheric Mie scattering
-        float sunElev = clamp(sunNorm.y * 4.5 + 0.38, 0.0, 1.0);
-        float sunClear = 1.0 - smoothstep(0.48, 0.95, uCloudCover);
-        color += uSunColor * (pow(sunDot, 2200.0) * 11.0 * sunClear + pow(sunDot, 12.0) * 0.34 + pow(sunDot, 3.5) * 0.14) * sunElev;
+    const sunNorm = normalize(skyUniforms.uSunDirection);
+    const sunDot = max(dot(direction, sunNorm), 0.0);
 
-        // Stars at night (attenuated near horizon & under heavy clouds)
-        if (uStarIntensity > 0.01 && up > 0.03) {
-          vec3 starCell = floor(direction * 340.0);
-          float starSeed = hash3(starCell);
-          if (starSeed > 0.9915) {
-            float twinkle = 0.65 + 0.35 * sin(uTime * 2.2 + starSeed * 80.0);
-            float starMask = smoothstep(0.03, 0.32, up) * (1.0 - smoothstep(0.25, 0.78, uCloudCover));
-            color += vec3(0.88, 0.93, 1.0) * ((starSeed - 0.9915) / 0.0085) * twinkle * starMask * uStarIntensity * 1.35;
-          }
-        }
+    const dirLen = length(direction.xz);
+    const dirXZ = dirLen.greaterThan(1e-4).select(direction.xz.div(dirLen), vec2(0.0, -1.0));
+    const sunLen = length(sunNorm.xz);
+    const sunXZ = sunLen.greaterThan(1e-4).select(sunNorm.xz.div(sunLen), vec2(-0.8, -0.6));
+    const azimGlow = pow(max(dot(dirXZ, sunXZ), 0.0), 2.2);
+    const horizonBelt = exp(up.mul(-6.8)).mul(azimGlow.mul(0.65).add(0.35));
+    color.assign(mix(color, skyUniforms.uGlowColor, clamp(horizonBelt.mul(skyUniforms.uAfterglowStrength), 0.0, 0.88)));
 
-        // Moon disc + silver-blue atmospheric halo
-        if (uMoonVisibility > 0.01 && up > 0.0) {
-          float moonDot = max(dot(direction, normalize(uMoonDirection)), 0.0);
-          float moonClear = 1.0 - smoothstep(0.55, 0.96, uCloudCover);
-          float moonDisc = smoothstep(0.99942, 0.99968, moonDot);
-          float moonHalo = pow(moonDot, 36.0) * 0.24 + pow(moonDot, 6.0) * 0.06;
-          color += vec3(0.84, 0.91, 1.0) * (moonDisc * 2.4 + moonHalo) * moonClear * uMoonVisibility;
-        }
+    const sunElev = clamp(sunNorm.y.mul(4.5).add(0.38), 0.0, 1.0);
+    const sunClear = float(1.0).sub(smoothstep(0.48, 0.95, skyUniforms.uCloudCover));
+    const sunTerm = pow(sunDot, 2200.0).mul(11.0).mul(sunClear)
+      .add(pow(sunDot, 12.0).mul(0.34))
+      .add(pow(sunDot, 3.5).mul(0.14));
+    color.addAssign(skyUniforms.uSunColor.mul(sunTerm).mul(sunElev));
 
-        // Sculpted procedural FBM clouds with sunlit silver/gold rims
-        float cloudMask = 0.0;
-        if (up > 0.012 && uCloudCover > 0.02) {
-          vec2 windDrift = vec2(uTime * 0.007, uTime * 0.0028);
-          vec2 uv = direction.xz / (up + 0.15) * 0.52 + vec2(7.3, 2.1) + windDrift;
-          float pattern = fbm(uv * 1.35);
-          float threshold = mix(0.72, 0.26, uCloudCover);
-          float coverage = smoothstep(threshold, threshold + 0.24, pattern) * smoothstep(0.015, 0.20, up);
-          cloudMask = coverage;
-          float rim = pow(sunDot, 5.0) * (1.0 - coverage * 0.55) * sunElev;
-          vec3 litCloud = uCloudTint * (0.84 + 0.20 * pattern) + uGlowColor * rim * 0.55;
-          vec3 darkCloud = mix(uMidSky * 0.65, vec3(0.16, 0.20, 0.28), 0.62);
-          vec3 cloud = mix(litCloud, darkCloud, uCloudDarkness);
-          color = mix(color, cloud, coverage * mix(0.84, 0.95, uCloudCover));
-        }
+    If(skyUniforms.uStarIntensity.greaterThan(0.01).and(up.greaterThan(0.03)), () => {
+      const starCell = floor(direction.mul(340.0));
+      const starSeed = tslHash3(starCell);
+      If(starSeed.greaterThan(0.9915), () => {
+        const twinkle = float(0.65).add(sin(skyUniforms.uTime.mul(2.2).add(starSeed.mul(80.0))).mul(0.35));
+        const starMask = smoothstep(0.03, 0.32, up).mul(float(1.0).sub(smoothstep(0.25, 0.78, skyUniforms.uCloudCover)));
+        const starBright = starSeed.sub(0.9915).div(0.0085).mul(twinkle).mul(starMask).mul(skyUniforms.uStarIntensity).mul(1.35);
+        color.addAssign(vec3(0.88, 0.93, 1.0).mul(starBright));
+      });
+    });
 
-        gl_FragColor = vec4(color, 1.0);
-        #include <colorspace_fragment>
-      }
-    `,
+    If(skyUniforms.uMoonVisibility.greaterThan(0.01).and(up.greaterThan(0.0)), () => {
+      const moonDot = max(dot(direction, normalize(skyUniforms.uMoonDirection)), 0.0);
+      const moonClear = float(1.0).sub(smoothstep(0.55, 0.96, skyUniforms.uCloudCover));
+      const moonDisc = smoothstep(0.99942, 0.99968, moonDot);
+      const moonHalo = pow(moonDot, 36.0).mul(0.24).add(pow(moonDot, 6.0).mul(0.06));
+      color.addAssign(vec3(0.84, 0.91, 1.0).mul(moonDisc.mul(2.4).add(moonHalo)).mul(moonClear).mul(skyUniforms.uMoonVisibility));
+    });
+
+    If(up.greaterThan(0.012).and(skyUniforms.uCloudCover.greaterThan(0.02)), () => {
+      const windDrift = vec2(skyUniforms.uTime.mul(0.007), skyUniforms.uTime.mul(0.0028));
+      const uv = direction.xz.div(up.add(0.15)).mul(0.52).add(vec2(7.3, 2.1)).add(windDrift);
+      const pattern = tslFbm(uv.mul(1.35));
+      const threshold = mix(0.72, 0.26, skyUniforms.uCloudCover);
+      const coverage = smoothstep(threshold, threshold.add(0.24), pattern).mul(smoothstep(0.015, 0.20, up));
+      const rim = pow(sunDot, 5.0).mul(float(1.0).sub(coverage.mul(0.55))).mul(sunElev);
+      const litCloud = skyUniforms.uCloudTint.mul(pattern.mul(0.20).add(0.84)).add(skyUniforms.uGlowColor.mul(rim).mul(0.55));
+      const darkCloud = mix(skyUniforms.uMidSky.mul(0.65), vec3(0.16, 0.20, 0.28), 0.62);
+      const cloud = mix(litCloud, darkCloud, skyUniforms.uCloudDarkness);
+      color.assign(mix(color, cloud, coverage.mul(mix(0.84, 0.95, skyUniforms.uCloudCover))));
+    });
+
+    return vec4(color, 1.0);
+  });
+
+  const skyMaterial = new THREE.MeshBasicNodeMaterial({
     side: THREE.BackSide,
     depthWrite: false,
     toneMapped: false,
   });
+  skyMaterial.colorNode = skyColorNode();
+  skyMaterial.uniforms = skyUniforms;
 
   const sky = new THREE.Mesh(new THREE.SphereGeometry(12000, 48, 24), skyMaterial);
   sky.name = 'sky';
@@ -513,7 +511,9 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
   // ------------------------------------------------------------------ primary lights
   const sunLight = new THREE.DirectionalLight(0xfff2de, 4.4);
   sunLight.castShadow = true;
-  sunLight.shadow.mapSize.set(4096, 4096);
+  sunLight.shadow.autoUpdate = false;
+  sunLight.shadow.needsUpdate = true;
+  sunLight.shadow.mapSize.set(2048, 2048);
   sunLight.shadow.camera.left = -460;
   sunLight.shadow.camera.right = 460;
   sunLight.shadow.camera.top = 450;
@@ -534,15 +534,16 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
   // Every lit fragment evaluates all of them, so this count is the night frame
   // cost: the old 28 left the street at 15-30 fps; 9 street + 3 interior holds
   // 60 fps, and the additive lamp pools below carry the light further out.
+  // Keep PointLights permanently visible (intensity = 0 when inactive) so
+  // WebGPURenderer LightsNode cache keys NEVER invalidate or trigger WGSL recompiles.
   const nightLights = [];
   for (let i = 0; i < 9; i++) {
-    // Physical inverse-square decay (2.0) + local 36 m cutoff prevents adjacent
-    // Shotengai lamps from stacking into blown-out yellow facades in walk mode.
     const pt = new THREE.PointLight(0xffb969, 0, 36, 2.0);
-    pt.visible = false;
+    pt.visible = true;
     scene.add(pt);
     nightLights.push(pt);
   }
+
 
   let allLampSpots = [];
   let lampPoolMesh = null;
@@ -612,14 +613,14 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
       const item = ranked[i];
       const pt = nightLights[i];
       if (!item) {
-        pt.visible = false;
+        pt.intensity = 0;
         continue;
       }
       pt.position.set(item.spot.x, item.spot.y, item.spot.z);
       pt.intensity = currentGlowFactor * 26.0;
-      pt.visible = true;
     }
   }
+
 
   scene.fog = new THREE.Fog(0xb9cbe0, 900, 4200);
 
@@ -659,9 +660,9 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
     snowSeeds[i * 3 + 2] = (Math.random() - 0.5) * BOX_D;
   }
   const snowPositions = new Float32Array(SNOW_COUNT * 3);
-  const snowGeo = new THREE.BufferGeometry();
-  snowGeo.setAttribute('position', new THREE.BufferAttribute(snowPositions, 3));
-  const snowMat = new THREE.PointsMaterial({
+  const snowPosAttr = new THREE.InstancedBufferAttribute(snowPositions, 3);
+  snowPosAttr.setUsage(THREE.DynamicDrawUsage);
+  const snowMat = new THREE.PointsNodeMaterial({
     color: 0xf4f8ff,
     map: createSnowflakeTexture(),
     size: 0.42,
@@ -669,8 +670,10 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
     opacity: 0.85,
     depthWrite: false,
     sizeAttenuation: true,
+    positionNode: instancedBufferAttribute(snowPosAttr),
   });
-  const snowMesh = new THREE.Points(snowGeo, snowMat);
+  const snowMesh = new THREE.Sprite(snowMat);
+  snowMesh.count = SNOW_COUNT;
   snowMesh.frustumCulled = false;
   snowMesh.visible = false;
   scene.add(snowMesh);
@@ -741,6 +744,7 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
   };
 
   let lastShadowHour = -99;
+
 
   function applyAtmosphere({ forceEnv = false } = {}) {
     const h = ((state.hour % 24) + 24) % 24;
@@ -926,7 +930,7 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
     const glowFactor = Math.max(urbanSchedule, (w === 'rain' || w === 'fog') ? 0.38 * inten : 0);
     currentGlowFactor = glowFactor;
     if (glowFactor <= 0.04) {
-      for (const pt of nightLights) pt.visible = false;
+      for (const pt of nightLights) pt.intensity = 0;
     } else {
       updateNearestLampLights(true);
     }
@@ -1058,6 +1062,7 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
       }
     }
 
+
     // Particle visibility & opacity
     rainMesh.visible = w === 'rain';
     rainMat.opacity = 0.22 + 0.36 * inten;
@@ -1066,7 +1071,7 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
 
     // Update shadow map when sun/moon moves > 0.12h
     if (Math.abs(h - lastShadowHour) >= 0.12 || forceEnv) {
-      renderer.shadowMap.needsUpdate = true;
+      sunLight.shadow.needsUpdate = true;
       lastShadowHour = h;
     }
 
@@ -1128,7 +1133,7 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
         pos[s3 + 1] = sy;
         pos[s3 + 2] = sz;
       }
-      snowGeo.attributes.position.needsUpdate = true;
+      snowPosAttr.needsUpdate = true;
     }
   }
 
@@ -1138,6 +1143,15 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
     registerLampSpots,
     applyAtmosphere,
     update,
+    requestShadowUpdate() {
+      sunLight.shadow.needsUpdate = true;
+    },
+    needsShadowUpdate() {
+      return Boolean(sunLight.shadow.needsUpdate);
+    },
+    getGlowFactor() {
+      return currentGlowFactor;
+    },
     setTime(hour, { forceEnv = true } = {}) {
       state.hour = ((hour % 24) + 24) % 24;
       applyAtmosphere({ forceEnv });

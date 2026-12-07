@@ -121,11 +121,12 @@ const _euler = new THREE.Euler();
 const _position = new THREE.Vector3();
 const _scale = new THREE.Vector3(1, 1, 1);
 
-export const DEFAULT_WEB_CHUNK_SIZE = 96;
+export const DEFAULT_WEB_CHUNK_SIZE = 240;
 export const TIER1_MAX_DIST = 220;
 export const TIER2_MAX_DIST = 95;
 let _activeBucketChunkSize = 0;
 let _activeBucketMaxTier = 2;
+let _activeGlobalTier0 = false;
 
 function normalizeForMerge(geomList) {
   return geomList.map((geom) => {
@@ -149,6 +150,7 @@ class Bucket {
     this.material = material;
     this.chunkSize = _activeBucketChunkSize;
     this.maxTier = _activeBucketMaxTier;
+    this.globalTier0 = _activeGlobalTier0;
     this.geometries = [];
     this.wideTiers = [[], [], []];
     this.chunks = new Map();
@@ -211,7 +213,7 @@ class Bucket {
       this.geometries.push(geometry);
       return this;
     }
-    if (isWide) {
+    if (isWide || (this.globalTier0 && tIdx === 0)) {
       this.wideTiers[tIdx].push(geometry);
       return this;
     }
@@ -637,7 +639,7 @@ function insideAnyPlotPlaza(x, z, pad = 6) {
   return false;
 }
 
-function createMaterialLibrary() {
+function createMaterialLibrary({ webMode = false } = {}) {
   const std = (name, props) => new Bucket(new THREE.MeshStandardMaterial({ name, ...props }));
   const stdPbr = (name, pbr, extra = {}) => std(name, {
     map: pbr.map,
@@ -737,14 +739,23 @@ function createMaterialLibrary() {
   const windowLitModern = makeLitWin('window_lit_modern', 'modern_led');
 
   // 4. Shared 3D Ground-Floor Shop Interior Palette + Clear Physical Storefront Glass
-  const shopGlass = new Bucket(new THREE.MeshPhysicalMaterial({
-    name: 'shop_glass',
-    color: 0xeaf2f7,
-    roughness: 0.015,
-    metalness: 0.0,
-    transmission: 0.96,
-    ior: 1.50,
-  }));
+  const shopGlass = webMode
+    ? std('shop_glass', {
+        color: 0xd8e8f2,
+        roughness: 0.05,
+        metalness: 0.18,
+        transparent: true,
+        opacity: 0.28,
+        depthWrite: false,
+      })
+    : new Bucket(new THREE.MeshPhysicalMaterial({
+        name: 'shop_glass',
+        color: 0xeaf2f7,
+        roughness: 0.015,
+        metalness: 0.0,
+        transmission: 0.96,
+        ior: 1.50,
+      }));
   const shop3dPlasterWarm = std('shop3d_plaster_warm', { color: 0x9e8165, roughness: 0.84 });
   const shop3dPlasterCream = std('shop3d_plaster_cream', { color: 0xb7ac9c, roughness: 0.82 });
   const shop3dPlasterCool = std('shop3d_plaster_cool', { color: 0xc8ced4, roughness: 0.76 });
@@ -1019,6 +1030,17 @@ function createMaterialLibrary() {
   });
   const makeChochin = (name, cfg) => {
     const set = createChochinTextureSet(cfg);
+    if (webMode) {
+      return std(name, {
+        map: set.map,
+        normalMap: set.normalMap,
+        normalScale: new THREE.Vector2(0.85, 0.85),
+        emissive: 0xffffff,
+        emissiveMap: set.emissiveMap,
+        emissiveIntensity: 0.30,
+        roughness: 0.52,
+      });
+    }
     return phys(name, {
       map: set.map,
       normalMap: set.normalMap,
@@ -1049,20 +1071,38 @@ function createMaterialLibrary() {
     clearcoat: 1.0,
     clearcoatRoughness: 0.035,
   }));
-  const carGlass = phys('car_glass', {
-    color: 0xb8ccd8,
-    roughness: 0.015,
-    metalness: 0.0,
-    transmission: 0.86,
-    ior: 1.50,
-  });
-  const carClearLens = phys('car_clear_lens', {
-    color: 0xeef5fc,
-    roughness: 0.012,
-    metalness: 0.0,
-    transmission: 0.94,
-    ior: 1.50,
-  });
+  const carGlass = webMode
+    ? std('car_glass', {
+        color: 0x9ab4c4,
+        roughness: 0.06,
+        metalness: 0.22,
+        transparent: true,
+        opacity: 0.36,
+        depthWrite: false,
+      })
+    : phys('car_glass', {
+        color: 0xb8ccd8,
+        roughness: 0.015,
+        metalness: 0.0,
+        transmission: 0.86,
+        ior: 1.50,
+      });
+  const carClearLens = webMode
+    ? std('car_clear_lens', {
+        color: 0xeef5fc,
+        roughness: 0.05,
+        metalness: 0.16,
+        transparent: true,
+        opacity: 0.32,
+        depthWrite: false,
+      })
+    : phys('car_clear_lens', {
+        color: 0xeef5fc,
+        roughness: 0.012,
+        metalness: 0.0,
+        transmission: 0.94,
+        ior: 1.50,
+      });
   const carTrimBlack = std('car_trim_black', {
     color: 0x14171b,
     roughness: 0.38,
@@ -1269,14 +1309,21 @@ function createMaterialLibrary() {
   const kaniCream = std('kani_cream', { color: 0xf6efe0, roughness: 0.32, metalness: 0.04 });
   const kaniGold = std('kani_gold', { color: 0xe0b34c, roughness: 0.24, metalness: 0.74 });
   const canopyCrimson = std('canopy_crimson', { color: 0xa61c16, roughness: 0.68 });
-  const fuguGlow = phys('fugu_glow', {
-    color: 0xfff0cc,
-    emissive: 0xffc86b,
-    emissiveIntensity: 0.32,
-    transmission: 0.72,
-    roughness: 0.38,
-    ior: 1.28,
-  });
+  const fuguGlow = webMode
+    ? std('fugu_glow', {
+        color: 0xfff0cc,
+        emissive: 0xffc86b,
+        emissiveIntensity: 0.42,
+        roughness: 0.46,
+      })
+    : phys('fugu_glow', {
+        color: 0xfff0cc,
+        emissive: 0xffc86b,
+        emissiveIntensity: 0.32,
+        transmission: 0.72,
+        roughness: 0.38,
+        ior: 1.28,
+      });
   const marqueeBulb = std('marquee_bulb', {
     color: 0xfff6e0,
     emissive: 0xffd280,
@@ -1293,15 +1340,23 @@ function createMaterialLibrary() {
   });
 
   const ohshoSet = createOhshoLanternStackSet();
-  const ohshoLantern = phys('ohsho_lantern', {
-    map: ohshoSet.map,
-    emissive: 0xffffff,
-    emissiveMap: ohshoSet.emissiveMap,
-    emissiveIntensity: 0.30,
-    transmission: 0.70,
-    roughness: 0.42,
-    ior: 1.28,
-  });
+  const ohshoLantern = webMode
+    ? std('ohsho_lantern', {
+        map: ohshoSet.map,
+        emissive: 0xffffff,
+        emissiveMap: ohshoSet.emissiveMap,
+        emissiveIntensity: 0.38,
+        roughness: 0.50,
+      })
+    : phys('ohsho_lantern', {
+        map: ohshoSet.map,
+        emissive: 0xffffff,
+        emissiveMap: ohshoSet.emissiveMap,
+        emissiveIntensity: 0.30,
+        transmission: 0.70,
+        roughness: 0.42,
+        ior: 1.28,
+      });
 
   const dotonboriFasciaDefs = [
     { style: 'ivory_sumi', text: 'かに道楽', badge: '本店', sub: 'KANI DORAKU · 活かに会席', seal: '道楽' },
@@ -1481,6 +1536,17 @@ function createMaterialLibrary() {
     { text: '本町筋', sub: '歓迎・商店街' },
   ].map((cfg, i) => {
     const set = createFestivalLanternSet(cfg);
+    if (webMode) {
+      return std(`festival_lantern_${i}`, {
+        map: set.map,
+        normalMap: set.normalMap,
+        normalScale: new THREE.Vector2(0.80, 0.80),
+        emissive: 0xffffff,
+        emissiveMap: set.emissiveMap,
+        emissiveIntensity: 0.36,
+        roughness: 0.50,
+      });
+    }
     return phys(`festival_lantern_${i}`, {
       map: set.map,
       normalMap: set.normalMap,
@@ -3168,6 +3234,7 @@ export function updateStreetCulling(streetGroup, camera, opts = false) {
 
   const isObj = typeof opts === 'object' && opts !== null;
   const keepAllVisible = isObj ? Boolean(opts.keepAllVisible) : Boolean(opts);
+  const shadowBakeTier0 = isObj ? Boolean(opts.shadowBakeTier0) : false;
   const occluderBoxes = isObj ? (opts.occluderBoxes ?? null) : null;
   const tier1Dist = isObj && opts.tier1Dist !== undefined ? opts.tier1Dist : TIER1_MAX_DIST;
   const tier2Dist = isObj && opts.tier2Dist !== undefined ? opts.tier2Dist : TIER2_MAX_DIST;
@@ -3198,6 +3265,8 @@ export function updateStreetCulling(streetGroup, camera, opts = false) {
     return stats;
   }
 
+  if (wideTiers && wideTiers[0]) wideTiers[0].visible = true;
+
   camera.updateMatrixWorld();
   _cullProjMat.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
   _cullFrustum.setFromProjectionMatrix(_cullProjMat);
@@ -3215,13 +3284,22 @@ export function updateStreetCulling(streetGroup, camera, opts = false) {
   for (let i = 0; i < chunks.length; i++) {
     const chunk = chunks[i];
     const box3 = chunk.userData.boundingBox;
+    const tg = chunk.userData.tierGroups;
     if (!box3 || box3.isEmpty()) {
       chunk.visible = true;
       visibleChunks += 1;
       continue;
     }
+    const keepChunkT0 = shadowBakeTier0 && Boolean(tg && tg[0] && tg[0].children.length > 0);
     if (!_cullFrustum.intersectsBox(box3)) {
-      chunk.visible = false;
+      if (keepChunkT0) {
+        chunk.visible = true;
+        tg[0].visible = true;
+        if (tg[1]) tg[1].visible = false;
+        if (tg[2]) tg[2].visible = false;
+      } else {
+        chunk.visible = false;
+      }
       continue;
     }
 
@@ -3229,7 +3307,14 @@ export function updateStreetCulling(streetGroup, camera, opts = false) {
     // Conservative terrain ridge + solid hero-tower occlusion test for chunks beyond 75 m
     if (distSq > 75.0 * 75.0) {
       if (isOccludedByTerrainRidge(ex, ey, ez, box3) || isOccludedByHeroBoxes(ex, ey, ez, box3, distSq, occluderBoxes)) {
-        chunk.visible = false;
+        if (keepChunkT0) {
+          chunk.visible = true;
+          tg[0].visible = true;
+          if (tg[1]) tg[1].visible = false;
+          if (tg[2]) tg[2].visible = false;
+        } else {
+          chunk.visible = false;
+        }
         occludedChunks += 1;
         continue;
       }
@@ -3237,7 +3322,6 @@ export function updateStreetCulling(streetGroup, camera, opts = false) {
 
     chunk.visible = true;
     visibleChunks += 1;
-    const tg = chunk.userData.tierGroups;
     if (tg) {
       if (tg[0]) tg[0].visible = true;
       const showT1 = distSq <= t1Sq;
@@ -3274,11 +3358,14 @@ export function buildStreet(scene, {
   _promExtraFasciaCursor = 0;
   _promTowerSignCursor = 0;
   _resSpecialSeed = 1;
+  const isWebMode = carMode !== 'gltfNodes';
   _activeBucketChunkSize = chunkSize > 0 ? chunkSize : 0;
   _activeBucketMaxTier = Math.max(0, Math.min(2, maxTier | 0));
-  const mats = createMaterialLibrary();
+  _activeGlobalTier0 = isWebMode && chunkSize > 0;
+  const mats = createMaterialLibrary({ webMode: isWebMode });
   _activeBucketChunkSize = 0;
   _activeBucketMaxTier = 2;
+  _activeGlobalTier0 = false;
   mats.flowers = [mats.flowerSakuraPink, mats.flowerMarigold, mats.flowerHydrangea, mats.flowerWhite];
   const lampSpots = [
     { x: 0, y: 6.5, z: 134, groundY: 0.12, radius: 28 },

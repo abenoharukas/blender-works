@@ -3,7 +3,7 @@
 // keep their real scale, and stay in the scene together.
 // Also serves as the live interactive 3D viewport inside ComfyUI (`?embed=comfy`),
 // receiving declarative `TownSpec` updates via `postMessage` (`bw:applyTownSpec`).
-import * as THREE from 'three';
+import * as THREE from 'three/webgpu';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
@@ -94,54 +94,82 @@ const panelToggleBtn = document.querySelector('#panel-toggle');
 const envPanelEl = document.querySelector('#env-panel');
 const envToggleBtn = document.querySelector('#env-toggle');
 
-// ------------------------------------------------------------------ renderer
-// Keep Three.js library untouched; patch WebGLRenderer's transmission chunk once
-// at startup so glTF materials authored as smooth clear glass (roughness < 0.02)
-// sample Mip-0 directly instead of hitting WebGLRenderer's 0.0525 roughness
-// floor + 16-tap B-spline mip blur, while frosted glass keeps Three.js's blur.
-{
-  const chunk = THREE.ShaderChunk.transmission_pars_fragment;
-  const sig = 'vec4 getTransmissionSample';
-  const start = chunk.indexOf(sig);
-  const openBrace = start >= 0 ? chunk.indexOf('{', start) : -1;
-  let depth = 0;
-  let closeBrace = -1;
-  for (let i = openBrace; i >= 0 && i < chunk.length; i++) {
-    if (chunk[i] === '{') depth += 1;
-    else if (chunk[i] === '}' && --depth === 0) {
-      closeBrace = i;
-      break;
-    }
-  }
-  if (start >= 0 && closeBrace > openBrace) {
-    const renamed = chunk
-      .slice(start, closeBrace + 1)
-      .replace('vec4 getTransmissionSample', 'vec4 _defaultTransmissionSample');
-    const wrapper = `
-vec4 getTransmissionSample( const in vec2 fragCoord, const in float clampedRoughness, const in float ior ) {
-\tif ( roughness < 0.02 ) {
-\t\tivec2 texSize = textureSize( transmissionSamplerMap, 0 );
-\t\tif ( thickness == 0.0 && all( lessThan( abs( fragCoord.xy * vec2( texSize ) - gl_FragCoord.xy ), vec2( 2.5 ) ) ) ) {
-\t\t\tivec2 pix = clamp( ivec2( gl_FragCoord.xy ), ivec2( 0 ), texSize - ivec2( 1 ) );
-\t\t\treturn texelFetch( transmissionSamplerMap, pix, 0 );
-\t\t}
-\t\treturn textureLod( transmissionSamplerMap, fragCoord.xy, 0.0 );
-\t}
-\treturn _defaultTransmissionSample( fragCoord, clampedRoughness, ior );
-}`;
-    THREE.ShaderChunk.transmission_pars_fragment =
-      chunk.slice(0, start) + renamed + wrapper + chunk.slice(closeBrace + 1);
-  }
-}
-
-const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-renderer.transmissionResolutionScale = 1.0;
+// ------------------------------------------------------------------ renderer (WebGPU + WebGL 2 fallback)
+const renderer = new THREE.WebGPURenderer({ antialias: true, powerPreference: 'high-performance' });
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 0.55;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+await renderer.init();
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+
+// Three.js r180 WebGPUBackend.copyFramebufferToTexture records copyTextureToTexture
+// into the unsubmitted frame encoder and then immediately submits generateMipmaps
+// on a separate command encoder, leaving Mip 1+ stuck on the previous frame.
+// Transmissive glass (e.g. The Stack's curtain wall) samples bicubic mip levels
+// (roughness clamped to >=0.0525 -> lod ~0.6), blending Frame N (Mip 0) with
+// Frame N-1 (Mip 1) as camera-shake ghosting whenever the view changes.
+// Flush the copy encoder BEFORE generating mipmaps so all mip levels match Frame N.
+if (renderer.backend?.isWebGPUBackend && renderer.backend.textureUtils) {
+  const backend = renderer.backend;
+  const origCopy = backend.copyFramebufferToTexture.bind(backend);
+  backend.copyFramebufferToTexture = function (texture, renderContext, rectangle) {
+    const renderContextData = this.get(renderContext);
+    if (!texture.generateMipmaps || !renderContextData?.currentPass) {
+      return origCopy(texture, renderContext, rectangle);
+    }
+
+    let sourceGPU = null;
+    if (renderContext.renderTarget) {
+      sourceGPU = texture.isDepthTexture
+        ? this.get(renderContext.depthTexture).texture
+        : this.get(renderContext.textures[0]).texture;
+    } else {
+      sourceGPU = texture.isDepthTexture
+        ? this.textureUtils.getDepthBuffer(renderContext.depth, renderContext.stencil)
+        : this.context.getCurrentTexture();
+    }
+    const destinationGPU = this.get(texture).texture;
+    if (!sourceGPU || !destinationGPU || sourceGPU.format !== destinationGPU.format) {
+      return origCopy(texture, renderContext, rectangle);
+    }
+
+    renderContextData.currentPass.end();
+    renderContextData.encoder.copyTextureToTexture(
+      { texture: sourceGPU, origin: [rectangle.x, rectangle.y, 0] },
+      { texture: destinationGPU },
+      [rectangle.z, rectangle.w],
+    );
+    this.device.queue.submit([renderContextData.encoder.finish()]);
+    this.textureUtils.generateMipmaps(texture);
+
+    const newEncoder = this.device.createCommandEncoder({
+      label: `renderContext_${renderContext.id}_postCopy`,
+    });
+    renderContextData.encoder = newEncoder;
+    const { descriptor } = renderContextData;
+    for (let i = 0; i < descriptor.colorAttachments.length; i++) {
+      descriptor.colorAttachments[i].loadOp = 'load';
+    }
+    if (renderContext.depth && descriptor.depthStencilAttachment) {
+      descriptor.depthStencilAttachment.depthLoadOp = 'load';
+    }
+    if (renderContext.stencil && descriptor.depthStencilAttachment) {
+      descriptor.depthStencilAttachment.stencilLoadOp = 'load';
+    }
+    renderContextData.currentPass = newEncoder.beginRenderPass(descriptor);
+    renderContextData.currentSets = { attributes: {}, bindingGroups: [], pipeline: null, index: null };
+    if (renderContext.viewport) {
+      this.updateViewport(renderContext);
+    }
+    if (renderContext.scissor) {
+      const { x, y, width, height } = renderContext.scissorValue;
+      renderContextData.currentPass.setScissorRect(x, y, width, height);
+    }
+  };
+}
+
 viewer.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
@@ -183,7 +211,6 @@ walkToggleBtn.addEventListener('click', () => walk.toggle());
 let streetGroup = buildStreet(scene, initialComfySpec ? { spec: initialComfySpec } : {});
 let currentGeomSig = geometrySignature(getActiveTownSpec());
 let currentCamSig = '';
-renderer.shadowMap.autoUpdate = false;
 
 // ------------------------------------------------------------------ views
 function resolvePresetView(name) {
@@ -373,7 +400,6 @@ async function addModel(id, { focus = true, plotIndex = null, yawRad = null } = 
 
     const plot = PLOTS[targetPlot];
     group.position.set(plot.x, groundHeightAt(plot.x, plot.z), plot.z);
-    scene.add(group);
     group.updateMatrixWorld(true);
 
     root.traverse((object) => {
@@ -403,11 +429,12 @@ async function addModel(id, { focus = true, plotIndex = null, yawRad = null } = 
       plot: targetPlot,
       hidden: false,
     };
+    scene.add(group);
     placed.push(entry);
     atmosphere.applyAtmosphere();
     renderPlaced();
     renderPalette();
-    renderer.shadowMap.needsUpdate = true;
+    atmosphere.requestShadowUpdate();
     setStatus(`${config.label} placed at ${plotName(targetPlot)}`);
     if (focus) frameEntry(entry);
     return entry;
@@ -430,7 +457,7 @@ function removeEntry(entry, { silent = false } = {}) {
   reservedPlots.delete(entry.plot);
   renderPlaced();
   renderPalette();
-  renderer.shadowMap.needsUpdate = true;
+  atmosphere.requestShadowUpdate();
   if (!silent) setStatus(`${entry.label} removed`);
 }
 
@@ -497,7 +524,7 @@ async function _runApplyTownSpec(rawSpec, { animateCamera = false, forceRebuild 
       if (Math.abs(entry.group.rotation.y - yawRad) > 1e-4) {
         entry.group.rotation.y = yawRad;
         entry.group.updateMatrixWorld(true);
-        renderer.shadowMap.needsUpdate = true;
+        atmosphere.requestShadowUpdate();
       }
     }
   }
@@ -519,7 +546,7 @@ async function _runApplyTownSpec(rawSpec, { animateCamera = false, forceRebuild 
   atmosphere.state.speed = spec.atmosphere.speed;
   atmosphere.applyAtmosphere({ forceEnv: true });
   syncEnvUI();
-  renderer.shadowMap.needsUpdate = true;
+  atmosphere.requestShadowUpdate();
 
   // 4. Synchronize Lens & Camera View (only snap camera when camera node params actually changed)
   updateCameraProjectionFromSpec(spec);
@@ -618,7 +645,7 @@ placedList.addEventListener('click', (event) => {
     entry.hidden = !entry.hidden;
     entry.group.visible = !entry.hidden;
     renderPlaced();
-    renderer.shadowMap.needsUpdate = true;
+    atmosphere.requestShadowUpdate();
   } else {
     frameEntry(entry);
   }
@@ -1001,7 +1028,7 @@ function resize() {
   markDirty(2);
 }
 
-renderer.setAnimationLoop((now) => {
+function animateFrame(now) {
   if (document.hidden) {
     lastFrame = now;
     return;
@@ -1035,11 +1062,12 @@ renderer.setAnimationLoop((now) => {
     atmosphere.state.weather === 'rain' ||
     atmosphere.state.weather === 'snow';
 
+  const shadowPending = atmosphere.needsShadowUpdate();
   let needsRender =
     dirtyFrames > 0 ||
     camMoved ||
     Boolean(tween) ||
-    renderer.shadowMap.needsUpdate ||
+    shadowPending ||
     atmosSig !== _lastAtmosSig ||
     sceneVersion !== _lastSceneVersion;
 
@@ -1061,9 +1089,9 @@ renderer.setAnimationLoop((now) => {
     timeSlider.value = atmosphere.state.hour.toFixed(2);
   }
   updateCameraHud();
-  const bakingShadows = Boolean(renderer.shadowMap.needsUpdate);
+  const bakingShadows = shadowPending;
   updateStreetCulling(streetGroup, camera, {
-    keepAllVisible: bakingShadows,
+    shadowBakeTier0: bakingShadows,
     occluderBoxes: getHeroOccluderBoxes(),
   });
   renderer.render(scene, camera);
@@ -1079,7 +1107,7 @@ renderer.setAnimationLoop((now) => {
   _lastSceneVersion = sceneVersion;
   lastRenderedAt = now;
   if (dirtyFrames > 0) dirtyFrames -= 1;
-});
+}
 
 function getHeroOccluderBoxes() {
   const out = [];
@@ -1136,7 +1164,7 @@ Object.assign(window.__playground, {
 renderEnvControls();
 atmosphere.applyAtmosphere({ forceEnv: true });
 syncEnvUI();
-renderer.shadowMap.needsUpdate = true;
+atmosphere.requestShadowUpdate();
 renderPalette();
 renderPlaced();
 const startView = resolvePresetView('street');
@@ -1148,6 +1176,12 @@ viewButtons.forEach((button) => button.classList.toggle('is-active', button.data
 walk.enter({ lock: false, preserveHeight: false });
 resize();
 updateCameraHud();
+updateStreetCulling(streetGroup, camera, {
+  shadowBakeTier0: true,
+  occluderBoxes: getHeroOccluderBoxes(),
+});
+loadingCard.classList.add('is-hidden');
+renderer.setAnimationLoop(animateFrame);
 setStatus('Street ready — add a model');
 
 // A first model so the playground never opens empty. Share a different starting
