@@ -515,7 +515,6 @@ async function _runApplyTownSpec(rawSpec, { animateCamera = false, forceRebuild 
         entry.group.position.set(plot.x, groundHeightAt(plot.x, plot.z), plot.z);
         entry.group.updateMatrixWorld(true);
         entry._occluderBoxes = null;
-        entry.stackEmitters = null;
       }
     }
     setStatus(`${spec.name} rebuilt in ${Math.round(performance.now() - t0)} ms`);
@@ -535,7 +534,6 @@ async function _runApplyTownSpec(rawSpec, { animateCamera = false, forceRebuild 
       if (Math.abs(entry.group.rotation.y - yawRad) > 1e-4) {
         entry.group.rotation.y = yawRad;
         entry.group.updateMatrixWorld(true);
-        entry.stackEmitters = null;
         atmosphere.requestShadowUpdate();
       }
     }

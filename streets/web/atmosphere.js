@@ -13,7 +13,8 @@ import {
   fract,
   instancedBufferAttribute,
   length,
-  lights,
+  materialColor,
+  materialEmissive,
   max,
   mix,
   normalize,
@@ -21,6 +22,7 @@ import {
   pow,
   sin,
   smoothstep,
+  texture3D,
   uniform,
   vec2,
   vec3,
@@ -545,25 +547,158 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
     nightLights.push(pt);
   }
 
-  // Dedicated 24-light per-room PointLight pool for The Stack on Layer 1:
-  // Bound ONLY to interior architectural surfaces (walls, ceilings, floors, core, desks),
-  // NEVER to exterior glass or facade mullions, so every lit apartment/office room is
-  // evenly illuminated wall-to-wall without exterior glass glare.
+  // Full-building 3D interior irradiance volume (Data3DTexture) for The Stack:
+  // Illuminates EVERY lit room across all 64 storeys simultaneously and completely
+  // independently of camera distance or viewing angle (zero camera-sorted popping,
+  // zero exterior glass glare, 1 hardware trilinear lookup per interior fragment).
   const STACK_INTERIOR_SURFACE_RE =
     /^Stack_(Interior_Wall|Ceiling_Slab|Slabs|Core|Core_Steel|Desk_Wood|Desk_Metal|Desk_Partition)$/;
   const STACK_EMITTER_RE =
     /^Stack_(Light_(Daylight|Warm)_G\d+|Mall_Glow|Light_Warm)/;
-  const stackLights = [];
-  for (let i = 0; i < 24; i++) {
-    const pt = new THREE.PointLight(0xfff1dc, 0, 22, 1.35);
-    pt.layers.set(1);
-    pt.visible = true;
-    scene.add(pt);
-    stackLights.push(pt);
-  }
-  const stackInteriorLightsNode = lights([sunLight, hemisphere, ...stackLights]);
-  let lastStackSortPos = new THREE.Vector3(1e9, 1e9, 1e9);
+  const STACK_VOL_W = 32;
+  const STACK_VOL_H = 96;
+  const STACK_VOL_D = 16;
   const _stackWarmWhite = new THREE.Color(0xfff5e6);
+  const _stackTmpColor = new THREE.Color();
+
+  function ensureStackLightVolume(entry) {
+    if (entry.stackLightVol) return entry.stackLightVol;
+    entry.group.updateMatrixWorld(true);
+    const invMat = new THREE.Matrix4().copy(entry.group.matrixWorld).invert();
+    const box = new THREE.Box3();
+    const _v = new THREE.Vector3();
+    const _toLocal = new THREE.Matrix4();
+
+    // Measure The Stack's local-space bounding box from interior/emitter meshes
+    entry.group.traverse((obj) => {
+      if (!obj.isMesh || !obj.geometry?.attributes?.position) return;
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      if (!mats.some((m) => m && (STACK_INTERIOR_SURFACE_RE.test(m.name || '') || STACK_EMITTER_RE.test(m.name || '')))) {
+        return;
+      }
+      if (!obj.geometry.boundingBox) obj.geometry.computeBoundingBox();
+      if (!obj.geometry.boundingBox) return;
+      _toLocal.multiplyMatrices(invMat, obj.matrixWorld);
+      box.union(obj.geometry.boundingBox.clone().applyMatrix4(_toLocal));
+    });
+    if (box.isEmpty()) box.set(new THREE.Vector3(-60, 0, -22), new THREE.Vector3(60, 305, 22));
+    box.expandByScalar(0.5);
+    const boxMin = box.min.clone();
+    const boxSize = box.getSize(new THREE.Vector3()).max(new THREE.Vector3(1, 1, 1));
+
+    // Collect unique (vx, vy, vz, mat) emitter cells across all 64 storeys
+    const cellSet = new Map();
+    entry.group.traverse((obj) => {
+      if (!obj.isMesh || !obj.geometry?.attributes?.position) return;
+      const pos = obj.geometry.attributes.position;
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      _toLocal.multiplyMatrices(invMat, obj.matrixWorld);
+      for (const mat of mats) {
+        if (!mat || !STACK_EMITTER_RE.test(mat.name || '')) continue;
+        const step = Math.max(1, Math.floor(pos.count / 1600));
+        for (let vi = 0; vi < pos.count; vi += step) {
+          _v.fromBufferAttribute(pos, vi).applyMatrix4(_toLocal);
+          const vx = Math.max(0, Math.min(STACK_VOL_W - 1, Math.floor(((_v.x - boxMin.x) / boxSize.x) * STACK_VOL_W)));
+          const vy = Math.max(0, Math.min(STACK_VOL_H - 1, Math.floor(((_v.y - boxMin.y) / boxSize.y) * STACK_VOL_H)));
+          const vz = Math.max(0, Math.min(STACK_VOL_D - 1, Math.floor(((_v.z - boxMin.z) / boxSize.z) * STACK_VOL_D)));
+          const key = `${mat.uuid}|${vx}|${vy}|${vz}`;
+          if (!cellSet.has(key)) cellSet.set(key, { mat, vx, vy, vz });
+        }
+      }
+    });
+
+    const data = new Uint8Array(STACK_VOL_W * STACK_VOL_H * STACK_VOL_D * 4);
+    const tex = new THREE.Data3DTexture(data, STACK_VOL_W, STACK_VOL_H, STACK_VOL_D);
+    tex.format = THREE.RGBAFormat;
+    tex.type = THREE.UnsignedByteType;
+    tex.minFilter = THREE.LinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+    tex.wrapR = THREE.ClampToEdgeWrapping;
+    tex.generateMipmaps = false;
+    tex.needsUpdate = true;
+
+    const uInvMat = uniform(invMat);
+    const uBoxMin = uniform(boxMin);
+    const uBoxSize = uniform(boxSize);
+    const uStrength = uniform(0.58);
+
+    const localPos = uInvMat.mul(vec4(positionWorld, 1.0)).xyz;
+    const uvw = clamp(localPos.sub(uBoxMin).div(uBoxSize), 0.0, 1.0);
+    const roomLight = texture3D(tex, uvw).rgb.mul(uStrength);
+    const roomEmissiveNode = materialColor.rgb.mul(roomLight).add(materialEmissive);
+
+    entry.group.traverse((obj) => {
+      if (!obj.isMesh) return;
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const mat of mats) {
+        if (mat && STACK_INTERIOR_SURFACE_RE.test(mat.name || '')) {
+          mat.emissiveNode = roomEmissiveNode;
+        }
+      }
+    });
+
+    entry.stackLightVol = { data, tex, uInvMat, cells: [...cellSet.values()] };
+    return entry.stackLightVol;
+  }
+
+  function bakeStackLightVolume(entry) {
+    const vol = ensureStackLightVolume(entry);
+    entry.group.updateMatrixWorld(true);
+    vol.uInvMat.value.copy(entry.group.matrixWorld).invert();
+
+    const { data, tex, cells } = vol;
+    data.fill(0);
+    const W = STACK_VOL_W;
+    const H = STACK_VOL_H;
+    const D = STACK_VOL_D;
+    const WH = W * H;
+
+    for (let i = 0; i < cells.length; i++) {
+      const c = cells[i];
+      const inten = c.mat.emissiveIntensity ?? 0;
+      if (inten <= 0.04) continue;
+      const scale = Math.min(1.25, inten / 2.1);
+      if (c.mat.emissive) {
+        _stackTmpColor.copy(c.mat.emissive).lerp(_stackWarmWhite, 0.35);
+      } else {
+        _stackTmpColor.setHex(0xfff1dc);
+      }
+      const baseR = _stackTmpColor.r * scale * 255;
+      const baseG = _stackTmpColor.g * scale * 255;
+      const baseB = _stackTmpColor.b * scale * 255;
+
+      // Fill the entire room below the ceiling fixture (dy = 0 and dy = -1),
+      // never bleeding upward through the opaque floor slab into the storey above.
+      for (let dy = -1; dy <= 0; dy++) {
+        const y = c.vy + dy;
+        if (y < 0 || y >= H) continue;
+        const wy = dy === 0 ? 1.0 : 0.92;
+        for (let dz = -1; dz <= 1; dz++) {
+          const z = c.vz + dz;
+          if (z < 0 || z >= D) continue;
+          const zOff = z * WH + y * W;
+          for (let dx = -1; dx <= 1; dx++) {
+            const x = c.vx + dx;
+            if (x < 0 || x >= W) continue;
+            const manhattan = Math.abs(dx) + Math.abs(dz);
+            const wxz = manhattan === 0 ? 1.0 : manhattan === 1 ? 0.55 : 0.28;
+            const w = wy * wxz;
+            const idx = (zOff + x) * 4;
+            const r = Math.min(255, Math.round(baseR * w));
+            const g = Math.min(255, Math.round(baseG * w));
+            const b = Math.min(255, Math.round(baseB * w));
+            if (r > data[idx]) data[idx] = r;
+            if (g > data[idx + 1]) data[idx + 1] = g;
+            if (b > data[idx + 2]) data[idx + 2] = b;
+            data[idx + 3] = 255;
+          }
+        }
+      }
+    }
+    tex.needsUpdate = true;
+  }
 
 
   let allLampSpots = [];
@@ -642,56 +777,6 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
     }
   }
 
-  function updateStackLights(force = false) {
-    camera.getWorldDirection(_lampAim);
-    let nearestStackDist = Infinity;
-    for (const entry of placed) {
-      if (!entry || entry.hidden || !entry.group?.visible || !entry.stackEmitters?.length) continue;
-      const dx = entry.group.position.x - camera.position.x;
-      const dz = entry.group.position.z - camera.position.z;
-      const d = Math.hypot(dx, dz);
-      if (d < nearestStackDist) nearestStackDist = d;
-    }
-    const lookAhead = nearestStackDist < 120
-      ? Math.max(8, Math.min(nearestStackDist * 0.6, 18))
-      : Math.min(nearestStackDist, 48);
-    _lampFocus.copy(camera.position).addScaledVector(_lampAim, lookAhead);
-    if (!force && _lampFocus.distanceToSquared(lastStackSortPos) < 16) return;
-    lastStackSortPos.copy(_lampFocus);
-
-    const active = [];
-    for (const entry of placed) {
-      if (!entry || entry.hidden || !entry.group?.visible || !entry.stackEmitters?.length) continue;
-      for (const em of entry.stackEmitters) {
-        const inten = em.mat.emissiveIntensity ?? 0;
-        if (inten <= 0.08) continue;
-        const dx = em.x - _lampFocus.x;
-        const dy = em.y - _lampFocus.y;
-        const dz = em.z - _lampFocus.z;
-        active.push({ em, inten, d2: dx * dx + dy * dy + dz * dz });
-      }
-    }
-    if (!active.length) {
-      for (const pt of stackLights) pt.intensity = 0;
-      return;
-    }
-    active.sort((a, b) => a.d2 - b.d2);
-    for (let i = 0; i < stackLights.length; i++) {
-      const item = active[i];
-      const pt = stackLights[i];
-      if (!item) {
-        pt.intensity = 0;
-        continue;
-      }
-      pt.position.set(item.em.x, item.em.y, item.em.z);
-      if (item.em.mat.emissive) {
-        pt.color.copy(item.em.mat.emissive).lerp(_stackWarmWhite, 0.35);
-      } else {
-        pt.color.setHex(0xfff1dc);
-      }
-      pt.intensity = item.inten * 14.0;
-    }
-  }
 
 
   scene.fog = new THREE.Fog(0xb9cbe0, 900, 4200);
@@ -1104,18 +1189,6 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
     const weatherOfficeFloor =
       (w === 'rain' || w === 'fog') && h >= 8.0 && h <= 17.5 ? 0.45 * inten : 0;
     for (const entry of placed) {
-      if (entry.id === 'stack' && !entry._stackInteriorBound) {
-        entry._stackInteriorBound = true;
-        entry.group.traverse((obj) => {
-          if (!obj.isMesh) return;
-          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-          for (const mat of mats) {
-            if (mat && STACK_INTERIOR_SURFACE_RE.test(mat.name || '')) {
-              mat.lightsNode = stackInteriorLightsNode;
-            }
-          }
-        });
-      }
       if (!entry.lampMaterials) {
         entry.lampMaterials = [];
         entry.group.traverse((obj) => {
@@ -1136,47 +1209,6 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
           }
         });
       }
-      if (entry.id === 'stack' && !entry.stackEmitters) {
-        entry.stackEmitters = [];
-        entry.group.updateMatrixWorld(true);
-        const cellMap = new Map();
-        const _v = new THREE.Vector3();
-        entry.group.traverse((obj) => {
-          if (!obj.isMesh || !obj.geometry) return;
-          const pos = obj.geometry.attributes?.position;
-          if (!pos || pos.count < 1) return;
-          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-          for (const mat of mats) {
-            if (!mat || !STACK_EMITTER_RE.test(mat.name || '')) continue;
-            const step = Math.max(1, Math.floor(pos.count / 600));
-            for (let vi = 0; vi < pos.count; vi += step) {
-              _v.fromBufferAttribute(pos, vi).applyMatrix4(obj.matrixWorld);
-              const cx = Math.floor(_v.x / 8);
-              const cy = Math.floor(_v.y / 4);
-              const cz = Math.floor(_v.z / 8);
-              const key = `${mat.uuid}|${cx}|${cy}|${cz}`;
-              let cell = cellMap.get(key);
-              if (!cell) {
-                cell = { mat, sx: _v.x, sy: _v.y, sz: _v.z, n: 1 };
-                cellMap.set(key, cell);
-              } else {
-                cell.sx += _v.x;
-                cell.sy += _v.y;
-                cell.sz += _v.z;
-                cell.n += 1;
-              }
-            }
-          }
-        });
-        for (const cell of cellMap.values()) {
-          entry.stackEmitters.push({
-            mat: cell.mat,
-            x: cell.sx / cell.n,
-            y: cell.sy / cell.n - 1.15,
-            z: cell.sz / cell.n,
-          });
-        }
-      }
       for (const mat of entry.lampMaterials) {
         const stackIntensity = stackLampIntensity(mat.name, h, sunUpFactor, weatherOfficeFloor);
         if (stackIntensity !== null) {
@@ -1185,8 +1217,10 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
           mat.emissiveIntensity = mat.userData.lampBase * lampBoost;
         }
       }
+      if (entry.id === 'stack') {
+        bakeStackLightVolume(entry);
+      }
     }
-    updateStackLights(true);
 
 
     // Particle visibility & opacity
@@ -1218,7 +1252,6 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
       applyAtmosphere();
     }
     updateNearestLampLights(false);
-    updateStackLights(false);
 
     const cx = camera.position.x;
     const cy = camera.position.y;
