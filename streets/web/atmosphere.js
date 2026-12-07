@@ -957,6 +957,10 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
       boostEmissive(streetMats.carHeadlampOn, 0.3, 4.8);
       boostEmissive(streetMats.carTaillampOn, 0.3, 2.6);
       boostEmissive(streetMats.vendFace, 0.7, 2.8);
+      boostEmissive(streetMats.vendDisplaysList, 0.55, 2.35);
+      boostEmissive(streetMats.standSigns, 0.50, 1.85);
+      boostEmissive(streetMats.stationClock, 0.45, 1.95);
+      boostEmissive(streetMats.towerBeacon, 0.85, 5.2);
       boostEmissive(streetMats.sleeveSigns, 0.7, 1.35);
       boostEmissive(streetMats.shotengaiBanner, 0.7, 1.3);
       boostEmissive(streetMats.sideArchBanners, 0.7, 1.3);

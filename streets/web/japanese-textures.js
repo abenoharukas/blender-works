@@ -3037,3 +3037,796 @@ export function createKeiLicensePlateTexture({ commercial = false } = {}) {
   }, { repeat: false });
 }
 
+// ------------------------------------------------------------------ 14. SHitamachi CIVIC, ROAD, VENDING & INFRASTRUCTURE TEXTURES
+
+/**
+ * Dilates opaque RGB colors into transparent pixels (alpha === 0) so linear mipmapping
+ * on alphaTest / cutout decals (like white `止まれ` road paint) never fringes dark at grazing angles.
+ */
+function bleedAlphaRGB(ctx, width, height, passes = 3) {
+  const img = ctx.getImageData(0, 0, width, height);
+  const data = img.data;
+  const src = new Uint8ClampedArray(data.length);
+  for (let pass = 0; pass < passes; pass++) {
+    src.set(data);
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const i4 = (y * width + x) * 4;
+        if (src[i4 + 3] > 16) continue;
+        let rSum = 0;
+        let gSum = 0;
+        let bSum = 0;
+        let count = 0;
+        for (let dy = -1; dy <= 1; dy++) {
+          const ny = y + dy;
+          if (ny < 0 || ny >= height) continue;
+          for (let dx = -1; dx <= 1; dx++) {
+            if (dx === 0 && dy === 0) continue;
+            const nx = x + dx;
+            if (nx < 0 || nx >= width) continue;
+            const n4 = (ny * width + nx) * 4;
+            if (src[n4 + 3] > 32) {
+              rSum += src[n4];
+              gSum += src[n4 + 1];
+              bSum += src[n4 + 2];
+              count++;
+            }
+          }
+        }
+        if (count > 0) {
+          data[i4] = Math.round(rSum / count);
+          data[i4 + 1] = Math.round(gSum / count);
+          data[i4 + 2] = Math.round(bSum / count);
+        }
+      }
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+}
+
+/**
+ * Elongated Japanese asphalt road stencil `止まれ` (perspective-stretched vertical lettering:
+ * top = `止` nearest stop line, middle = `ま`, bottom = `れ` nearest approaching driver).
+ */
+export function createRoadTomareTexture() {
+  return makeCanvasTexture(256, 512, (g, w, h) => {
+    g.clearRect(0, 0, w, h);
+    const font = '"Hiragino Kaku Gothic ProN", "Yu Gothic", "Noto Sans JP", sans-serif';
+    const glyphs = [
+      { ch: '止', cy: h * 0.20 },
+      { ch: 'ま', cy: h * 0.50 },
+      { ch: 'れ', cy: h * 0.80 },
+    ];
+    g.fillStyle = '#f2f0e8';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    for (const item of glyphs) {
+      g.save();
+      g.translate(w * 0.5, item.cy);
+      // Authentic Japanese road markings are vertically elongated ~1.65x for driver foreshortening
+      g.scale(0.92, 1.42);
+      g.font = `900 104px ${font}`;
+      g.fillText(item.ch, 0, 0);
+      g.restore();
+    }
+    // Subtle asphalt aggregate wear speckles punched out of paint
+    g.globalCompositeOperation = 'destination-out';
+    for (let i = 0; i < 420; i++) {
+      const rx = hash2(i, 11, 901) * w;
+      const ry = hash2(i, 29, 901) * h;
+      const rr = 0.8 + hash2(i, 47, 901) * 2.1;
+      if (hash2(i, 73, 901) < 0.35) {
+        g.beginPath();
+        g.arc(rx, ry, rr, 0, Math.PI * 2);
+        g.fill();
+      }
+    }
+    g.globalCompositeOperation = 'source-over';
+    bleedAlphaRGB(g, w, h, 4);
+  }, { repeat: false });
+}
+
+/**
+ * Japanese inverted-triangle regulatory stop sign (`止まれ / STOP`, Road Sign 330-A).
+ * Mapped onto an inverted triangular prism (`top-left = (0,1)`, `top-right = (1,1)`, `bottom-apex = (0.5,0)`).
+ */
+export function createTrafficStopSignTexture() {
+  return makeCanvasTexture(256, 256, (g, w, h) => {
+    // Fill full canvas crimson so triangle border never bleeds white
+    g.fillStyle = '#b91c1c';
+    g.fillRect(0, 0, w, h);
+
+    // Outer white retroreflective border + inner crimson field (canvas y=0 is top edge, y=h is bottom apex)
+    const tri = (inset) => {
+      g.beginPath();
+      g.moveTo(inset * 1.15, inset * 0.72);
+      g.lineTo(w - inset * 1.15, inset * 0.72);
+      g.lineTo(w * 0.5, h - inset * 1.35);
+      g.closePath();
+    };
+    tri(6);
+    g.fillStyle = '#f6f5f0';
+    g.fill();
+    tri(20);
+    g.fillStyle = '#c41e22';
+    g.fill();
+
+    const font = '"Hiragino Kaku Gothic ProN", "Yu Gothic", "Noto Sans JP", sans-serif';
+    g.fillStyle = '#ffffff';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    setFittedFont(g, '止まれ', w * 0.64, 52, font, '900');
+    g.fillText('止まれ', w * 0.5, h * 0.31);
+
+    g.font = '800 28px "Helvetica Neue", "Arial", sans-serif';
+    g.fillText('STOP', w * 0.5, h * 0.54);
+  }, { repeat: false });
+}
+
+/**
+ * Japanese monthly parking lot signboard (`月極駐車場 · 契約者以外無断駐車禁止`).
+ */
+export function createParkingLotSignTexture() {
+  return makeCanvasTexture(512, 320, (g, w, h) => {
+    g.fillStyle = '#f7f6f1';
+    g.fillRect(0, 0, w, h);
+    g.strokeStyle = '#1d4487';
+    g.lineWidth = 12;
+    g.strokeRect(10, 10, w - 20, h - 20);
+
+    // Top blue header bar with white P badge
+    g.fillStyle = '#1d4487';
+    g.fillRect(18, 18, w - 36, 98);
+    g.fillStyle = '#ffffff';
+    g.fillRect(32, 30, 74, 74);
+    g.fillStyle = '#1d4487';
+    g.font = '900 60px "Helvetica Neue", "Arial", sans-serif';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText('P', 69, 69);
+
+    const font = '"Hiragino Kaku Gothic ProN", "Yu Gothic", "Noto Sans JP", sans-serif';
+    g.fillStyle = '#ffffff';
+    setFittedFont(g, '月極駐車場', w - 150, 54, font, '900');
+    g.fillText('月極駐車場', 112 + (w - 140) * 0.5, 68);
+
+    // Warning red stripe
+    g.fillStyle = '#c82829';
+    setFittedFont(g, '契約車以外 無断駐車禁止', w - 64, 34, font, '900');
+    g.fillText('契約車以外 無断駐車禁止', w * 0.5, 162);
+
+    g.fillStyle = '#222831';
+    setFittedFont(g, '空き区画募集 · すずらん不動産管理', w - 72, 24, font, '700');
+    g.fillText('空き区画募集 · すずらん不動産管理', w * 0.5, 222);
+    g.font = '700 22px "Helvetica Neue", "Arial", sans-serif';
+    g.fillStyle = '#475569';
+    g.fillText('TEL 06-6641-XXXX', w * 0.5, 266);
+  }, { repeat: false });
+}
+
+/**
+ * Japan Post `郵便差出箱13号` front graphic (`〒 POST` mark, twin mail slots, collection schedule).
+ */
+export function createPostboxFrontTexture() {
+  return makeCanvasTexture(256, 384, (g, w, h) => {
+    g.fillStyle = '#d3251d';
+    g.fillRect(0, 0, w, h);
+
+    // Subtle shaded vertical bevels
+    const grad = g.createLinearGradient(0, 0, w, 0);
+    grad.addColorStop(0, 'rgba(0,0,0,0.18)');
+    grad.addColorStop(0.12, 'rgba(255,255,255,0.08)');
+    grad.addColorStop(0.88, 'rgba(255,255,255,0.05)');
+    grad.addColorStop(1, 'rgba(0,0,0,0.22)');
+    g.fillStyle = grad;
+    g.fillRect(0, 0, w, h);
+
+    // Twin mail slots (left: 手紙・はがき, right: 大型・速達)
+    for (let i = 0; i < 2; i++) {
+      const sx = i === 0 ? 24 : 136;
+      const sw = 96;
+      g.fillStyle = '#e5e7eb';
+      g.fillRect(sx, 36, sw, 44);
+      g.fillStyle = '#18181b';
+      g.fillRect(sx + 6, 48, sw - 12, 16);
+      g.fillStyle = i === 0 ? '#1d4ed8' : '#b91c1c';
+      g.fillRect(sx + 6, 68, sw - 12, 8);
+    }
+
+    // Iconic white 〒 postal T-mark + POST
+    g.strokeStyle = '#ffffff';
+    g.lineWidth = 11;
+    g.lineCap = 'butt';
+    g.beginPath();
+    g.moveTo(w * 0.30, 126);
+    g.lineTo(w * 0.70, 126);
+    g.moveTo(w * 0.26, 148);
+    g.lineTo(w * 0.74, 148);
+    g.moveTo(w * 0.50, 148);
+    g.lineTo(w * 0.50, 206);
+    g.stroke();
+
+    g.fillStyle = '#ffffff';
+    g.font = '900 32px "Helvetica Neue", "Arial", sans-serif';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText('POST', w * 0.5, 236);
+
+    // White collection-times card at lower front
+    g.fillStyle = '#f8fafc';
+    g.fillRect(54, 268, w - 108, 86);
+    g.fillStyle = '#1e293b';
+    g.font = 'bold 14px "Hiragino Kaku Gothic ProN", sans-serif';
+    g.fillText('取集時刻 · すずらん郵便局', w * 0.5, 286);
+    for (let r = 0; r < 3; r++) {
+      g.fillStyle = r % 2 === 0 ? '#e2e8f0' : '#cbd5e1';
+      g.fillRect(64, 300 + r * 15, w - 128, 10);
+    }
+  }, { repeat: false });
+}
+
+/**
+ * Municipal Japanese lollipop bus-stop round disc (`すずらん市営バス · 商店街前`).
+ */
+export function createBusStopDiscTexture() {
+  return makeCanvasTexture(256, 256, (g, w, h) => {
+    // Upper blue sky-half + lower cream stop-name half
+    g.fillStyle = '#14559b';
+    g.fillRect(0, 0, w, h * 0.54);
+    g.fillStyle = '#f7f5ee';
+    g.fillRect(0, h * 0.54, w, h * 0.46);
+
+    // Circular rim ring
+    g.strokeStyle = '#0f3d73';
+    g.lineWidth = 12;
+    g.beginPath();
+    g.arc(w * 0.5, h * 0.5, w * 0.46, 0, Math.PI * 2);
+    g.stroke();
+
+    // Simple white front-bus silhouette icon
+    g.fillStyle = '#ffffff';
+    g.fillRect(w * 0.34, 34, w * 0.32, 54);
+    g.fillStyle = '#14559b';
+    g.fillRect(w * 0.38, 42, w * 0.24, 22);
+    g.fillStyle = '#facc15';
+    g.beginPath();
+    g.arc(w * 0.40, 78, 5, 0, Math.PI * 2);
+    g.arc(w * 0.60, 78, 5, 0, Math.PI * 2);
+    g.fill();
+
+    const font = '"Hiragino Kaku Gothic ProN", "Yu Gothic", "Noto Sans JP", sans-serif';
+    g.fillStyle = '#ffffff';
+    setFittedFont(g, 'すずらん市営バス', w * 0.76, 20, font, '800');
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText('すずらん市営バス', w * 0.5, 114);
+
+    g.fillStyle = '#111827';
+    setFittedFont(g, 'すずらん坂下', w * 0.78, 32, font, '900');
+    g.fillText('すずらん坂下', w * 0.5, 168);
+
+    g.fillStyle = '#14559b';
+    g.font = '700 15px "Helvetica Neue", "Arial", sans-serif';
+    g.fillText('SUZURAN-SAKASHITA', w * 0.5, 204);
+  }, { repeat: false });
+}
+
+/**
+ * Bus stop timetable & route map panel (`時刻表 · 路線図`).
+ */
+export function createBusTimetableTexture() {
+  return makeCanvasTexture(256, 384, (g, w, h) => {
+    g.fillStyle = '#f4f3ec';
+    g.fillRect(0, 0, w, h);
+    g.fillStyle = '#14559b';
+    g.fillRect(10, 10, w - 20, 48);
+    const font = '"Hiragino Kaku Gothic ProN", "Yu Gothic", sans-serif';
+    g.fillStyle = '#ffffff';
+    g.font = `800 24px ${font}`;
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText('バス時刻表', w * 0.5, 34);
+
+    // 3 columns: 平日 (blue), 土曜 (green), 日祝 (red)
+    const cols = ['#dbeafe', '#dcfce7', '#fee2e2'];
+    const heads = ['#1d4ed8', '#15803d', '#b91c1c'];
+    const cw = (w - 32) / 3;
+    for (let c = 0; c < 3; c++) {
+      const cx = 16 + c * cw;
+      g.fillStyle = cols[c];
+      g.fillRect(cx + 2, 66, cw - 4, 212);
+      g.fillStyle = heads[c];
+      g.fillRect(cx + 2, 66, cw - 4, 24);
+      g.fillStyle = '#334155';
+      for (let r = 0; r < 11; r++) {
+        g.fillRect(cx + 8, 98 + r * 16, cw - 18, 6);
+      }
+    }
+    // Lower route diagram strip
+    g.fillStyle = '#e2e8f0';
+    g.fillRect(14, 290, w - 28, 80);
+    g.strokeStyle = '#0ea5e9';
+    g.lineWidth = 6;
+    g.beginPath();
+    g.moveTo(28, 330);
+    g.lineTo(w - 28, 330);
+    g.stroke();
+    for (let s = 0; s < 5; s++) {
+      g.fillStyle = s === 2 ? '#ef4444' : '#ffffff';
+      g.beginPath();
+      g.arc(36 + s * 46, 330, 7, 0, Math.PI * 2);
+      g.fill();
+    }
+  }, { repeat: false });
+}
+
+/**
+ * Neighborhood Chonaikai wooden bulletin board (`町内会掲示板`) corkboard + pinned local flyers.
+ */
+export function createNoticeboardPosterTexture() {
+  return makeCanvasTexture(512, 320, (g, w, h) => {
+    // Warm corkboard background with fine grain
+    g.fillStyle = '#b98b56';
+    g.fillRect(0, 0, w, h);
+    for (let i = 0; i < 900; i++) {
+      g.fillStyle = i % 2 === 0 ? 'rgba(92,58,28,0.22)' : 'rgba(235,204,162,0.18)';
+      g.fillRect(hash2(i, 3, 411) * w, hash2(i, 9, 411) * h, 3, 3);
+    }
+
+    // Top dark-green header plaque: すずらん町内会 掲示板
+    g.fillStyle = '#1b4332';
+    g.fillRect(12, 10, w - 24, 44);
+    const font = '"Hiragino Kaku Gothic ProN", "Yu Gothic", "Noto Sans JP", sans-serif';
+    g.fillStyle = '#f8fafc';
+    setFittedFont(g, 'すずらん町内会 掲示板', w - 60, 26, font, '900');
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText('すずらん町内会 掲示板', w * 0.5, 32);
+
+    // Pinned flyers: festival poster, recycling calendar, traffic safety, ward map
+    const flyers = [
+      { x: 24, y: 68, fw: 108, fh: 152, bg: '#fffbeb', bar: '#dc2626', title: '秋祭り', sub: '神輿巡行' },
+      { x: 146, y: 72, fw: 112, fh: 144, bg: '#f0fdf4', bar: '#16a34a', title: '資源ごみ', sub: '収集日案内' },
+      { x: 272, y: 66, fw: 102, fh: 138, bg: '#eff6ff', bar: '#2563eb', title: '防犯パト', sub: '火の用心' },
+      { x: 388, y: 74, fw: 98, fh: 148, bg: '#fff7ed', bar: '#ea580c', title: '回覧板', sub: '防災訓練' },
+      { x: 56, y: 232, fw: 176, fh: 72, bg: '#f8fafc', bar: '#0f766e', title: 'すずらん坂 防災案内図', sub: '' },
+      { x: 256, y: 226, fw: 214, fh: 78, bg: '#fefce8', bar: '#ca8a04', title: '交通安全 · 飛び出し注意', sub: '' },
+    ];
+    for (let i = 0; i < flyers.length; i++) {
+      const f = flyers[i];
+      g.save();
+      g.translate(f.x + f.fw * 0.5, f.y + f.fh * 0.5);
+      g.rotate((hash2(i, 5, 419) - 0.5) * 0.05);
+      g.fillStyle = 'rgba(0,0,0,0.22)';
+      g.fillRect(-f.fw * 0.5 + 3, -f.fh * 0.5 + 4, f.fw, f.fh);
+      g.fillStyle = f.bg;
+      g.fillRect(-f.fw * 0.5, -f.fh * 0.5, f.fw, f.fh);
+      g.fillStyle = f.bar;
+      g.fillRect(-f.fw * 0.5 + 6, -f.fh * 0.5 + 6, f.fw - 12, 22);
+      g.fillStyle = '#ffffff';
+      setFittedFont(g, f.title, f.fw - 18, 15, font, '800');
+      g.fillText(f.title, 0, -f.fh * 0.5 + 17);
+      if (f.sub) {
+        g.fillStyle = '#1e293b';
+        setFittedFont(g, f.sub, f.fw - 20, 14, font, '800');
+        g.fillText(f.sub, 0, -f.fh * 0.5 + 44);
+        g.fillStyle = '#94a3b8';
+        for (let r = 0; r < 4; r++) {
+          g.fillRect(-f.fw * 0.5 + 12, -f.fh * 0.5 + 62 + r * 16, f.fw - 24, 6);
+        }
+      } else {
+        g.fillStyle = '#cbd5e1';
+        g.fillRect(-f.fw * 0.5 + 10, -f.fh * 0.5 + 34, f.fw - 20, 28);
+      }
+      // Red/blue thumbtack at top
+      g.fillStyle = i % 2 === 0 ? '#ef4444' : '#3b82f6';
+      g.beginPath();
+      g.arc(0, -f.fh * 0.5 + 4, 4, 0, Math.PI * 2);
+      g.fill();
+      g.restore();
+    }
+  }, { repeat: false });
+}
+
+/**
+ * Detailed Japanese beverage vending machine front display + control panel (`自動販売機`),
+ * returning `{ map, emissiveMap }` so only the backlit drink showcase, `つめた〜い / あったか〜い` strips,
+ * and digital `130` LED price readout self-illuminate at night!
+ */
+export function createVendingDisplayTextureSet({ theme = 'red', seed = 1 } = {}) {
+  const w = 256;
+  const h = 384;
+  const bodyHex = theme === 'red' ? '#b91c1c' : theme === 'blue' ? '#1d4ed8' : '#e5e7eb';
+  const trimHex = theme === 'white' ? '#334155' : '#f8fafc';
+
+  const drawPanel = (g, isEmissive) => {
+    g.fillStyle = isEmissive ? '#000000' : bodyHex;
+    g.fillRect(0, 0, w, h);
+
+    // Upper backlit showcase window (3 shelves x 7 colorful Japanese drink cans/PET bottles)
+    const winX = 16;
+    const winY = 18;
+    const winW = w - 32;
+    const winH = 220;
+    g.fillStyle = isEmissive ? '#e8f3ff' : '#f1f7fe';
+    g.fillRect(winX, winY, winW, winH);
+
+    const canPalette = ['#dc2626', '#2563eb', '#16a34a', '#f59e0b', '#7c3aed', '#0d9488', '#ea580c', '#ffffff'];
+    const rows = 3;
+    const cols = 7;
+    const shelfH = winH / rows;
+    const slotW = (winW - 16) / cols;
+
+    for (let r = 0; r < rows; r++) {
+      const sy = winY + (r + 1) * shelfH;
+      // Cold (blue) vs Hot (red/orange) price-strip bar under each shelf
+      const isHotRow = r === 2 && (seed % 2 === 0 || theme !== 'blue');
+      g.fillStyle = isEmissive
+        ? (isHotRow ? '#fb7185' : '#38bdf8')
+        : (isHotRow ? '#dc2626' : '#0284c7');
+      g.fillRect(winX + 4, sy - 14, winW - 8, 12);
+
+      for (let c = 0; c < cols; c++) {
+        const cx = winX + 8 + c * slotW;
+        const cIdx = Math.floor(hash2(c + r * 7, seed, 613) * canPalette.length);
+        const canCol = canPalette[cIdx];
+        const isBottle = r === 0 && c % 2 === 0;
+        const canH = isBottle ? 44 : 34;
+        const canY = sy - 16 - canH;
+        g.fillStyle = isEmissive ? canCol : canCol;
+        g.fillRect(cx + 4, canY, slotW - 8, canH);
+        if (isBottle) {
+          g.fillRect(cx + 9, canY - 7, slotW - 18, 7);
+        }
+        // Crisp white label band on drink can
+        g.fillStyle = '#ffffff';
+        g.fillRect(cx + 4, canY + 10, slotW - 8, 9);
+        // Tiny glowing selection button dot
+        g.fillStyle = isEmissive ? '#bef264' : '#e2e8f0';
+        g.fillRect(cx + 6, sy - 11, slotW - 12, 6);
+      }
+    }
+
+    // Middle payment & LED console strip
+    if (!isEmissive) {
+      g.fillStyle = '#1e293b';
+      g.fillRect(16, 248, w - 32, 52);
+      g.fillStyle = trimHex;
+      g.font = '800 13px "Helvetica Neue", "Arial", sans-serif';
+      g.textAlign = 'left';
+      g.fillText('DRINK STATION', 26, 268);
+      // Coin return & bill slot
+      g.fillStyle = '#94a3b8';
+      g.fillRect(w - 64, 256, 36, 16);
+      g.fillRect(w - 56, 278, 22, 16);
+    }
+    // Red 7-segment LED `130` + IC card reader glow
+    g.fillStyle = isEmissive ? '#ff4d4f' : '#7f1d1d';
+    g.fillRect(116, 256, 48, 22);
+    g.fillStyle = isEmissive ? '#ffb4a2' : '#fecaca';
+    g.font = '900 15px "Courier New", monospace';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText('130', 140, 268);
+
+    g.fillStyle = isEmissive ? '#38bdf8' : '#0369a1';
+    g.fillRect(172, 256, 22, 24);
+
+    // Lower dark recessed bottle pickup flap (`取出口`)
+    if (!isEmissive) {
+      g.fillStyle = '#0f172a';
+      g.fillRect(24, 312, w - 48, 54);
+      g.strokeStyle = '#64748b';
+      g.lineWidth = 3;
+      g.strokeRect(24, 312, w - 48, 54);
+      g.fillStyle = '#cbd5e1';
+      g.fillRect(42, 322, w - 84, 8);
+    }
+  };
+
+  const cMap = makeCanvas(w, h);
+  drawPanel(cMap.getContext('2d'), false);
+  const cEm = makeCanvas(w, h);
+  drawPanel(cEm.getContext('2d'), true);
+  return {
+    map: finalizeTexture(cMap, { repeat: false }),
+    emissiveMap: finalizeTexture(cEm, { repeat: false }),
+  };
+}
+
+/**
+ * Sidewalk illuminated standing acrylic lightbox sign (`電飾スタンド看板`) on caster base.
+ */
+export function createStandSignTextureSet(variant = 0) {
+  const specs = [
+    { bg: '#fff8e7', top: '#b91c1c', fg: '#1c1917', main: '炭火焼鳥', sub: '生ビール · 串かつ', badge: '営業中' },
+    { bg: '#fefce8', top: '#d97706', fg: '#1e293b', main: '中華そば', sub: '自家製麺 · 餃子', badge: 'らーめん' },
+    { bg: '#f8fafc', top: '#15803d', fg: '#0f172a', main: '珈琲 軽食', sub: 'モーニング · 純喫茶', badge: 'OPEN' },
+    { bg: '#fdf2f8', top: '#1d4ed8', fg: '#0f172a', main: '処方せん', sub: '日用品 · くすり', badge: '薬局' },
+  ];
+  const s = specs[((variant % specs.length) + specs.length) % specs.length];
+  const w = 192;
+  const h = 384;
+  const font = '"Hiragino Kaku Gothic ProN", "Yu Gothic", "Noto Sans JP", sans-serif';
+
+  const drawFace = (g, isEmissive) => {
+    // Outer dark metal frame stays non-emissive
+    g.fillStyle = isEmissive ? '#000000' : '#1f2937';
+    g.fillRect(0, 0, w, h);
+
+    const pad = 12;
+    g.fillStyle = s.bg;
+    g.fillRect(pad, pad, w - pad * 2, h - pad * 2);
+
+    // Header badge
+    g.fillStyle = s.top;
+    g.fillRect(pad + 6, pad + 6, w - (pad + 6) * 2, 58);
+    g.fillStyle = '#ffffff';
+    setFittedFont(g, s.badge, w - 48, 30, font, '900');
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText(s.badge, w * 0.5, pad + 35);
+
+    // Vertical main lettering down center
+    g.fillStyle = s.fg;
+    const chars = Array.from(s.main);
+    const stepY = Math.min(58, 210 / Math.max(1, chars.length));
+    g.font = `900 ${Math.round(stepY * 0.86)}px ${font}`;
+    for (let i = 0; i < chars.length; i++) {
+      g.fillText(chars[i], w * 0.5, 112 + i * stepY);
+    }
+
+    // Bottom subtitle strip
+    g.fillStyle = s.top;
+    setFittedFont(g, s.sub, w - 44, 20, font, '800');
+    g.fillText(s.sub, w * 0.5, h - 38);
+  };
+
+  const cMap = makeCanvas(w, h);
+  drawFace(cMap.getContext('2d'), false);
+  const cEm = makeCanvas(w, h);
+  drawFace(cEm.getContext('2d'), true);
+  return {
+    map: finalizeTexture(cMap, { repeat: false }),
+    emissiveMap: finalizeTexture(cEm, { repeat: false }),
+  };
+}
+
+/**
+ * Precast concrete U-shaped side-ditch lid (`U字溝コンクリート蓋`) with transverse joints
+ * and oval hand-lifting slots along residential lanes and avenue gutters.
+ */
+export function createSideDitchSlabPBR() {
+  const S = 256;
+  const hField = new Float32Array(S * S);
+  const rField = new Float32Array(S * S);
+
+  const map = makeCanvasTexture(S, S, (g, w, h) => {
+    g.fillStyle = '#a8a69e';
+    g.fillRect(0, 0, w, h);
+
+    for (let y = 0; y < S; y++) {
+      for (let x = 0; x < S; x++) {
+        const idx = y * S + x;
+        const grain = (hash2(x, y, 733) - 0.5) * 0.14;
+        // 2 precast slabs per V-tile (joint at y = 0 and y = S/2)
+        const localY = y % (S / 2);
+        const isJoint = localY < 4 || localY > (S / 2 - 4) || x < 5 || x > S - 6;
+        // Two oval handhold lifting slots near slab ends (localY ~ 24 and localY ~ 104, centered around x = S/2)
+        const dySlot = Math.min(Math.abs(localY - 22), Math.abs(localY - (S / 2 - 22)));
+        const dxSlot = Math.abs(x - S * 0.5);
+        const inSlot = dySlot < 6 && dxSlot < 22 && ((dxSlot - 16) * (dxSlot - 16)) / 36 + (dySlot * dySlot) / 36 < 1.3;
+
+        if (inSlot) {
+          hField[idx] = 0.05;
+          rField[idx] = 0.96;
+        } else if (isJoint) {
+          hField[idx] = 0.25;
+          rField[idx] = 0.92;
+        } else {
+          hField[idx] = 0.72 + grain;
+          rField[idx] = 0.84 + grain * 0.3;
+        }
+      }
+    }
+
+    // Visual Concrete weathering + transverse slab seams + dark handhold slots
+    for (let i = 0; i < 1800; i++) {
+      const gx = hash2(i, 3, 739) * w;
+      const gy = hash2(i, 11, 739) * h;
+      g.fillStyle = i % 2 === 0 ? 'rgba(70,68,63,0.14)' : 'rgba(232,230,222,0.14)';
+      g.fillRect(gx, gy, 3, 3);
+    }
+    g.fillStyle = '#5c5a54';
+    g.fillRect(0, 0, w, 4);
+    g.fillRect(0, h * 0.5 - 3, w, 6);
+    g.fillRect(0, h - 4, w, 4);
+    g.fillStyle = 'rgba(65,64,58,0.45)';
+    g.fillRect(0, 0, 6, h);
+    g.fillRect(w - 6, 0, 6, h);
+
+    // Dark recessed handhold cutouts
+    g.fillStyle = '#262624';
+    for (const cy of [22, h * 0.5 - 22, h * 0.5 + 22, h - 22]) {
+      g.beginPath();
+      g.roundRect(w * 0.5 - 22, cy - 5, 44, 10, 5);
+      g.fill();
+    }
+  }, { repeat: true });
+
+  const { normalMap, roughnessMap } = buildNormalAndRoughnessMaps(S, S, hField, rField, {
+    strength: 2.6,
+    repeat: true,
+  });
+  return { map, normalMap, roughnessMap };
+}
+
+/**
+ * Japanese municipal cast-iron circular manhole cover (`デザインマンホール蓋` with geometric waffle + ward crest).
+ */
+export function createManholeCoverPBR() {
+  const S = 256;
+  const hField = new Float32Array(S * S);
+  const rField = new Float32Array(S * S);
+  const cx = S * 0.5;
+  const cy = S * 0.5;
+
+  const map = makeCanvasTexture(S, S, (g, w, h) => {
+    // Dark asphalt collar so cylinder rim blends seamlessly with road
+    g.fillStyle = '#33363b';
+    g.fillRect(0, 0, w, h);
+
+    // Cast-iron disc
+    g.fillStyle = '#47433f';
+    g.beginPath();
+    g.arc(cx, cy, S * 0.46, 0, Math.PI * 2);
+    g.fill();
+
+    // Concentric cast-iron ribs + radial tread segments
+    g.strokeStyle = '#68625c';
+    for (const rad of [S * 0.44, S * 0.37, S * 0.27, S * 0.15]) {
+      g.lineWidth = rad > S * 0.4 ? 7 : 5;
+      g.beginPath();
+      g.arc(cx, cy, rad, 0, Math.PI * 2);
+      g.stroke();
+    }
+    g.lineWidth = 4;
+    for (let k = 0; k < 16; k++) {
+      const ang = (k / 16) * Math.PI * 2;
+      g.beginPath();
+      g.moveTo(cx + Math.cos(ang) * S * 0.16, cy + Math.sin(ang) * S * 0.16);
+      g.lineTo(cx + Math.cos(ang) * S * 0.43, cy + Math.sin(ang) * S * 0.43);
+      g.stroke();
+    }
+
+    // Center emblem (`下水` / Suzuran blossom)
+    g.fillStyle = '#5c554e';
+    g.beginPath();
+    g.arc(cx, cy, S * 0.13, 0, Math.PI * 2);
+    g.fill();
+    g.fillStyle = '#8b837a';
+    g.font = '900 26px "Hiragino Kaku Gothic ProN", sans-serif';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText('下水', cx, cy + 1);
+
+    for (let y = 0; y < S; y++) {
+      for (let x = 0; x < S; x++) {
+        const idx = y * S + x;
+        const r = Math.hypot(x - cx, y - cy) / (S * 0.5);
+        const ang = Math.atan2(y - cy, x - cx);
+        const ring = Math.cos(r * 28.0) * 0.5 + 0.5;
+        const spoke = Math.cos(ang * 16.0) * 0.5 + 0.5;
+        hField[idx] = r > 0.92 ? 0.3 : 0.45 + 0.35 * Math.max(ring, spoke * 0.7);
+        rField[idx] = r > 0.92 ? 0.88 : 0.52 + (1 - ring) * 0.22;
+      }
+    }
+  }, { repeat: false });
+
+  const { normalMap, roughnessMap } = buildNormalAndRoughnessMaps(S, S, hField, rField, {
+    strength: 2.8,
+    repeat: false,
+  });
+  return { map, normalMap, roughnessMap };
+}
+
+/**
+ * Illuminated Japanese railway station analog clock (`駅時計`, white backlit dial + crisp black railway baton hands).
+ */
+export function createStationClockTextureSet() {
+  const S = 256;
+  const cx = S * 0.5;
+  const cy = S * 0.5;
+
+  const drawClock = (g, isEmissive) => {
+    g.fillStyle = isEmissive ? '#000000' : '#1e293b';
+    g.fillRect(0, 0, S, S);
+
+    g.fillStyle = isEmissive ? '#f5f7ee' : '#f8fafc';
+    g.beginPath();
+    g.arc(cx, cy, S * 0.44, 0, Math.PI * 2);
+    g.fill();
+
+    // 12 hour baton ticks + 60 minute ticks
+    g.strokeStyle = '#0f172a';
+    for (let m = 0; m < 60; m++) {
+      const ang = (m / 60) * Math.PI * 2 - Math.PI * 0.5;
+      const major = m % 5 === 0;
+      g.lineWidth = major ? 7 : 2.5;
+      const r0 = major ? S * 0.33 : S * 0.38;
+      const r1 = S * 0.415;
+      g.beginPath();
+      g.moveTo(cx + Math.cos(ang) * r0, cy + Math.sin(ang) * r0);
+      g.lineTo(cx + Math.cos(ang) * r1, cy + Math.sin(ang) * r1);
+      g.stroke();
+    }
+
+    // Classic 10:10 railway baton hands
+    g.lineCap = 'round';
+    g.strokeStyle = '#0f172a';
+    g.lineWidth = 9;
+    g.beginPath();
+    g.moveTo(cx, cy);
+    g.lineTo(cx + Math.cos(-2.55) * S * 0.23, cy + Math.sin(-2.55) * S * 0.23);
+    g.stroke();
+    g.lineWidth = 6.5;
+    g.beginPath();
+    g.moveTo(cx, cy);
+    g.lineTo(cx + Math.cos(-0.52) * S * 0.33, cy + Math.sin(-0.52) * S * 0.33);
+    g.stroke();
+
+    g.fillStyle = '#dc2626';
+    g.beginPath();
+    g.arc(cx, cy, 8, 0, Math.PI * 2);
+    g.fill();
+  };
+
+  const cMap = makeCanvas(S, S);
+  drawClock(cMap.getContext('2d'), false);
+  const cEm = makeCanvas(S, S);
+  drawClock(cEm.getContext('2d'), true);
+  return {
+    map: finalizeTexture(cMap, { repeat: false }),
+    emissiveMap: finalizeTexture(cEm, { repeat: false }),
+  };
+}
+
+/**
+ * Exterior wall-mounted Japanese electric watt-hour meter box (`電力量計・スマートメーター`).
+ */
+export function createElectricMeterTexture() {
+  return makeCanvasTexture(128, 192, (g, w, h) => {
+    g.fillStyle = '#d6d3c9';
+    g.fillRect(0, 0, w, h);
+    g.strokeStyle = '#9ca3af';
+    g.lineWidth = 6;
+    g.strokeRect(4, 4, w - 8, h - 8);
+
+    // Upper smoked glass meter window + digital LCD strip
+    g.fillStyle = '#1e293b';
+    g.fillRect(18, 20, w - 36, 76);
+    g.fillStyle = '#94a3b8';
+    g.fillRect(28, 32, w - 56, 26);
+    g.fillStyle = '#0f172a';
+    g.font = '700 14px "Courier New", monospace';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText('04829', w * 0.5, 45);
+
+    // Silver name-plate + inspection sticker
+    g.fillStyle = '#cbd5e1';
+    g.fillRect(26, 68, w - 52, 18);
+    g.fillStyle = '#0284c7';
+    g.fillRect(22, 114, 34, 16);
+    g.fillStyle = '#ef4444';
+    g.beginPath();
+    g.arc(w - 30, 122, 7, 0, Math.PI * 2);
+    g.fill();
+
+    // Lower terminal cover ribs
+    g.fillStyle = '#bab6aa';
+    g.fillRect(14, 142, w - 28, 36);
+  }, { repeat: false });
+}
+
+

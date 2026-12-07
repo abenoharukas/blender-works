@@ -46,6 +46,10 @@ import {
   addChochinRow,
   addGardenTree,
   addShotengaiLamp,
+  addDetailedVendingCluster,
+  addJapanesePostbox,
+  addJapaneseBusStop,
+  addCommunityNoticeboard,
 } from './japanese-buildings.js';
 import { addRealisticTramCarBody } from './tram-models.js';
 
@@ -1216,8 +1220,20 @@ function buildTramStation(mats, st, lampSpots) {
       lot.addBox(mats.silverMetal, 0.24, 0.96, 0.78, side * (platOuter - 0.52), py + 0.54, gz);
       lot.addBox(mats.shop3dCoolerGlow ?? mats.vendFace, 0.25, 0.12, 0.26, side * (platOuter - 0.52), py + 1.03, gz + 0.18);
     }
-    lot.addBox(side > 0 ? mats.vendBlue : mats.vendRed, 0.72, 1.88, 0.98, side * (platOuter - 0.58), py + 1.02, -6.5);
-    lot.addBox(mats.vendFace, 0.05, 1.24, 0.84, side * (platOuter - 0.95), py + 1.22, -6.5);
+    addDetailedVendingCluster(lot, mats, {
+      x: side * (platOuter - 0.62),
+      y: py + 0.04,
+      z: -6.8,
+      yaw: -side * Math.PI * 0.5,
+      count: 2,
+      withBin: true,
+      seed: side > 0 ? 11 : 23,
+    });
+    // Overhead suspended illuminated station platform clock (`駅ホーム時計`)
+    if (mats.stationClock) {
+      lot.addBox(mats.darkMetal, 0.08, 0.75, 0.08, side * platCx, py + 3.48, -2.2);
+      lot.add(mats.stationClock, signBox(0.56, 0.56, 0.14, 0.02, 0.02), side * platCx, py + 2.94, -2.2);
+    }
   }
 
   // 4. Wide-Span Gull-Wing Steel, Cedar & Glass Station Canopy (`2面4線 大屋根キャノピー`)
@@ -1327,11 +1343,23 @@ function buildTramStation(mats, st, lampSpots) {
 
       lot.addBox(mats.ivoryStone ?? mats.concrete, stairW + 0.56, 0.48, 2.25, sx, -0.06, stairRun + 1.05);
       lot.addBox(mats.tactileYellow, stairW - 0.28, 0.025, 0.36, sx, 0.19, stairRun + 0.45);
+      if (mats.stationClock) {
+        lot.add(mats.stationClock, signBox(0.52, 0.52, 0.12, 0.02, 0.02), sx, py + 2.52, -3.58);
+      }
       for (const bs of [-1, 1]) {
         const bx = sx + bs * (stairW * 0.5 + 0.18);
         const bz = stairRun + 1.85;
         lot.addBox(mats.darkMetal, 0.14, 0.86, 0.14, bx, 0.56, bz);
         lot.addBox(mats.terraceLampGlow ?? mats.warmLamp, 0.16, 0.22, 0.16, bx, 0.96, bz);
+      }
+      // Station forecourt civic furniture (`駅前ポスト・掲示板・バス停`)
+      const wpPost = localToWorld(st, sx + side * 2.35, stairRun + 1.45);
+      addJapanesePostbox(mats, wpPost.x, wpPost.z, st.groundY + 0.02, st.yaw + (side > 0 ? Math.PI * 0.5 : -Math.PI * 0.5));
+      const wpBoard = localToWorld(st, sx + side * 2.45, stairRun - 1.65);
+      addCommunityNoticeboard(mats, wpBoard.x, wpBoard.z, st.groundY + 0.02, st.yaw + (side > 0 ? Math.PI * 0.5 : -Math.PI * 0.5));
+      if (side < 0) {
+        const wpBus = localToWorld(st, sx - 2.85, stairRun + 5.2);
+        addJapaneseBusStop(mats, wpBus.x, wpBus.z, st.groundY + 0.02, st.yaw + Math.PI, lampSpots);
       }
     }
   }
@@ -1696,9 +1724,59 @@ function buildElevatedTramLayer(mats, _rnd, layer, spec, lampSpots) {
     }
   }
 
-  // 4. `スタック前駅 (Stack-Mae Station)`
+  // 4. `スタック前駅 (Stack-Mae Station)` + Trackside 3-Aspect Railway Signals + `踏切` Level Crossings
   if (station) {
     buildTramStation(mats, station, lampSpots);
+    for (const [endSign, sigCol] of [[-1, mats.towerBeacon ?? mats.carTaillampOn ?? mats.accentRed], [1, mats.warmLamp]]) {
+      const sigArc = station.arc + endSign * (station.length * 0.5 + 8.5);
+      if (sigArc > 8 && sigArc < totalLength - 8) {
+        const sp = samplePathAtArc(samples, sigArc);
+        const sigLot = new LotContext(sp.x, sp.z, sp.yaw + (endSign > 0 ? 0 : Math.PI), sp.y + deckH);
+        const sigX = outerTrackAbsAt(sigArc) + 1.25;
+        sigLot.addProto(mats.darkMetal, PROTO_CYL8, sigX, 1.85, 0, 0.055, 3.65, 0.055);
+        sigLot.addBox(mats.darkMetal, 0.34, 0.96, 0.22, sigX, 3.42, 0);
+        sigLot.addProto(sigCol, PROTO_CYL8, sigX, 3.66, 0.12, 0.08, 0.04, 0.08, Math.PI * 0.5, 0, 0);
+        sigLot.addProto(mats.tactileYellow, PROTO_CYL8, sigX, 3.42, 0.12, 0.08, 0.04, 0.08, Math.PI * 0.5, 0, 0);
+      }
+    }
+  }
+
+  // Automatic Japanese `踏切` (Fumikiri) yellow/black level-crossing gates when running at grade (`ground_tram`)
+  if (!isElevated) {
+    for (const crossX of [-182, 0, 182]) {
+      let bestS = -1;
+      let bestDist = 999;
+      for (let s = 12; s <= totalLength - 12; s += 3.0) {
+        const p = samplePathAtArc(samples, s);
+        const d = Math.abs(p.x - crossX);
+        if (d < bestDist) {
+          bestDist = d;
+          bestS = s;
+        }
+      }
+      if (bestS > 0 && bestDist < 4.5 && (!station || Math.abs(bestS - station.arc) > station.length * 0.5 + 10)) {
+        const cp = samplePathAtArc(samples, bestS);
+        const fLot = new LotContext(cp.x, cp.z, cp.yaw, cp.y);
+        const trackEdge = outerTrackAbsAt(bestS) + 1.75;
+        // Timber/rubber level-crossing road deck across tracks
+        fLot.addBox(mats.asphaltApron ?? mats.darkMetal, trackEdge * 2 - 0.6, 0.14, 7.6, 0, deckH + 0.16, 0);
+        for (const side of [-1, 1]) {
+          const gx = side * trackEdge;
+          const gz = side * 4.4;
+          // Yellow-and-black striped alarm mast (`踏切警報機`) + X crossbuck (`踏切警標`) + barrier boom (`遮断かん`)
+          for (let b = 0; b < 7; b++) {
+            fLot.addProto(b % 2 === 0 ? mats.tactileYellow : mats.darkMetal, PROTO_CYL8, gx, 0.28 + b * 0.44, gz, 0.055, 0.44, 0.055);
+          }
+          fLot.addBox(mats.tactileYellow, 0.92, 0.14, 0.04, gx, 2.86, gz, 0, 0, 0.72);
+          fLot.addBox(mats.tactileYellow, 0.92, 0.14, 0.04, gx, 2.86, gz, 0, 0, -0.72);
+          const redGlow = mats.towerBeacon ?? mats.carTaillampOn ?? mats.accentRed;
+          fLot.addProto(redGlow, PROTO_CYL8, gx - 0.22, 2.24, gz + side * 0.10, 0.09, 0.05, 0.09, Math.PI * 0.5, 0, 0);
+          fLot.addProto(redGlow, PROTO_CYL8, gx + 0.22, 2.24, gz + side * 0.10, 0.09, 0.05, 0.09, Math.PI * 0.5, 0, 0);
+          // Raised safety barrier pole at 72 deg (road open to traffic)
+          fLot.addBox(mats.tactileYellow, 0.06, 3.4, 0.06, gx, 2.45, gz - side * 0.55, side * 0.28, 0, 0);
+        }
+      }
+    }
   }
 
   // 5. Overtaking Express & Waiting Siding Trains (`trainCount = 0..8`)

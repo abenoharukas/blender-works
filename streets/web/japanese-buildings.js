@@ -2978,9 +2978,24 @@ export function buildMachiyaShop(lot, mats, rnd, { w = 7.4, d = 10.5, detail = t
       count: bw > 7.5 ? 3 : 2, red: isRamen || rnd() < 0.5,
       rich: true, seed: signSeed, tall: !isRamen && (signSeed % 3 === 0),
     });
-    addMenuBoardStand(lot, mats, { x: bw * 0.34, z: frontZ + 0.56, yaw: -0.24 });
-    addBeerCrateStack(lot, mats, { x: -bw * 0.40, z: frontZ + 0.16, count: rnd() < 0.5 ? 2 : 3, blue: !isRamen });
+    if (signSeed % 3 === 1 && !isRamen) {
+      addGreengrocerStand(lot, mats, { x: bw * 0.25, z: frontZ + 0.48, w: Math.min(1.75, bw * 0.34), seed: signSeed });
+    } else {
+      addMenuBoardStand(lot, mats, { x: bw * 0.34, z: frontZ + 0.56, yaw: -0.24 });
+    }
+    if (mats.standSigns && signSeed % 2 === 0) {
+      addStandingLightboxSign(lot, mats, {
+        x: -bw * 0.35,
+        z: frontZ + 0.72,
+        yaw: 0.12,
+        variant: isRamen ? 1 : 0,
+      });
+    } else if (bw >= 7.0 && isRamen) {
+      addEndaiBench(lot, mats, { x: -bw * 0.24, z: frontZ + 0.48, w: 1.38 });
+    }
+    addBeerCrateStack(lot, mats, { x: -bw * 0.42, z: frontZ + 0.16, count: rnd() < 0.5 ? 2 : 3, blue: !isRamen });
     addPottedPlant(lot, mats, { x: bw * 0.41, z: frontZ + 0.22, scale: 1.0, yaw: signSeed * 0.7 });
+    addAlleyMeterCluster(lot, mats, { x: -bw * 0.5, y: 1.58, z: bz + bd * 0.16, side: -1, count: 2 });
   }
 
   if (rnd() < 0.75) {
@@ -3091,12 +3106,27 @@ export function buildShotengaiBuilding(lot, mats, rnd, { w = 8.2, d = 11.5, stor
         });
       }
     }
-    if (rnd() < 0.45) {
+    if (mats.standSigns && rnd() < 0.52) {
+      addStandingLightboxSign(lot, mats, {
+        x: signSide * (bw * 0.35),
+        z: frontZ + 0.70,
+        yaw: -signSide * 0.14,
+        variant: signSeed + shopIdx,
+      });
+    } else if (rnd() < 0.55) {
       addMenuBoardStand(lot, mats, { x: signSide * (bw * 0.32), z: frontZ + 0.58, yaw: 0.22 });
     }
-    if (rnd() < 0.4) {
+    if ((shopEntry.kind === 'retail' || shopEntry.kind === 'bookstore') && bw >= 6.8 && rnd() < 0.42) {
+      addGreengrocerStand(lot, mats, {
+        x: -signSide * (bw * 0.24),
+        z: frontZ + 0.46,
+        w: Math.min(1.70, bw * 0.32),
+        seed: signSeed + 5,
+      });
+    } else if (rnd() < 0.42) {
       addBicycleCluster(lot, mats, -signSide * (bw * 0.28), frontZ + 0.85, 2, 0.12);
     }
+    addAlleyMeterCluster(lot, mats, { x: signSide * bw * 0.5, y: 1.62, z: bz + bd * 0.12, side: signSide, count: Math.min(3, storeys) });
   }
 
   if (storeys >= 3 && rnd() < 0.55) {
@@ -3217,10 +3247,15 @@ export function buildNeighborhoodSuper(lot, mats, rnd, { w = 16.5, d = 13.5, det
 
   if (detail) {
     addBicycleCluster(lot, mats, -bw * 0.34, frontZ + 1.25, 4, 0.1);
-    lot.addBox(mats.vendRed, 0.95, 1.92, 0.74, bw * 0.36, 0.96, frontZ + 0.52);
-    lot.addBox(mats.vendFace, 0.82, 1.28, 0.06, bw * 0.36, 1.18, frontZ + 0.9);
-    lot.addBox(mats.vendBlue, 0.95, 1.92, 0.74, bw * 0.36 - 1.04, 0.96, frontZ + 0.52);
-    lot.addBox(mats.vendFace, 0.82, 1.28, 0.06, bw * 0.36 - 1.04, 1.18, frontZ + 0.9);
+    addDetailedVendingCluster(lot, mats, {
+      x: bw * 0.28,
+      y: 0,
+      z: frontZ + 0.48,
+      yaw: 0,
+      count: 2,
+      withBin: true,
+      seed: 31,
+    });
   }
 }
 
@@ -3230,7 +3265,7 @@ export function buildNeighborhoodSuper(lot, mats, rnd, { w = 16.5, d = 13.5, det
  * Fix #1: Concrete utility pole (電柱) with flush curved non-emissive enameled chome plaque +
  * stainless steel straps + yellow/black reflective safety wrap + step bolts + porcelain insulators!
  */
-export function addUtilityPole(mats, x, z, hasTransformer = false, guyDirZ = 0, side = 1, plaqueIdx = 0, baseY = 0, rotY = 0) {
+export function addUtilityPole(mats, x, z, hasTransformer = false, guyDirZ = 0, side = 1, plaqueIdx = 0, baseY = 0, rotY = 0, withStreetLamp = false) {
   const lot = new LotContext(x, z, rotY, baseY);
   const poleH = 9.6;
   const embed = 0.45;
@@ -3269,6 +3304,18 @@ export function addUtilityPole(mats, x, z, hasTransformer = false, guyDirZ = 0, 
     const sgn = i % 2 === 0 ? 1 : -1;
     const sr = rAt(sy);
     lot.addBox(mats.silverMetal, 0.13, 0.022, 0.022, sgn * (sr + 0.055), sy, 0);
+  }
+
+  // Pole-mounted curved security streetlamp bracket (電柱防犯灯・LEDブラケット灯) projecting toward road
+  if (withStreetLamp) {
+    const roadDir = -side;
+    const ly = 5.38;
+    lot.addProto(mats.silverMetal, PROTO_CYL12, 0, ly, 0, rAt(ly) + 0.012, 0.05, rAt(ly) + 0.012);
+    lot.addProto(mats.silverMetal, PROTO_CYL12, 0, ly - 0.34, 0, rAt(ly - 0.34) + 0.012, 0.05, rAt(ly - 0.34) + 0.012);
+    lot.addStrut(mats.silverMetal, [roadDir * rAt(ly), ly, 0], [roadDir * 0.92, ly + 0.34, 0], 0.024);
+    lot.addStrut(mats.silverMetal, [roadDir * rAt(ly - 0.34), ly - 0.34, 0], [roadDir * 0.56, ly + 0.18, 0], 0.018);
+    lot.addBox(mats.silverMetal, 0.52, 0.07, 0.18, roadDir * 1.02, ly + 0.37, 0, 0, 0, roadDir * 0.22);
+    lot.addBox(mats.warmLamp, 0.44, 0.05, 0.14, roadDir * 1.03, ly + 0.32, 0, 0, 0, roadDir * 0.22);
   }
 
   // Galvanized steel crossarms (腕金) + diagonal V-braces (アームタイ) + white porcelain insulators (碍子)!
@@ -4703,4 +4750,699 @@ export function buildDotonboriFlagship(lot, mats, rnd, {
       z: frontZ + 0.05,
     });
   }
+}
+
+// ============================================================================
+// 9. SHITAMACHI CIVIC FURNITURE, MID-RISE MANSIONS, PARKING LOTS & RADIO TOWER
+// ============================================================================
+
+const PROTO_STOP_TRIANGLE = (() => {
+  const hw = 0.42;
+  const yTop = 0.32;
+  const yBot = -0.44;
+  const hz = 0.014;
+  // Front (+Z), Back (-Z), Top (+Y), Right-slope, Left-slope
+  const pos = [
+    // Front (+Z): TL, TR, Bottom-Apex (CCW: TL -> Bottom -> TR)
+    -hw, yTop, hz,
+    0, yBot, hz,
+    hw, yTop, hz,
+    // Back (-Z): TR, Bottom, TL
+    hw, yTop, -hz,
+    0, yBot, -hz,
+    -hw, yTop, -hz,
+    // Top edge (+Y)
+    -hw, yTop, -hz,
+    -hw, yTop, hz,
+    hw, yTop, hz,
+    hw, yTop, -hz,
+    // Right edge
+    hw, yTop, hz,
+    0, yBot, hz,
+    0, yBot, -hz,
+    hw, yTop, -hz,
+    // Left edge
+    -hw, yTop, -hz,
+    0, yBot, -hz,
+    0, yBot, hz,
+    -hw, yTop, hz,
+  ];
+  const uv = [
+    // Front (+Z): maps directly to createTrafficStopSignTexture()
+    0.04, 0.96,
+    0.50, 0.04,
+    0.96, 0.96,
+    // Back & rim sample solid border pixel
+    0.01, 0.99, 0.01, 0.99, 0.01, 0.99,
+    0.01, 0.99, 0.01, 0.99, 0.01, 0.99, 0.01, 0.99,
+    0.01, 0.99, 0.01, 0.99, 0.01, 0.99, 0.01, 0.99,
+    0.01, 0.99, 0.01, 0.99, 0.01, 0.99, 0.01, 0.99,
+  ];
+  const idx = [
+    0, 1, 2,
+    3, 4, 5,
+    6, 7, 8, 6, 8, 9,
+    10, 11, 12, 10, 12, 13,
+    14, 15, 16, 14, 16, 17,
+  ];
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+})();
+
+/**
+ * Detailed 3D Japanese beverage vending machine cluster + twin-hole PET/can recycling bin (`自販機コーナー`).
+ * Front faces `+Z` in `sub` context.
+ */
+export function addDetailedVendingCluster(lot, mats, {
+  x = 0,
+  y = 0,
+  z = 0,
+  yaw = 0,
+  count = 2,
+  withBin = true,
+  seed = 0,
+} = {}) {
+  const sub = lot.subContext(x, z, yaw, y);
+  const themes = ['red', 'blue', 'white'];
+  const pitchX = 1.02;
+  const startX = -((count - 1) * pitchX) * 0.5;
+
+  for (let i = 0; i < count; i++) {
+    const mx = startX + i * pitchX;
+    const theme = themes[(seed + i) % themes.length];
+    const bodyMat = theme === 'red' ? mats.vendRed : theme === 'blue' ? mats.vendBlue : mats.vendWhite;
+    const dispMat = mats.vendDisplays ? mats.vendDisplays[theme] : mats.vendFace;
+
+    // Rubber leveling feet + steel cabinet body + top rain hood
+    sub.addBox(mats.darkMetal, 0.88, 0.06, 0.68, mx, 0.03, 0);
+    sub.addBox(bodyMat, 0.94, 1.86, 0.72, mx, 0.99, 0);
+    sub.addBox(bodyMat, 0.96, 0.05, 0.78, mx, 1.94, 0.03);
+    // Illuminated drink display & button console (`frontFaceBox` faces +Z)
+    sub.add(dispMat, frontFaceBox(0.86, 1.72, 0.04, 0.02, 0.98), mx, 1.01, 0.365);
+  }
+
+  if (withBin) {
+    const bx = startX + count * pitchX - 0.22;
+    sub.addBox(mats.vendBlue, 0.44, 0.86, 0.46, bx, 0.43, 0.04);
+    sub.addBox(mats.silverMetal, 0.46, 0.14, 0.48, bx, 0.88, 0.04);
+    // Twin circular bottle/can drop holes
+    sub.addProto(mats.darkMetal, PROTO_CYL8, bx - 0.10, 0.88, 0.285, 0.055, 0.02, 0.055, Math.PI * 0.5, 0, 0);
+    sub.addProto(mats.darkMetal, PROTO_CYL8, bx + 0.10, 0.88, 0.285, 0.055, 0.02, 0.055, Math.PI * 0.5, 0, 0);
+  }
+}
+
+/**
+ * Slanted wooden/steel greengrocer & fruit-shop sidewalk display rack (`八百屋の店頭陳列台`).
+ */
+export function addGreengrocerStand(lot, mats, { x = 0, y = 0, z = 0, yaw = 0, w = 1.62, seed = 0 } = {}) {
+  const sub = lot.subContext(x, z, yaw, y);
+  const legMat = mats.darkMetal;
+  for (const sx of [-w * 0.44, w * 0.44]) {
+    sub.addBox(legMat, 0.05, 0.68, 0.05, sx, 0.34, -0.24);
+    sub.addBox(legMat, 0.05, 0.50, 0.05, sx, 0.25, 0.24);
+    sub.addBox(legMat, 0.05, 0.05, 0.54, sx, 0.14, 0);
+  }
+  // Slanted wooden tray deck
+  sub.addBox(mats.woodWarm, w, 0.06, 0.66, 0, 0.58, 0, 0.30, 0, 0);
+
+  // 3 produce crates piled with oranges, apples, and leafy greens + white price tags
+  const cols = 3;
+  const cw = (w - 0.14) / cols;
+  const produceMats = [
+    mats.safetyOrange ?? mats.accentRed,
+    mats.foliageShrub,
+    mats.accentRed,
+  ];
+  for (let c = 0; c < cols; c++) {
+    const cx = -((cols - 1) * cw) * 0.5 + c * cw;
+    const crateMat = (c + seed) % 2 === 0 ? mats.woodWarm : mats.vendBlue;
+    sub.addBox(crateMat, cw - 0.05, 0.15, 0.54, cx, 0.67, 0.01, 0.30, 0, 0);
+    const pMat = produceMats[(c + seed) % produceMats.length];
+    for (let r = 0; r < 2; r++) {
+      for (let k = -1; k <= 1; k++) {
+        sub.addProto(
+          pMat,
+          PROTO_BULB_CORE,
+          cx + k * (cw * 0.24),
+          0.74 - (r - 0.5) * 0.05,
+          (r - 0.5) * 0.18,
+          0.075,
+          0.068,
+          0.075,
+        );
+      }
+    }
+    // Crisp white handwritten-style price card (`198円`) stuck in front rim
+    sub.addBox(mats.roadPaint, 0.14, 0.10, 0.012, cx, 0.66, 0.28, -0.15, 0, 0);
+  }
+}
+
+/**
+ * Sidewalk illuminated standing acrylic lightbox sign (`電飾スタンド看板`) on caster H-base.
+ */
+export function addStandingLightboxSign(lot, mats, { x = 0, y = 0, z = 0, yaw = 0, variant = 0 } = {}) {
+  if (!mats.standSigns || mats.standSigns.length === 0) return;
+  const sub = lot.subContext(x, z, yaw, y);
+  const signMat = mats.standSigns[((variant % mats.standSigns.length) + mats.standSigns.length) % mats.standSigns.length];
+  // Black steel H-base + upright legs + top cap
+  sub.addBox(mats.darkMetal, 0.50, 0.04, 0.05, -0.18, 0.03, 0, 0, Math.PI * 0.5, 0);
+  sub.addBox(mats.darkMetal, 0.50, 0.04, 0.05, 0.18, 0.03, 0, 0, Math.PI * 0.5, 0);
+  sub.addBox(mats.darkMetal, 0.42, 0.04, 0.06, 0, 0.05, 0);
+  sub.addBox(mats.darkMetal, 0.035, 0.24, 0.035, -0.16, 0.16, 0);
+  sub.addBox(mats.darkMetal, 0.035, 0.24, 0.035, 0.16, 0.16, 0);
+  sub.add(signMat, signBox(0.46, 0.92, 0.13), 0, 0.72, 0);
+  sub.addBox(mats.silverMetal, 0.49, 0.04, 0.16, 0, 1.20, 0);
+}
+
+/**
+ * Traditional crimson-felt covered Japanese shopfront bench (`緋毛氈の縁台`).
+ */
+export function addEndaiBench(lot, mats, { x = 0, y = 0, z = 0, yaw = 0, w = 1.42 } = {}) {
+  const sub = lot.subContext(x, z, yaw, y);
+  const feltMat = mats.kaniRed ?? mats.accentRed;
+  sub.addBox(mats.woodDark, w, 0.05, 0.44, 0, 0.39, 0);
+  sub.addBox(feltMat, w + 0.02, 0.03, 0.46, 0, 0.42, 0);
+  // Hanging crimson cloth skirt on front & back
+  sub.addBox(feltMat, w + 0.02, 0.12, 0.02, 0, 0.36, 0.225);
+  sub.addBox(feltMat, w + 0.02, 0.12, 0.02, 0, 0.36, -0.225);
+  for (const lx of [-w * 0.42, 0, w * 0.42]) {
+    sub.addBox(mats.woodDark, 0.05, 0.38, 0.38, lx, 0.19, 0);
+  }
+}
+
+/**
+ * Exterior side-wall Japanese electric watt-hour meter bank + PVC conduits (`電力量計・配管`).
+ * Placed at `x = ±bw * 0.5` with `side = ±1` pointing outward.
+ */
+export function addAlleyMeterCluster(lot, mats, { x = 0, y = 1.62, z = 0, side = 1, count = 2 } = {}) {
+  const meterMat = mats.electricMeter ?? mats.acUnit;
+  const rotY = side > 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
+  for (let i = 0; i < count; i++) {
+    const mz = z + (i - (count - 1) * 0.5) * 0.34;
+    lot.add(meterMat, frontFaceBox(0.22, 0.32, 0.12, 0.05, 0.95), x + side * 0.06, y, mz, 0, rotY, 0);
+    // Upper service conduit rising toward eave + lower ground pipe
+    lot.addProto(mats.gutterMetal, PROTO_CYL6, x + side * 0.035, y + 0.78, mz, 0.016, 1.25, 0.016);
+    lot.addProto(mats.gutterMetal, PROTO_CYL6, x + side * 0.035, y * 0.5 - 0.08, mz + 0.05, 0.014, y - 0.16, 0.014);
+  }
+}
+
+/**
+ * Iconic vermilion Japan Post `郵便差出箱13号` double-slot postbox on grey steel column.
+ */
+export function addJapanesePostbox(mats, x, z, baseY = 0, yaw = 0) {
+  const lot = new LotContext(x, z, yaw, baseY);
+  const redMat = mats.kaniRed ?? mats.accentRed;
+  const frontMat = mats.postboxFront ?? redMat;
+
+  // Concrete base collar + central grey steel column
+  lot.addProto(mats.concrete, PROTO_CYL12, 0, 0.04, 0, 0.22, 0.14, 0.22);
+  lot.addProto(mats.darkMetal, PROTO_CYL12, 0, 0.42, 0, 0.085, 0.76, 0.085);
+
+  // Twin-slot rectangular body + rounded top hood
+  lot.addBox(redMat, 0.50, 0.72, 0.42, 0, 1.12, 0);
+  lot.addBox(redMat, 0.53, 0.07, 0.46, 0, 1.50, 0.01);
+  lot.add(frontMat, frontFaceBox(0.46, 0.68, 0.025, 0.04, 0.04), 0, 1.12, 0.212);
+}
+
+/**
+ * Authentic Japanese municipal neighborhood bus stop (`市営バス停`):
+ * Dark-green steel shelter + smoked glass roof + glass windbreak + timetable + blue slat bench + round bus sign.
+ */
+export function addJapaneseBusStop(mats, x, z, baseY = 0, yaw = 0, lampSpots = null) {
+  const lot = new LotContext(x, z, yaw, baseY);
+  const frameMat = mats.darkMetal;
+  const benchMat = mats.benchBlue ?? mats.vendBlue;
+
+  // Shelter steel columns + back glass windbreak (`w = 3.2 m`, faces `+Z` toward curb/road)
+  for (const px of [-1.45, 1.45]) {
+    lot.addBox(frameMat, 0.09, 2.46, 0.09, px, 1.20, -0.42);
+    lot.addBox(frameMat, 0.07, 0.08, 1.32, px, 2.42, 0.16, 0.06, 0, 0);
+  }
+  lot.addBox(frameMat, 3.08, 0.08, 0.08, 0, 2.40, -0.42);
+  lot.addBox(frameMat, 3.08, 0.06, 0.06, 0, 0.42, -0.42);
+  lot.addBox(mats.shopGlass, 2.82, 1.82, 0.025, 0, 1.38, -0.42);
+  // Cantilevered tinted shelter roof + front fascia + warm soffit LED bar
+  lot.addBox(frameMat, 3.36, 0.09, 1.48, 0, 2.48, 0.16, 0.05, 0, 0);
+  lot.addBox(mats.shopGlass, 3.16, 0.03, 1.32, 0, 2.51, 0.16, 0.05, 0, 0);
+  lot.addBox(mats.warmLamp, 2.20, 0.04, 0.10, 0, 2.41, 0.06);
+
+  // Timetable display case (`時刻表`) mounted inside shelter
+  if (mats.busTimetable) {
+    lot.add(mats.busTimetable, frontFaceBox(0.54, 0.80, 0.04, 0.05, 0.05), -0.96, 1.42, -0.39);
+  }
+
+  // Iconic Japanese blue wooden slat bench (`青いベンチ`) under shelter
+  for (const lx of [-0.78, 0, 0.78]) {
+    lot.addBox(frameMat, 0.05, 0.42, 0.40, lx + 0.28, 0.21, -0.10);
+    lot.addBox(frameMat, 0.05, 0.44, 0.05, lx + 0.28, 0.62, -0.28, -0.14, 0, 0);
+  }
+  for (let s = 0; s < 3; s++) {
+    lot.addBox(benchMat, 1.86, 0.035, 0.11, 0.28, 0.43, -0.24 + s * 0.13);
+  }
+  for (let s = 0; s < 2; s++) {
+    lot.addBox(benchMat, 1.86, 0.11, 0.035, 0.28, 0.60 + s * 0.15, -0.28 - s * 0.02, -0.14, 0, 0);
+  }
+
+  // Freestanding municipal lollipop bus-stop sign (`バス停丸板`) beside shelter
+  const sx = -1.95;
+  const sz = 0.34;
+  lot.addProto(mats.concrete, PROTO_CYL12, sx, 0.16, sz, 0.22, 0.34, 0.22);
+  lot.addProto(mats.silverMetal, PROTO_CYL8, sx, 1.32, sz, 0.036, 2.36, 0.036);
+  if (mats.busStopDisc) {
+    lot.add(mats.busStopDisc, signBox(0.46, 0.46, 0.04, 0.08, 0.08), sx, 2.52, sz, 0, Math.PI * 0.5, 0);
+  }
+  if (mats.busTimetable) {
+    lot.add(mats.busTimetable, signBox(0.32, 0.48, 0.035, 0.05, 0.05), sx, 1.48, sz, 0, Math.PI * 0.5, 0);
+  }
+
+  if (lampSpots) {
+    lampSpots.push({ x, y: baseY + 2.40, z, groundY: baseY + 0.02, radius: 10 });
+  }
+}
+
+/**
+ * Neighborhood Chonaikai community bulletin board (`町内会掲示板`) with cedar posts & green pitched rooflet.
+ */
+export function addCommunityNoticeboard(mats, x, z, baseY = 0, yaw = 0) {
+  const lot = new LotContext(x, z, yaw, baseY);
+  for (const px of [-0.78, 0.78]) {
+    lot.addBox(mats.woodDark, 0.09, 2.05, 0.09, px, 0.96, 0);
+  }
+  lot.addBox(mats.woodWarm, 1.68, 1.02, 0.10, 0, 1.42, 0);
+  if (mats.noticePoster) {
+    lot.add(mats.noticePoster, frontFaceBox(1.52, 0.88, 0.03, 0.04, 0.04), 0, 1.42, 0.055);
+  }
+  // Pitched dark-green metal rain hood
+  lot.addBox(mats.galvalumeDark ?? mats.darkMetal, 1.92, 0.05, 0.30, 0, 2.02, 0.11, 0.32, 0, 0);
+  lot.addBox(mats.galvalumeDark ?? mats.darkMetal, 1.92, 0.05, 0.30, 0, 2.02, -0.11, -0.32, 0, 0);
+}
+
+/**
+ * Japanese regulatory `止まれ / STOP` inverted-triangle sign on galvanized post (faces `+Z` in `yaw` frame).
+ */
+export function addTrafficStopSign(mats, x, z, baseY = 0, yaw = 0) {
+  if (!mats.stopSignFace) return;
+  const lot = new LotContext(x, z, yaw, baseY);
+  lot.addProto(mats.silverMetal, PROTO_CYL8, 0, 1.18, 0, 0.034, 2.56, 0.034);
+  lot.add(mats.stopSignFace, PROTO_STOP_TRIANGLE.clone(), 0, 2.34, 0.045);
+  lot.addBox(mats.silverMetal, 0.24, 0.05, 0.05, 0, 2.44, 0.018);
+}
+
+/**
+ * Japanese orange street-corner convex traffic mirror (`カーブミラー`) on yellow steel post.
+ */
+export function addConvexCurveMirror(mats, x, z, baseY = 0, yaw = 0, mirrorYawOffset = 0.42) {
+  const lot = new LotContext(x, z, yaw, baseY);
+  const hoodMat = mats.safetyOrange ?? mats.accentRed;
+  const mirrorMat = mats.mirrorChrome ?? mats.silverMetal;
+
+  // Yellow safety post + black/yellow base collar
+  lot.addProto(mats.darkMetal, PROTO_CYL8, 0, 0.22, 0, 0.046, 0.62, 0.046);
+  lot.addProto(mats.tactileYellow, PROTO_CYL8, 0, 1.56, 0, 0.038, 2.48, 0.038);
+  // Caution plaque (`注意`) on post
+  lot.addBox(mats.roadPaint, 0.14, 0.52, 0.02, 0, 1.62, 0.048);
+
+  // Angled orange circular visor hood + convex chrome mirror face
+  const head = lot.subContext(0, 0, mirrorYawOffset, 2.74);
+  head.addBox(mats.silverMetal, 0.06, 0.06, 0.18, 0, 0, 0.08);
+  head.addProto(hoodMat, PROTO_CYL12, 0, 0, 0.17, 0.34, 0.08, 0.34, Math.PI * 0.5 + 0.08, 0, 0);
+  head.addProto(mirrorMat, PROTO_SPHERE, 0, -0.01, 0.175, 0.30, 0.30, 0.09);
+}
+
+/**
+ * Japanese white steel arched sidewalk pedestrian guardrail (`横断防止柵・ガードパイプ`) following road slope.
+ */
+export function addPedestrianGuardrail(mats, x0, z0, x1, z1, y0 = 0, y1 = 0) {
+  const dx = x1 - x0;
+  const dz = z1 - z0;
+  const dy = y1 - y0;
+  const flatLen = Math.hypot(dx, dz);
+  if (flatLen < 1.2) return;
+  const railMat = mats.vendWhite ?? mats.silverMetal;
+  const bays = Math.max(1, Math.round(flatLen / 1.85));
+  for (let i = 0; i <= bays; i++) {
+    const t = i / bays;
+    const px = x0 + dx * t;
+    const pz = z0 + dz * t;
+    const py = y0 + dy * t;
+    const pLot = new LotContext(px, pz, 0, py);
+    pLot.addProto(railMat, PROTO_CYL8, 0, 0.38, 0, 0.032, 0.84, 0.032);
+  }
+  const yaw = Math.atan2(dx, dz);
+  const pitch = -Math.atan2(dy, flatLen);
+  const span3D = Math.hypot(flatLen, dy);
+  const mx = (x0 + x1) * 0.5;
+  const mz = (z0 + z1) * 0.5;
+  const my = (y0 + y1) * 0.5;
+  const mLot = new LotContext(mx, mz, yaw, my);
+  // Upper thick white top-pipe + twin middle horizontal safety bars
+  mLot.addBox(railMat, 0.058, 0.058, span3D, 0, 0.78, 0, pitch, 0, 0);
+  mLot.addBox(railMat, 0.036, 0.036, span3D, 0, 0.50, 0, pitch, 0, 0);
+  mLot.addBox(railMat, 0.036, 0.036, span3D, 0, 0.26, 0, pitch, 0, 0);
+}
+
+/**
+ * Authentic 5–7F Japanese Mid-Rise Residential Mansion / Danchi (`中層分譲・賃貸マンション`, ~15–21 m tall):
+ * Continuous cantilevered balconies, `隔て板` fire partitions, airing futons (`布団干し`),
+ * exterior steel fire-escape zigzag stairs (`屋外鉄骨階段`), 1F piloti lobby, mailbox bank & covered bike rack.
+ */
+export function buildJapaneseMansion(lot, mats, rnd, {
+  w = 16.5,
+  d = 11.6,
+  storeys = 6,
+  signSeed = 0,
+} = {}) {
+  const bw = Math.max(11.5, w - 1.4);
+  const bd = Math.max(8.2, d - 1.6);
+  const bz = -0.35;
+  const frontZ = bz + bd * 0.5;
+  const backZ = bz - bd * 0.5;
+  const h1 = 3.35;
+  const floorH = 2.88;
+  const upperFloors = Math.max(3, storeys - 1);
+  const hUpper = upperFloors * floorH;
+  const totalH = h1 + hUpper;
+
+  const wallPool = mats.commUppers ?? [mats.concrete];
+  const bodyMat = wallPool[(signSeed + Math.floor(rnd() * wallPool.length)) % wallPool.length];
+  const balDepth = 1.18;
+  const unitsPerFloor = Math.max(3, Math.min(5, Math.floor((bw - 1.0) / 3.45)));
+  const unitW = (bw - 0.8) / unitsPerFloor;
+
+  // 1. Main reinforced-concrete / porcelain-tile residential slab
+  lot.add(bodyMat, box(bw, totalH, bd, 3.2, floorH), 0, totalH * 0.5, bz);
+  lot.addBox(mats.concrete, bw + 0.24, 0.36, bd + 0.24, 0, 0.18, bz);
+
+  // 1F Piloti residential entrance lobby + glass auto-doors + stainless mailbox bank + covered bike rack
+  const entX = -bw * 0.24;
+  lot.addBox(mats.charcoalGranite ?? mats.concrete, 3.6, h1 - 0.15, 0.42, entX, (h1 - 0.15) * 0.5, frontZ + 0.18);
+  lot.addBox(mats.concrete, 4.1, 0.22, 1.45, entX, h1 - 0.08, frontZ + 0.65);
+  lot.addBox(mats.warmLamp, 1.8, 0.05, 0.22, entX, h1 - 0.20, frontZ + 0.82);
+  lot.addBox(mats.shopGlass, 2.3, 2.35, 0.06, entX, 1.22, frontZ + 0.24);
+  lot.addBox(mats.silverMetal, 0.95, 1.10, 0.22, entX - 1.42, 1.28, frontZ + 0.26);
+
+  // 1F Covered bicycle shelter (`駐輪場`) + vending machine on opposite side
+  const bikeX = bw * 0.22;
+  lot.addBox(mats.darkMetal, 4.4, 0.07, 1.65, bikeX, 2.26, frontZ + 0.88, 0.10, 0, 0);
+  for (const sx of [-2.0, 2.0]) {
+    lot.addBox(mats.darkMetal, 0.06, 2.24, 0.06, bikeX + sx, 1.12, frontZ + 1.56);
+  }
+  addBicycleCluster(lot, mats, bikeX - 0.65, frontZ + 0.92, 4, 0.08);
+  if (bw >= 13.5) {
+    addDetailedVendingCluster(lot, mats, {
+      x: bw * 0.42,
+      y: 0,
+      z: frontZ + 0.48,
+      yaw: 0,
+      count: 1,
+      withBin: true,
+      seed: signSeed + 2,
+    });
+  }
+
+  // 2. Continuous cantilevered front balconies (`バルコニー`), frosted/rail parapets, `隔て板` & airing futons (`布団干し`)!
+  const balW = bw - 0.36;
+  const balZ = frontZ + balDepth * 0.5;
+  const balRailZ = frontZ + balDepth - 0.06;
+  const useSolidParapet = (signSeed % 2 === 0);
+  const futonPool = mats.futonFabrics ?? [mats.accentRed, mats.vendBlue, mats.vendWhite];
+
+  for (let f = 0; f < upperFloors; f++) {
+    const fy = h1 + f * floorH;
+    // Balcony concrete floor slab + front parapet / handrail
+    lot.addBox(mats.concrete, balW, 0.16, balDepth, 0, fy + 0.08, balZ);
+    if (useSolidParapet) {
+      lot.addBox(bodyMat, balW, 0.78, 0.11, 0, fy + 0.55, balRailZ);
+      lot.addBox(mats.shopGlass, balW - 0.2, 0.28, 0.04, 0, fy + 1.08, balRailZ);
+    } else {
+      lot.addBox(mats.concrete, balW, 0.28, 0.11, 0, fy + 0.30, balRailZ);
+      lot.addBox(mats.shopGlass, balW - 0.2, 0.72, 0.04, 0, fy + 0.80, balRailZ);
+    }
+    lot.addBox(mats.silverMetal, balW + 0.04, 0.06, 0.13, 0, fy + 1.24, balRailZ);
+
+    for (let u = 0; u < unitsPerFloor; u++) {
+      const ux = -((unitsPerFloor - 1) * unitW) * 0.5 + u * unitW;
+      // Wide balcony sliding glass patio door (`掃き出し窓`)
+      addWindowAssembly(lot, mats, rnd, {
+        x: ux,
+        y: fy + 1.18,
+        z: frontZ,
+        w: Math.min(2.15, unitW - 0.65),
+        h: 1.92,
+        frameMat: mats.darkMetal,
+        style: 'modern',
+        hasShutter: false,
+        litProb: 0.54,
+      });
+      // Balcony AC outdoor unit
+      if (rnd() < 0.75) {
+        lot.addBox(mats.acUnit, 0.74, 0.54, 0.30, ux + unitW * 0.30, fy + 0.43, frontZ + 0.24);
+      }
+      // Emergency neighbor partition board (`隔て板`) between units
+      if (u < unitsPerFloor - 1) {
+        const partX = ux + unitW * 0.5;
+        lot.addBox(mats.acUnit, 0.04, floorH - 0.36, balDepth - 0.14, partX, fy + floorH * 0.5, balZ);
+      }
+      // Iconic Japanese balcony airing futon (`布団干し`) draped over top handrail!
+      if (rnd() < 0.28) {
+        const fMat = futonPool[(u + f * 3 + signSeed) % futonPool.length];
+        const fw = Math.min(1.42, unitW * 0.46);
+        const fx = ux - unitW * 0.14;
+        lot.addBox(fMat, fw, 0.10, 0.24, fx, fy + 1.27, balRailZ);
+        lot.addBox(fMat, fw, 0.76, 0.08, fx, fy + 0.90, balRailZ + 0.09, -0.05, 0, 0);
+        // Crisp white cotton futon collar band (`敷布団・掛布団の白襟`)
+        lot.addBox(mats.vendWhite, fw - 0.08, 0.18, 0.09, fx, fy + 1.14, balRailZ + 0.095);
+      }
+    }
+
+    // Rear open access corridor (`共用外廊下`) + small frosted north windows
+    lot.addBox(mats.concrete, bw - 0.2, 0.15, 0.95, 0, fy + 0.08, backZ - 0.46);
+    lot.addBox(bodyMat, bw - 0.2, 1.05, 0.10, 0, fy + 0.62, backZ - 0.90);
+    lot.addBox(mats.silverMetal, bw - 0.16, 0.05, 0.12, 0, fy + 1.16, backZ - 0.90);
+  }
+
+  // 3. Exterior galvanized/dark-steel zigzag fire-escape staircase (`屋外鉄骨階段`) on side gable!
+  const stairSide = (signSeed % 2 === 0) ? 1 : -1;
+  const sxBase = stairSide * (bw * 0.5 + 0.62);
+  for (const cx of [sxBase - 0.48, sxBase + 0.48]) {
+    for (const cz of [bz - 1.35, bz + 1.35]) {
+      lot.addBox(mats.darkMetal, 0.09, totalH + 0.9, 0.09, cx, (totalH + 0.9) * 0.5, cz);
+    }
+  }
+  for (let f = 0; f < storeys; f++) {
+    const ly = f === 0 ? 0.12 : h1 + (f - 1) * floorH;
+    const nextY = f === 0 ? h1 : ly + floorH;
+    if (f > 0) {
+      lot.addBox(mats.darkMetal, 1.18, 0.12, 2.86, sxBase, ly, bz);
+      lot.addBox(mats.darkMetal, 0.05, 1.02, 2.86, sxBase + stairSide * 0.56, ly + 0.52, bz);
+    }
+    if (f < storeys - 1) {
+      const dirZ = f % 2 === 0 ? 1 : -1;
+      lot.addStrut(mats.darkMetal, [sxBase, ly + 0.08, bz - dirZ * 1.10], [sxBase, nextY + 0.08, bz + dirZ * 1.10], 0.08);
+      lot.addStrut(mats.darkMetal, [sxBase + stairSide * 0.52, ly + 0.96, bz - dirZ * 1.10], [sxBase + stairSide * 0.52, nextY + 0.96, bz + dirZ * 1.10], 0.035);
+    }
+  }
+
+  // 4. Rooftop parapet + elevator machine room + elevated Japanese FRP water tank (`高置水槽`)!
+  lot.addBox(mats.roofConcrete, bw + 0.20, 0.22, bd + 0.20, 0, totalH + 0.11, bz);
+  lot.addBox(mats.concrete, bw + 0.24, 0.62, 0.22, 0, totalH + 0.46, frontZ);
+  lot.addBox(mats.concrete, bw + 0.24, 0.52, 0.22, 0, totalH + 0.42, backZ);
+  lot.addBox(mats.concrete, 0.22, 0.52, bd, -bw * 0.5, totalH + 0.42, bz);
+  lot.addBox(mats.concrete, 0.22, 0.52, bd, bw * 0.5, totalH + 0.42, bz);
+
+  // Elevator penthouse + rooftop water tank on steel frame
+  lot.add(bodyMat, box(2.8, 2.45, 2.9, 3.0, 2.5), -bw * 0.24, totalH + 1.32, bz - 0.6);
+  lot.addBox(mats.roofConcrete, 3.05, 0.18, 3.15, -bw * 0.24, totalH + 2.62, bz - 0.6);
+  const wtX = bw * 0.24;
+  const wtZ = bz - 0.8;
+  lot.addBox(mats.silverMetal, 2.1, 0.95, 1.8, wtX, totalH + 0.68, wtZ);
+  lot.addBox(mats.acUnit, 2.25, 1.65, 1.95, wtX, totalH + 1.95, wtZ);
+  lot.addProto(mats.silverMetal, PROTO_CYL6, wtX + 1.18, totalH + 1.65, wtZ, 0.025, 2.35, 0.025);
+}
+
+/**
+ * Authentic Japanese neighborhood monthly asphalt parking lot (`月極駐車場`):
+ * Asphalt pad, crisp white numbered parking bays, concrete wheel-stop blocks (`車止め`),
+ * perimeter galvanized pipe fence, `P 月極駐車場` signboard, corner vending machine, and 2–4 parked Kei-cars.
+ */
+export function buildMonthlyParkingLot(lot, mats, rnd, {
+  w = 15.0,
+  d = 11.2,
+  signSeed = 0,
+  surfaceY = 0.05,
+} = {}) {
+  const pw = Math.max(9.0, w - 0.6);
+  const pd = Math.max(7.6, d - 0.8);
+  const frontZ = pd * 0.5;
+  const backZ = -pd * 0.5;
+
+  // Asphalt parking apron
+  lot.addBox(mats.asphaltApron, pw, 0.10, pd, 0, surfaceY - 0.05, 0);
+
+  // Perimeter low concrete curb + galvanized steel pipe fence along rear & both sides
+  const addPipeFence = (x0, z0, x1, z1) => {
+    const dx = x1 - x0;
+    const dz = z1 - z0;
+    const len = Math.hypot(dx, dz);
+    if (len < 1.0) return;
+    const ang = Math.atan2(dx, dz);
+    const mx = (x0 + x1) * 0.5;
+    const mz = (z0 + z1) * 0.5;
+    lot.addBox(mats.concrete, 0.16, 0.22, len, mx, surfaceY + 0.11, mz, 0, ang, 0);
+    lot.addBox(mats.silverMetal, 0.04, 0.04, len, mx, surfaceY + 0.88, mz, 0, ang, 0);
+    lot.addBox(mats.silverMetal, 0.03, 0.03, len, mx, surfaceY + 0.54, mz, 0, ang, 0);
+    const posts = Math.max(2, Math.round(len / 2.2));
+    for (let i = 0; i <= posts; i++) {
+      const t = i / posts;
+      lot.addProto(mats.silverMetal, PROTO_CYL6, x0 + dx * t, surfaceY + 0.52, z0 + dz * t, 0.025, 0.82, 0.025);
+    }
+  };
+  addPipeFence(-pw * 0.5 + 0.1, backZ + 0.1, pw * 0.5 - 0.1, backZ + 0.1);
+  addPipeFence(-pw * 0.5 + 0.1, backZ + 0.1, -pw * 0.5 + 0.1, frontZ - 0.8);
+  addPipeFence(pw * 0.5 - 0.1, backZ + 0.1, pw * 0.5 - 0.1, frontZ - 0.8);
+
+  // White stall lines + concrete wheel-stops + parked Kei-cars facing street (`+Z`)
+  const stallW = 2.65;
+  const usableW = pw - 1.8;
+  const stalls = Math.max(3, Math.min(5, Math.floor(usableW / stallW)));
+  const rowW = stalls * stallW;
+  const startX = -rowW * 0.5;
+  const stallDepth = Math.min(4.75, pd - 2.6);
+  const stallCenterZ = backZ + 0.55 + stallDepth * 0.5;
+
+  for (let s = 0; s <= stalls; s++) {
+    const lx = startX + s * stallW;
+    lot.addBox(mats.roadPaint, 0.10, 0.016, stallDepth, lx, surfaceY + 0.008, stallCenterZ);
+    if (s < stalls) {
+      const cx = lx + stallW * 0.5;
+      // Twin precast concrete wheel stops (`車止めブロック`)
+      lot.addBox(mats.concrete, 0.56, 0.11, 0.16, cx - 0.55, surfaceY + 0.055, backZ + 1.15);
+      lot.addBox(mats.concrete, 0.56, 0.11, 0.16, cx + 0.55, surfaceY + 0.055, backZ + 1.15);
+      // Reflective yellow tape dot on wheel stops
+      lot.addBox(mats.tactileYellow, 0.16, 0.04, 0.17, cx - 0.55, surfaceY + 0.07, backZ + 1.15);
+      lot.addBox(mats.tactileYellow, 0.16, 0.04, 0.17, cx + 0.55, surfaceY + 0.07, backZ + 1.15);
+
+      // Park a Kei-car or Kei-van in ~62% of stalls
+      if (rnd() < 0.64) {
+        const carSub = lot.subContext(cx, stallCenterZ + 0.12, (rnd() - 0.5) * 0.04, surfaceY);
+        const bodyMat = mats.carPalette[Math.floor(rnd() * mats.carPalette.length)];
+        addKeiCar(carSub, mats, 0, 0, 0, bodyMat, rnd() < 0.35, true, false);
+      }
+    }
+  }
+
+  // Street-front `P 月極駐車場` management signboard on twin steel posts + corner vending machine
+  const signX = -pw * 0.5 + 1.25;
+  lot.addProto(mats.silverMetal, PROTO_CYL8, signX - 0.62, surfaceY + 1.05, frontZ - 0.45, 0.032, 2.10, 0.032);
+  lot.addProto(mats.silverMetal, PROTO_CYL8, signX + 0.62, surfaceY + 1.05, frontZ - 0.45, 0.032, 2.10, 0.032);
+  if (mats.parkingSignFace) {
+    lot.add(mats.parkingSignFace, signBox(1.48, 0.92, 0.06, 0.03, 0.03), signX, surfaceY + 1.62, frontZ - 0.45);
+  }
+  if (pw >= 12.0) {
+    addDetailedVendingCluster(lot, mats, {
+      x: pw * 0.5 - 0.95,
+      y: surfaceY,
+      z: frontZ - 0.72,
+      yaw: -Math.PI * 0.5,
+      count: 1,
+      withBin: true,
+      seed: signSeed + 9,
+    });
+  }
+}
+
+/**
+ * Iconic Japanese splayed-leg steel lattice communication & observation tower (`電波塔・鉄塔`, ~42–48 m tall):
+ * Alternating aviation red & white/silver steel X-braced lattice tiers, octagonal microwave/observation deck,
+ * parabolic relay dishes, upper mast spire, and glowing red aviation obstruction beacons.
+ */
+export function buildHilltopRadioTower(mats, x, z, baseY = 0, height = 46.0, yaw = 0) {
+  const lot = new LotContext(x, z, yaw, baseY);
+  const redSteel = mats.kaniRed ?? mats.accentRed;
+  const whiteSteel = mats.vendWhite ?? mats.silverMetal;
+  const beaconMat = mats.towerBeacon ?? mats.carTaillampOn ?? mats.accentRed;
+
+  // Concrete foundation pad + 4 corner anchor piers + perimeter security fence
+  const baseHalf = height * 0.135;
+  lot.addBox(mats.concrete, baseHalf * 2.45, 0.45, baseHalf * 2.45, 0, 0.12, 0);
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      lot.addBox(mats.concrete, 1.35, 1.45, 1.35, sx * baseHalf, 0.52, sz * baseHalf);
+    }
+  }
+  // Equipment shelter hut under tower base
+  lot.addBox(mats.acUnit, 3.2, 2.4, 2.6, 0, 1.42, 0);
+  lot.addBox(mats.darkMetal, 3.4, 0.14, 2.8, 0, 2.68, 0);
+
+  // 6 tapered 4-leg X-braced lattice tiers from y = 0.8 m up to deckY (~72% of height)
+  const tiers = 6;
+  const deckY = height * 0.70;
+  const topHalf = height * 0.036;
+  const halfAt = (t) => {
+    // Classic Eiffel / Tokyo / Tsutenkaku concave parabolic taper!
+    const curve = Math.pow(1 - t, 1.38);
+    return topHalf + (baseHalf - topHalf) * curve;
+  };
+
+  for (let i = 0; i < tiers; i++) {
+    const t0 = i / tiers;
+    const t1 = (i + 1) / tiers;
+    const y0 = 0.85 + (deckY - 0.85) * t0;
+    const y1 = 0.85 + (deckY - 0.85) * t1;
+    const h0 = halfAt(t0);
+    const h1 = halfAt(t1);
+    const tierMat = i % 2 === 0 ? redSteel : whiteSteel;
+    const legR = 0.15 - i * 0.012;
+    const braceR = 0.055 - i * 0.004;
+
+    // 4 battered corner angle-iron legs
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        lot.addStrut(tierMat, [sx * h0, y0, sz * h0], [sx * h1, y1, sz * h1], legR);
+      }
+    }
+    // Horizontal ring girders + X-bracing on all 4 faces
+    for (const face of [0, 1, 2, 3]) {
+      const cA0 = face === 0 ? [-h0, y0, h0] : face === 1 ? [h0, y0, h0] : face === 2 ? [h0, y0, -h0] : [-h0, y0, -h0];
+      const cB0 = face === 0 ? [h0, y0, h0] : face === 1 ? [h0, y0, -h0] : face === 2 ? [-h0, y0, -h0] : [-h0, y0, h0];
+      const cA1 = face === 0 ? [-h1, y1, h1] : face === 1 ? [h1, y1, h1] : face === 2 ? [h1, y1, -h1] : [-h1, y1, -h1];
+      const cB1 = face === 0 ? [h1, y1, h1] : face === 1 ? [h1, y1, -h1] : face === 2 ? [-h1, y1, -h1] : [-h1, y1, h1];
+      lot.addStrut(tierMat, cA1, cB1, braceR * 1.15);
+      lot.addStrut(tierMat, cA0, cB1, braceR);
+      lot.addStrut(tierMat, cB0, cA1, braceR);
+    }
+  }
+
+  // Mid-upper microwave & observation deck (`展望・中継デッキ`) + parabolic microwave drums
+  const deckW = topHalf * 2.95;
+  lot.addBox(whiteSteel, deckW, 0.38, deckW, 0, deckY + 0.18, 0);
+  lot.addBox(mats.darkMetal, deckW * 0.86, 2.05, deckW * 0.86, 0, deckY + 1.38, 0);
+  lot.addBox(mats.shopGlass, deckW * 0.90, 1.15, deckW * 0.90, 0, deckY + 1.48, 0);
+  lot.addBox(redSteel, deckW * 1.04, 0.34, deckW * 1.04, 0, deckY + 2.55, 0);
+  // Guardrail + 4 white microwave relay drum dishes on deck corners
+  for (const [dx, dz, ry] of [[0, deckW * 0.56, 0], [deckW * 0.56, 0, Math.PI * 0.5], [0, -deckW * 0.56, Math.PI], [-deckW * 0.56, 0, -Math.PI * 0.5]]) {
+    lot.addProto(mats.acUnit, PROTO_CYL12, dx, deckY + 3.12, dz, 0.62, 0.28, 0.62, Math.PI * 0.5, ry, 0);
+  }
+  // Corner red aviation warning lights on deck
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      lot.addProto(beaconMat, PROTO_BULB_CORE, sx * deckW * 0.50, deckY + 2.86, sz * deckW * 0.50, 0.14, 0.14, 0.14);
+    }
+  }
+
+  // Upper red/white striped antenna spire mast (`アンテナ支柱`) + top aviation beacon
+  const mastBaseY = deckY + 2.72;
+  const mastH = height - mastBaseY;
+  const mastBands = 5;
+  for (let b = 0; b < mastBands; b++) {
+    const by0 = mastBaseY + (mastH * b) / mastBands;
+    const bh = mastH / mastBands;
+    const r = 0.34 * (1 - (b / mastBands) * 0.62);
+    lot.addProto(b % 2 === 0 ? redSteel : whiteSteel, PROTO_CYL12, 0, by0 + bh * 0.5, 0, r, bh, r);
+  }
+  lot.addProto(beaconMat, PROTO_SPHERE, 0, height + 0.22, 0, 0.20, 0.20, 0.20);
 }

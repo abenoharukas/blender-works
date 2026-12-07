@@ -52,6 +52,19 @@ import {
   createOhshoLanternStackSet,
   createFestivalLanternSet,
   createKeiLicensePlateTexture,
+  createRoadTomareTexture,
+  createTrafficStopSignTexture,
+  createParkingLotSignTexture,
+  createPostboxFrontTexture,
+  createBusStopDiscTexture,
+  createBusTimetableTexture,
+  createNoticeboardPosterTexture,
+  createVendingDisplayTextureSet,
+  createStandSignTextureSet,
+  createSideDitchSlabPBR,
+  createManholeCoverPBR,
+  createStationClockTextureSet,
+  createElectricMeterTexture,
 } from './japanese-textures.js';
 import {
   box,
@@ -73,6 +86,16 @@ import {
   addUtilityPole,
   addShotengaiLamp,
   addShotengaiArch,
+  addDetailedVendingCluster,
+  addJapanesePostbox,
+  addJapaneseBusStop,
+  addCommunityNoticeboard,
+  addTrafficStopSign,
+  addConvexCurveMirror,
+  addPedestrianGuardrail,
+  buildJapaneseMansion,
+  buildMonthlyParkingLot,
+  buildHilltopRadioTower,
 } from './japanese-buildings.js';
 import { applyInteriorMapping } from './interior-mapping.js';
 import { buildPcgLayers } from './pcg-layers.js';
@@ -915,6 +938,129 @@ function createMaterialLibrary() {
     metalness: 0.12,
   });
 
+  // Shitamachi civic furniture, road markings, gutters, manholes, vending displays & tower materials
+  const roadTomare = new Bucket(new THREE.MeshStandardMaterial({
+    name: 'road_tomare',
+    map: createRoadTomareTexture(),
+    alphaTest: 0.35,
+    roughness: 0.82,
+    metalness: 0.02,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  }));
+  const ditchSlab = stdPbr('ditch_slab', createSideDitchSlabPBR(), { roughness: 0.88, metalness: 0.03 });
+  const manholeCover = stdPbr('manhole_cover', createManholeCoverPBR(), { roughness: 0.54, metalness: 0.58 });
+  const stopSignFace = std('stop_sign_face', {
+    map: createTrafficStopSignTexture(),
+    roughness: 0.32,
+    metalness: 0.12,
+  });
+  const parkingSignFace = std('parking_sign_face', {
+    map: createParkingLotSignTexture(),
+    roughness: 0.36,
+    metalness: 0.10,
+  });
+  const postboxFront = std('postbox_front', {
+    map: createPostboxFrontTexture(),
+    roughness: 0.28,
+    metalness: 0.16,
+  });
+  const busStopDisc = std('bus_stop_disc', {
+    map: createBusStopDiscTexture(),
+    roughness: 0.32,
+    metalness: 0.14,
+  });
+  const busTimetable = std('bus_timetable', {
+    map: createBusTimetableTexture(),
+    roughness: 0.38,
+    metalness: 0.08,
+  });
+  const noticePoster = std('notice_poster', {
+    map: createNoticeboardPosterTexture(),
+    roughness: 0.72,
+    metalness: 0.02,
+  });
+  const electricMeter = std('electric_meter', {
+    map: createElectricMeterTexture(),
+    roughness: 0.42,
+    metalness: 0.18,
+  });
+
+  const vendSetRed = createVendingDisplayTextureSet({ theme: 'red', seed: 1 });
+  const vendSetBlue = createVendingDisplayTextureSet({ theme: 'blue', seed: 2 });
+  const vendSetWhite = createVendingDisplayTextureSet({ theme: 'white', seed: 3 });
+  const vendDispRed = std('vend_display_red', {
+    map: vendSetRed.map,
+    emissive: 0xffffff,
+    emissiveMap: vendSetRed.emissiveMap,
+    emissiveIntensity: 0.55,
+    roughness: 0.24,
+  });
+  const vendDispBlue = std('vend_display_blue', {
+    map: vendSetBlue.map,
+    emissive: 0xffffff,
+    emissiveMap: vendSetBlue.emissiveMap,
+    emissiveIntensity: 0.55,
+    roughness: 0.24,
+  });
+  const vendDispWhite = std('vend_display_white', {
+    map: vendSetWhite.map,
+    emissive: 0xffffff,
+    emissiveMap: vendSetWhite.emissiveMap,
+    emissiveIntensity: 0.55,
+    roughness: 0.24,
+  });
+  const vendDisplays = { red: vendDispRed, blue: vendDispBlue, white: vendDispWhite };
+  const vendDisplaysList = [vendDispRed, vendDispBlue, vendDispWhite];
+
+  const standSigns = [0, 1, 2, 3].map((i) => {
+    const set = createStandSignTextureSet(i);
+    return std(`stand_sign_${i}`, {
+      map: set.map,
+      emissive: 0xffffff,
+      emissiveMap: set.emissiveMap,
+      emissiveIntensity: 0.50,
+      roughness: 0.30,
+    });
+  });
+
+  const clockSet = createStationClockTextureSet();
+  const stationClock = std('station_clock', {
+    map: clockSet.map,
+    emissive: 0xffffff,
+    emissiveMap: clockSet.emissiveMap,
+    emissiveIntensity: 0.45,
+    roughness: 0.26,
+  });
+  const towerBeacon = std('tower_beacon', {
+    color: 0xff2b2b,
+    emissive: 0xff1e1e,
+    emissiveIntensity: 0.85,
+    roughness: 0.22,
+  });
+  const safetyOrange = std('safety_orange', {
+    color: 0xea580c,
+    roughness: 0.28,
+    metalness: 0.14,
+  });
+  const mirrorChrome = std('mirror_chrome', {
+    color: 0xeef2f6,
+    roughness: 0.06,
+    metalness: 0.94,
+  });
+  const benchBlue = std('bench_blue', {
+    color: 0x1e64b4,
+    roughness: 0.44,
+    metalness: 0.08,
+  });
+  const futonFabrics = [
+    std('futon_crimson', { color: 0xb83238, roughness: 0.88 }),
+    std('futon_indigo', { color: 0x284b7a, roughness: 0.88 }),
+    std('futon_ochre', { color: 0xc98a2c, roughness: 0.88 }),
+    std('futon_sage', { color: 0x3b7a57, roughness: 0.88 }),
+  ];
+
   const promenadePaver = stdPbr('promenade_paver', createPromenadePaverPBR());
   const ivoryStone = stdPbr(
     'ivory_stone',
@@ -1376,6 +1522,25 @@ function createMaterialLibrary() {
     carWhite: carPalette[0],
     carPalette,
     carPlacements: [],
+    roadTomare,
+    ditchSlab,
+    manholeCover,
+    stopSignFace,
+    parkingSignFace,
+    postboxFront,
+    busStopDisc,
+    busTimetable,
+    noticePoster,
+    electricMeter,
+    vendDisplays,
+    vendDisplaysList,
+    standSigns,
+    stationClock,
+    towerBeacon,
+    safetyOrange,
+    mirrorChrome,
+    benchBlue,
+    futonFabrics,
   };
 }
 
@@ -1457,8 +1622,91 @@ function intersectEWWithNS(baseZ, nsXFn, guessX) {
   return x;
 }
 
+const PROTO_MANHOLE_DISC = (() => {
+  const g = new THREE.CylinderGeometry(0.39, 0.39, 0.022, 16);
+  const pos = g.attributes.position;
+  const uv = g.attributes.uv;
+  for (let i = 0; i < pos.count; i++) {
+    if (pos.getY(i) > 0) {
+      uv.setXY(i, pos.getX(i) / 0.78 + 0.5, -pos.getZ(i) / 0.78 + 0.5);
+    } else {
+      uv.setXY(i, 0.02, 0.02);
+    }
+  }
+  uv.needsUpdate = true;
+  return g;
+})();
+
+function addManholeOnCurve(mats, sampleFn, t, offset = 0, yRoad = 0.10, followCrossTerrain = true) {
+  if (!mats.manholeCover) return;
+  const c0 = sampleFn(t - 0.4);
+  const c1 = sampleFn(t + 0.4);
+  const c = sampleFn(t);
+  const nx = c.tz;
+  const nz = -c.tx;
+  const wx = c.x + nx * offset;
+  const wz = c.z + nz * offset;
+  const wy = (followCrossTerrain ? terrainHeightAt(wx, wz) : c.y) + yRoad + 0.004;
+  const slopePitch = -Math.atan2(c1.y - c0.y, Math.hypot(c1.x - c0.x, c1.z - c0.z));
+  const yaw = Math.atan2(c.tx, c.tz);
+  mats.manholeCover.add(PROTO_MANHOLE_DISC.clone(), wx, wy, wz, slopePitch, yaw, 0);
+}
+
 /**
- * Extrudes every zebra crosswalk stripe (and optional approaching left-lane stop line)
+ * Builds a curved/sloped surface decal ribbon where `v=0` is at `tBack` (approaching driver)
+ * and `v=1` is at `tFront` (stop line), with `u=0..1` running left-to-right from the driver's POV.
+ */
+function roadSurfaceDecalGeometry(sampleCenter, tBack, tFront, {
+  offset = 0,
+  width = 1.48,
+  yTop = 0.114,
+  followCrossTerrain = true,
+} = {}) {
+  const steps = 4;
+  const dir = tFront >= tBack ? 1 : -1;
+  const rings = [];
+  for (let i = 0; i <= steps; i++) {
+    const f = i / steps;
+    const t = tBack + (tFront - tBack) * f;
+    const c = sampleCenter(t);
+    const baseNx = c.tz;
+    const baseNz = -c.tx;
+    const cx = c.x + baseNx * offset;
+    const cz = c.z + baseNz * offset;
+    const fx = dir * c.tx;
+    const fz = dir * c.tz;
+    const rx = -fz;
+    const rz = fx;
+    const hw = width * 0.5;
+    const xL = cx - rx * hw;
+    const zL = cz - rz * hw;
+    const xR = cx + rx * hw;
+    const zR = cz + rz * hw;
+    const yL = (followCrossTerrain ? terrainHeightAt(xL, zL) : c.y) + yTop;
+    const yR = (followCrossTerrain ? terrainHeightAt(xR, zR) : c.y) + yTop;
+    rings.push({ xL, yL, zL, xR, yR, zR, v: f });
+  }
+  const pos = [];
+  const uv = [];
+  const idx = [];
+  for (let i = 0; i < steps; i++) {
+    const A = rings[i];
+    const B = rings[i + 1];
+    const base = pos.length / 3;
+    pos.push(A.xL, A.yL, A.zL, A.xR, A.yR, A.zR, B.xR, B.yR, B.zR, B.xL, B.yL, B.zL);
+    uv.push(0, A.v, 1, A.v, 1, B.v, 0, B.v);
+    idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}
+
+/**
+ * Extrudes every zebra crosswalk stripe (and optional approaching left-lane stop line + `止まれ` stencil)
  * directly on the road's 3D curve & slope function `sampleFn` so stripes stay 100% parallel
  * to the sloped/curved pavement without stair-stepping or floating ends.
  */
@@ -1498,6 +1746,17 @@ function addRibbonCrosswalk(mats, sampleFn, centerT, roadWidth, {
       followCrossTerrain,
     });
     if (stopGeo) mats.roadPaint.add(stopGeo);
+    if (mats.roadTomare && laneW >= 2.2) {
+      const tFront = stopT + stopSide * 0.62;
+      const tBack = stopT + stopSide * 3.72;
+      const tomareGeo = roadSurfaceDecalGeometry(sampleFn, tBack, tFront, {
+        offset: laneOffset,
+        width: Math.min(1.52, laneW * 0.62),
+        yTop: yRoad + 0.015,
+        followCrossTerrain,
+      });
+      mats.roadTomare.add(tomareGeo);
+    }
   }
 }
 
@@ -1574,6 +1833,20 @@ function addCurvedNorthSouthAvenue(mats, sampleFn, z0, z1, {
     }
 
     if (withDrainGrates) {
+      if (!promenade && mats.ditchSlab) {
+        for (const [sz0, sz1] of segments) {
+          const ditch = ribbonBoxGeometry(sampleFn, sz0 + 0.6, sz1 - 0.6, stepLen, {
+            offset: s * (roadHalf - 0.16),
+            width: 0.32,
+            yBottom: 0.098,
+            yTop: 0.117,
+            tileW: 0.32,
+            tileL: 1.15,
+            followCrossTerrain: true,
+          });
+          if (ditch) mats.ditchSlab.add(ditch);
+        }
+      }
       for (let gz = z0 + 12; gz < z1 - 12; gz += 15) {
         if (actualCrossZs.some((cz) => Math.abs(gz - cz) < 6.2)) continue;
         const u = s * (roadHalf - 0.16);
@@ -1581,7 +1854,7 @@ function addCurvedNorthSouthAvenue(mats, sampleFn, z0, z1, {
           offset: u,
           width: 0.30,
           yBottom: 0.104,
-          yTop: 0.120,
+          yTop: 0.122,
           tileW: 0.30,
           tileL: 0.86,
           followCrossTerrain: !promenade,
@@ -1589,6 +1862,13 @@ function addCurvedNorthSouthAvenue(mats, sampleFn, z0, z1, {
         if (grateGeo) mats.drainGrate.add(grateGeo);
       }
     }
+  }
+
+  // Cast-iron municipal manhole covers (`マンホール蓋`) spaced along N-S carriageway
+  for (let mz = z0 + 22; mz < z1 - 18; mz += 36) {
+    if (actualCrossZs.some((cz) => Math.abs(mz - cz) < 7.5)) continue;
+    const off = ((Math.round(mz) % 2 === 0) ? 1 : -1) * (roadHalf * 0.34);
+    addManholeOnCurve(mats, sampleFn, mz, off, promenade ? 0.105 : 0.10, !promenade);
   }
 
   if (!promenade) {
@@ -1662,7 +1942,7 @@ function addEastWestAvenue(mats, baseZ, x0, x1, roadHalf = 4.2, walkW = 1.9, nsA
   }
 }
 
-/** Narrow 4.6 m Japanese local residential street (生活道路) curving organically over terrain contours. */
+/** Narrow 4.6 m Japanese local residential street (生活道路) with precast concrete `U字溝` side ditches, manholes & curb weeds. */
 function addResidentialLaneEW(mats, laneZFn, x0, x1) {
   if (x1 - x0 <= 4) return;
   const sampleEW = (x) => sampleCurveEW(laneZFn, x);
@@ -1677,6 +1957,31 @@ function addResidentialLaneEW(mats, laneZFn, x0, x1) {
       offset: s * 1.85, width: 0.11, yBottom: 0.068, yTop: 0.082, followCrossTerrain: true,
     });
     if (stripe) mats.roadPaint.add(stripe);
+
+    if (mats.ditchSlab) {
+      const ditch = ribbonBoxGeometry(sampleEW, x0 + 0.8, x1 - 0.8, stepLen, {
+        offset: s * 2.12,
+        width: 0.36,
+        yBottom: -0.12,
+        yTop: 0.076,
+        tileW: 0.36,
+        tileL: 1.16,
+        followCrossTerrain: true,
+      });
+      if (ditch) mats.ditchSlab.add(ditch);
+    }
+  }
+
+  for (let mx = x0 + 16; mx < x1 - 14; mx += 34) {
+    addManholeOnCurve(mats, sampleEW, mx, ((Math.round(mx) % 2 === 0) ? 0.55 : -0.55), 0.07, true);
+    const c = sampleEW(mx + 6.5);
+    if (c.x < x1 - 4) {
+      const side = (Math.round(mx) % 3 === 0) ? 1 : -1;
+      const wx = c.x + c.tz * side * 2.30;
+      const wz = c.z - c.tx * side * 2.30;
+      const wy = terrainHeightAt(wx, wz) + 0.08;
+      mats.foliageShrub.add(box(0.28, 0.16, 0.22), wx, wy + 0.06, wz, 0, c.yaw + 0.3, 0);
+    }
   }
 }
 
@@ -2209,10 +2514,65 @@ function placePocketGreenSpace(mats, rnd, cx, cz, yaw, lotW, lotD, laneZ, lampSp
   }
 }
 
+function buildTerracedResidentialLot(mats, cx, cz, yaw, lotW, lotD, laneZ) {
+  let baseY = terrainHeightAt(cx, cz) + 0.04;
+  let retainDepth = 0;
+  let walkYL = null;
+  let walkYR = null;
+  if (cz > HILL.toeZ) {
+    const hw = (lotW - 0.18) * 0.5;
+    const hd = lotD * 0.5;
+    const cosL = Math.cos(yaw);
+    const sinL = Math.sin(yaw);
+    const zToe = hd - 0.06 + 0.80;
+    walkYL = terrainHeightAt(cx - hw * cosL + zToe * sinL, cz + hw * sinL + zToe * cosL) + 0.07;
+    walkYR = terrainHeightAt(cx + hw * cosL + zToe * sinL, cz - hw * sinL + zToe * cosL) + 0.07;
+    const yCorners = [
+      terrainHeightAt(cx - hw, cz - hd),
+      terrainHeightAt(cx + hw, cz - hd),
+      terrainHeightAt(cx - hw, cz + hd),
+      terrainHeightAt(cx + hw, cz + hd),
+    ];
+    const minY = Math.min(...yCorners);
+    const maxY = Math.max(...yCorners);
+    baseY = Math.max(walkYL + 0.24, walkYR + 0.24, maxY - 0.22);
+    retainDepth = Math.max(1.35, baseY - minY + 0.95);
+  }
+  const lot = new LotContext(cx, cz, yaw, baseY);
+  if (retainDepth > 0) {
+    addHillsideRetainingBase(lot, mats, {
+      w: lotW,
+      d: lotD,
+      depthDown: retainDepth,
+      style: 'residential',
+      walkYL,
+      walkYR,
+      rampDepth: Math.abs(cz - laneZ) > 1.0 ? 0.80 : 0,
+    });
+  }
+  lot.addBox(mats.lotPad, lotW - 0.22, 0.12, lotD - 0.22, 0, 0.06, 0);
+  return lot;
+}
+
+function placeTerracedMansion(mats, rnd, cx, cz, yaw, lotW, lotD, laneZ, storeys = 6, signSeed = 0) {
+  if (insidePcgExclusionZone(cx, cz, Math.max(lotW, lotD) * 0.5 + 1.5)) return;
+  const lot = buildTerracedResidentialLot(mats, cx, cz, yaw, lotW, lotD, laneZ);
+  buildJapaneseMansion(lot, mats, rnd, { w: lotW - 0.3, d: lotD - 0.3, storeys, signSeed });
+}
+
+function placeTerracedParkingLot(mats, rnd, cx, cz, yaw, lotW, lotD, laneZ, signSeed = 0) {
+  if (insidePcgExclusionZone(cx, cz, Math.max(lotW, lotD) * 0.5 + 1.5)) return;
+  const lot = buildTerracedResidentialLot(mats, cx, cz, yaw, lotW, lotD, laneZ);
+  buildMonthlyParkingLot(lot, mats, rnd, { w: lotW - 0.3, d: lotD - 0.3, signSeed, surfaceY: 0.12 });
+}
+
+let _resSpecialSeed = 1;
+
 /**
  * Subdivides a superblock `[x0..x1] x [z0..z1]` into bold S-curving East-West
- * residential lanes, stepped Japanese *hinadan* detached-house terraces, and
- * neighborhood pocket green spaces (小绿地) filling gaps and green corners.
+ * residential lanes, stepped Japanese *hinadan* detached-house terraces,
+ * 5–7F Japanese mid-rise mansions (`中層マンション`), monthly asphalt parking lots (`月極駐車場`),
+ * and neighborhood pocket green spaces (小绿地) filling gaps and green corners.
  */
 function populateIkkodateBlock(mats, rnd, {
   x0,
@@ -2234,6 +2594,7 @@ function populateIkkodateBlock(mats, rnd, {
   const lotWSpan = resCfg?.lotWidthSpan ?? 3.0;
   const lotWMinSingle = lotWMin === 9.6 ? 9.8 : lotWMin + 0.2;
   const lotWSpanSingle = lotWSpan === 3.0 ? 2.8 : Math.max(0.5, lotWSpan - 0.2);
+  const isInnerShotengaiFrame = Math.abs(x0) < 180 && Math.abs(x1) < 180;
 
   const strips = Math.max(1, Math.round((z1 - z0) / lanePitch));
   const stripDepth = (z1 - z0) / strips;
@@ -2269,6 +2630,16 @@ function populateIkkodateBlock(mats, rnd, {
     if (stripDepth >= 22) {
       if (!insideAnyPlotPlaza((sx0 + sx1) * 0.5, laneZFn((sx0 + sx1) * 0.5), 2)) {
         addResidentialLaneEW(mats, laneZFn, sx0 + 0.5, sx1 - 0.5);
+        // Orange convex traffic mirrors (`カーブミラー`) where local residential lanes meet avenues
+        for (const [endX, dirSign] of [[sx0 + 1.8, 1], [sx1 - 1.8, -1]]) {
+          const mc = sampleCurveEW(laneZFn, endX);
+          const mx = mc.x - mc.tz * 2.35;
+          const mz = mc.z + mc.tx * 2.35;
+          if (Math.hypot(mx, mz - 300) < 380 && !insideAnyPlotPlaza(mx, mz, 5)) {
+            addConvexCurveMirror(mats, mx, mz, terrainHeightAt(mx, mz) + 0.06, (dirSign > 0 ? Math.PI * 0.5 : -Math.PI * 0.5) - mc.angle, 0.38 * dirSign);
+          }
+        }
+
         let lampIdx = 0;
         for (let lx = sx0 + 14; lx < sx1 - 12; lx += 28) {
           const c = sampleCurveEW(laneZFn, lx);
@@ -2299,19 +2670,33 @@ function populateIkkodateBlock(mats, rnd, {
       ];
 
       let innerPoleIdx = 0;
-      for (let px = sx0 + 12; px < sx1 - 10; px += 52) {
+      const lanePoles = [];
+      for (let px = sx0 + 12; px < sx1 - 10; px += 48) {
         const c = sampleCurveEW(laneZFn, px);
         const pz = c.z + 2.25 * c.tx;
         const ppx = c.x - 2.25 * c.tz;
-        if (Math.hypot(ppx, pz - 300) < 320 && !insideAnyPlotPlaza(ppx, pz, 4)) {
-          addUtilityPole(mats, ppx, pz, rnd() < 0.3, 0, 1, innerPoleIdx++, terrainHeightAt(ppx, pz), -c.angle);
+        if (Math.hypot(ppx, pz - 300) < 340 && !insideAnyPlotPlaza(ppx, pz, 4)) {
+          const py = terrainHeightAt(ppx, pz);
+          const pYaw = Math.PI * 0.5 - c.angle;
+          addUtilityPole(mats, ppx, pz, rnd() < 0.32, 0, 1, innerPoleIdx, py, pYaw, innerPoleIdx % 2 === 0);
+          lanePoles.push({ x: ppx, y: py, z: pz, yaw: pYaw });
+          innerPoleIdx++;
+        }
+      }
+      for (let i = 0; i < lanePoles.length - 1; i++) {
+        const A = lanePoles[i];
+        const B = lanePoles[i + 1];
+        const span = Math.hypot(B.x - A.x, B.z - A.z);
+        if (span < 62) {
+          mats.wire.add(wireGeometry([A.x, A.y + 8.95, A.z], [B.x, B.y + 8.95, B.z], span * 0.018, 0.018));
+          mats.wire.add(wireGeometry([A.x, A.y + 6.88, A.z], [B.x, B.y + 6.88, B.z], span * 0.022, 0.016));
         }
       }
 
       for (const row of rowDefs) {
         const offAbs = 2.75 + lotD * 0.5;
         let lx = sx0 + 0.8;
-        let lastWasPark = false;
+        let lastWasSpecial = false;
         while (lx < sx1 - 3.6) {
           const rem = sx1 - 0.8 - lx;
           if (rem < 8.0) {
@@ -2329,20 +2714,36 @@ function populateIkkodateBlock(mats, rnd, {
             }
             break;
           }
-          const lotW = Math.min(lotWMin + rnd() * lotWSpan, rem);
+
+          // Mix 5–7F mid-rise Mansions (`中層マンション`), `月極駐車場`, pocket parks, and terraced Ikkodate
+          const mansionProb = isInnerShotengaiFrame ? 0.16 : 0.08;
+          const wantMansion = !lastWasSpecial && rem >= 16.5 && lotD >= 10.2 && rnd() < mansionProb;
+          const wantParking = !wantMansion && !lastWasSpecial && rem >= 14.2 && lotD >= 9.6 && rnd() < 0.09;
+          const lotW = wantMansion
+            ? Math.min(16.0 + rnd() * 2.8, rem)
+            : wantParking
+              ? Math.min(13.8 + rnd() * 2.2, rem)
+              : Math.min(lotWMin + rnd() * lotWSpan, rem);
+
           const midX = lx + lotW * 0.5;
           const c = sampleCurveEW(laneZFn, midX);
           const cx = c.x - row.sideSign * offAbs * c.tz;
           const cz = c.z + row.sideSign * offAbs * c.tx;
           const [rx0, rx1] = clampResidentialSpanAtZ(searchX0, searchX1, cz, nsAvenueXs);
-          if (cx - lotW * 0.5 >= rx0 + 0.4 && cx + lotW * 0.5 <= rx1 - 0.4 && !insideAnyPlotPlaza(cx, cz, 5)) {
-            const makePark = !lastWasPark && rnd() < parkProbDouble;
-            if (makePark) {
+          if (cx - lotW * 0.5 >= rx0 + 0.4 && cx + lotW * 0.5 <= rx1 - 0.4 && !insideAnyPlotPlaza(cx, cz, wantMansion ? 12 : 5)) {
+            if (wantMansion) {
+              const storeys = 5 + Math.floor(rnd() * 3);
+              placeTerracedMansion(mats, rnd, cx, cz, row.baseYaw - c.angle, lotW, lotD, c.z, storeys, _resSpecialSeed++);
+              lastWasSpecial = true;
+            } else if (wantParking) {
+              placeTerracedParkingLot(mats, rnd, cx, cz, row.baseYaw - c.angle, lotW, lotD, c.z, _resSpecialSeed++);
+              lastWasSpecial = true;
+            } else if (!lastWasSpecial && rnd() < parkProbDouble) {
               placePocketGreenSpace(mats, rnd, cx, cz, row.baseYaw - c.angle, lotW, lotD, c.z, lampSpots);
-              lastWasPark = true;
+              lastWasSpecial = true;
             } else {
               placeTerracedIkkodate(mats, rnd, cx, cz, row.baseYaw - c.angle, lotW, lotD, c.z);
-              lastWasPark = false;
+              lastWasSpecial = false;
             }
           } else {
             // Leftover triangle next to curving N-S avenue -> pocket green wedge!
@@ -2569,13 +2970,15 @@ export function buildStreet(scene, { carMode = 'instanced', spec = null } = {}) 
     addEastWestAvenue(mats, az, -604, 604, 4.2, 2.05, nsAvenueXs);
   }
 
-  for (const cz of ewCrossZs) {
+  for (let cIdx = 0; cIdx < ewCrossZs.length; cIdx++) {
+    const cz = ewCrossZs[cIdx];
     const sampleCrossEW = (x) => sampleEWAvenueCenter(cz, x);
     const zPromInt = intersectNSWithEW(samplePromenadeCenter, cz);
     for (const dz of [-7.2, 7.2]) {
       addRibbonCrosswalk(mats, samplePromenadeCenter, zPromInt + dz, STREET.road * 2, {
         yRoad: 0.105,
         followCrossTerrain: false,
+        stopSide: dz < 0 ? -1 : 1,
       });
     }
     const cProm = promenadeCenterX(zPromInt);
@@ -2589,6 +2992,38 @@ export function buildStreet(scene, { carMode = 'instanced', spec = null } = {}) 
       followCrossTerrain: true,
       stopSide: 1,
     });
+
+    // Intersection civic furniture around Shotengai corners: `止まれ` signs, curve mirrors, postboxes, guardrails & vending alcoves!
+    const ewAngP = ewAvenueAngle(cz, cProm);
+    for (const dirX of [-1, 1]) {
+      const sxStop = cProm + dirX * 11.2;
+      const szStop = ewAvenueZ(cz, sxStop) + dirX * 4.55;
+      addTrafficStopSign(mats, sxStop, szStop, terrainHeightAt(sxStop, szStop) + 0.14, (dirX > 0 ? Math.PI * 0.5 : -Math.PI * 0.5) - ewAngP);
+
+      const gx0 = cProm + dirX * 12.6;
+      const gx1 = cProm + dirX * 19.8;
+      for (const sideZ of [-1, 1]) {
+        const gz0 = ewAvenueZ(cz, gx0) + sideZ * 4.45;
+        const gz1 = ewAvenueZ(cz, gx1) + sideZ * 4.45;
+        addPedestrianGuardrail(mats, gx0, gz0, gx1, gz1, terrainHeightAt(gx0, gz0) + 0.16, terrainHeightAt(gx1, gz1) + 0.16);
+      }
+    }
+
+    const postSide = cIdx % 2 === 0 ? -1 : 1;
+    const pxPost = cProm + postSide * (STREET.road + 1.85);
+    const pzPost = zPromInt + 10.6;
+    if (pzPost < STREET.to - 4 && !nearPromenadeOverpass(pzPost, 5.0)) {
+      addJapanesePostbox(mats, pxPost, pzPost, terrainHeightAt(cProm, pzPost) + 0.20, promenadeYaw(pzPost) - postSide * Math.PI * 0.5);
+    }
+    const bxBoard = cProm - postSide * 13.8;
+    const bzBoard = ewAvenueZ(cz, bxBoard) - 5.65;
+    addCommunityNoticeboard(mats, bxBoard, bzBoard, terrainHeightAt(bxBoard, bzBoard) + 0.16, -ewAvenueAngle(cz, bxBoard));
+    if (cIdx % 2 === 1) {
+      const vx = cProm + postSide * 14.6;
+      const vz = ewAvenueZ(cz, vx) + 5.75;
+      const vLot = new LotContext(vx, vz, Math.PI - ewAvenueAngle(cz, vx), terrainHeightAt(vx, vz) + 0.16);
+      addDetailedVendingCluster(vLot, mats, { x: 0, y: 0, z: 0, yaw: 0, count: 2, withBin: true, seed: cIdx * 5 + 3 });
+    }
 
     for (const cxBase of [-182, 182].filter((ax) => nsAvenueXs.includes(ax))) {
       const sampleSec = (z) => sampleSecondaryAvenueCenter(cxBase, z);
@@ -2611,6 +3046,23 @@ export function buildStreet(scene, { carMode = 'instanced', spec = null } = {}) 
         followCrossTerrain: true,
         stopSide: 1,
       });
+      const ewAngS = ewAvenueAngle(cz, secX);
+      const mx = secX + 5.6;
+      const mz = ewAvenueZ(cz, mx) - 5.4;
+      addConvexCurveMirror(mats, mx, mz, terrainHeightAt(mx, mz) + 0.16, Math.PI * 0.75 - ewAngS, 0.25);
+      const sxS = secX - 10.6;
+      const szS = ewAvenueZ(cz, sxS) - 4.45;
+      addTrafficStopSign(mats, sxS, szS, terrainHeightAt(sxS, szS) + 0.15, -Math.PI * 0.5 - ewAngS);
+    }
+  }
+
+  // Municipal neighborhood bus stops (`すずらん市営バス停` with blue slat bench & round sign) along Shotengai
+  for (const [bz, side] of [[196, -1], [386, 1]]) {
+    if (bz > STREET.from + 14 && bz < STREET.to - 14 && !nearPromenadeOverpass(bz, 8.0)) {
+      const cB = samplePromenadeCenter(bz);
+      const bx = cB.x + side * (STREET.road + 1.55) * cB.tz;
+      const bzz = cB.z - side * (STREET.road + 1.55) * cB.tx;
+      addJapaneseBusStop(mats, bx, bzz, cB.y + 0.20, cB.yaw - side * Math.PI * 0.5, lampSpots);
     }
   }
 
@@ -2954,72 +3406,108 @@ export function buildStreet(scene, { carMode = 'instanced', spec = null } = {}) 
     }
   }
 
-  // Secondary hillside commercial avenue (baseX = 182): concrete utility poles, sloped catenary wires & vending corners
-  const secAvenueX = 182;
-  if (commCfg.utilityPoles && nsAvenueXs.includes(secAvenueX)) {
-    const rightOff = 4.4 + 1.45;
-    const leftOff = -(4.4 + 1.45);
-    const rightPoles = [];
-    const leftPoles = [];
+  // Secondary hillside commercial avenues (baseX = ±182): concrete utility poles, pole streetlamps, catenary + service drop wires (`引込線`), bus stops & 3D vending corners
+  const polePin = (pole, localX, localY, localZ = 0.18) => {
+    const cos = Math.cos(pole.yaw);
+    const sin = Math.sin(pole.yaw);
+    return [
+      pole.x + localX * cos + localZ * sin,
+      pole.y + localY,
+      pole.z - localX * sin + localZ * cos,
+    ];
+  };
 
-    for (let z = STREET.from + 18; z < STREET.to - 12; z += 44) {
-      const snappedZ = ewCrossZs.some((cz) => Math.abs(z - cz) < 8) ? z + 10 : z;
-      const c = sampleSecondaryAvenueCenter(secAvenueX, snappedZ);
-      const px = c.x + rightOff;
-      const py = terrainHeightAt(px, snappedZ) + 0.16;
-      rightPoles.push({ x: px, y: py, z: snappedZ, yaw: c.yaw });
-      addUtilityPole(mats, px, snappedZ, rightPoles.length % 2 === 1, rightPoles.length === 6 ? 1 : 0, 1, rightPoles.length - 1, py, c.yaw);
-    }
-    for (let z = STREET.from + 36; z < STREET.to - 12; z += 66) {
-      const snappedZ = ewCrossZs.some((cz) => Math.abs(z - cz) < 8) ? z - 10 : z;
-      const c = sampleSecondaryAvenueCenter(secAvenueX, snappedZ);
-      const px = c.x + leftOff;
-      const py = terrainHeightAt(px, snappedZ) + 0.16;
-      leftPoles.push({ x: px, y: py, z: snappedZ, yaw: c.yaw });
-      addUtilityPole(mats, px, snappedZ, leftPoles.length % 2 === 0, 0, -1, leftPoles.length + 1, py, c.yaw);
-    }
+  for (const secAvenueX of [-182, 182]) {
+    if (commCfg.utilityPoles && nsAvenueXs.includes(secAvenueX)) {
+      const rightOff = 4.4 + 1.45;
+      const leftOff = -(4.4 + 1.45);
+      const rightPoles = [];
+      const leftPoles = [];
 
-    const polePin = (pole, localX, localY, localZ = 0.18) => {
-      const cos = Math.cos(pole.yaw);
-      const sin = Math.sin(pole.yaw);
-      return [
-        pole.x + localX * cos + localZ * sin,
-        pole.y + localY,
-        pole.z - localX * sin + localZ * cos,
-      ];
-    };
-    for (let i = 0; i < rightPoles.length - 1; i++) {
-      const A = rightPoles[i];
-      const B = rightPoles[i + 1];
-      const span = Math.hypot(B.x - A.x, B.z - A.z);
-      for (const [dx, y, sagScale] of [[-0.75, 9.04, 0.016], [0, 9.04, 0.016], [0.75, 9.04, 0.016], [-0.52, 8.24, 0.02], [0.35, 6.94, 0.024]]) {
-        mats.wire.add(wireGeometry(polePin(A, dx, y), polePin(B, dx, y), span * sagScale, 0.022));
+      for (let z = STREET.from + 18; z < STREET.to - 12; z += 44) {
+        const snappedZ = ewCrossZs.some((cz) => Math.abs(z - cz) < 8) ? z + 10 : z;
+        const c = sampleSecondaryAvenueCenter(secAvenueX, snappedZ);
+        const px = c.x + rightOff;
+        const py = terrainHeightAt(px, snappedZ) + 0.16;
+        const idxP = rightPoles.length;
+        rightPoles.push({ x: px, y: py, z: snappedZ, yaw: c.yaw });
+        addUtilityPole(mats, px, snappedZ, idxP % 2 === 1, idxP === 5 ? 1 : 0, 1, idxP + (secAvenueX < 0 ? 4 : 0), py, c.yaw, idxP % 2 === 0);
+        if (idxP % 2 === 0) {
+          const eaveX = px + 4.8;
+          const eaveZ = snappedZ + 2.6;
+          const eaveY = terrainHeightAt(eaveX, eaveZ) + 5.65;
+          mats.wire.add(wireGeometry(polePin(rightPoles[idxP], 0.35, 6.92), [eaveX, eaveY, eaveZ], 0.18, 0.014));
+        }
+      }
+      for (let z = STREET.from + 36; z < STREET.to - 12; z += 66) {
+        const snappedZ = ewCrossZs.some((cz) => Math.abs(z - cz) < 8) ? z - 10 : z;
+        const c = sampleSecondaryAvenueCenter(secAvenueX, snappedZ);
+        const px = c.x + leftOff;
+        const py = terrainHeightAt(px, snappedZ) + 0.16;
+        const idxL = leftPoles.length;
+        leftPoles.push({ x: px, y: py, z: snappedZ, yaw: c.yaw });
+        addUtilityPole(mats, px, snappedZ, idxL % 2 === 0, 0, -1, idxL + 2 + (secAvenueX < 0 ? 3 : 0), py, c.yaw, idxL % 2 === 1);
+        if (idxL % 2 === 0) {
+          const eaveX = px - 4.8;
+          const eaveZ = snappedZ - 2.4;
+          const eaveY = terrainHeightAt(eaveX, eaveZ) + 5.55;
+          mats.wire.add(wireGeometry(polePin(leftPoles[idxL], -0.35, 6.92), [eaveX, eaveY, eaveZ], 0.18, 0.014));
+        }
+      }
+
+      for (let i = 0; i < rightPoles.length - 1; i++) {
+        const A = rightPoles[i];
+        const B = rightPoles[i + 1];
+        const span = Math.hypot(B.x - A.x, B.z - A.z);
+        for (const [dx, y, sagScale] of [[-0.75, 9.04, 0.016], [0, 9.04, 0.016], [0.75, 9.04, 0.016], [-0.52, 8.24, 0.02], [0.35, 6.94, 0.024]]) {
+          mats.wire.add(wireGeometry(polePin(A, dx, y), polePin(B, dx, y), span * sagScale, 0.022));
+        }
+      }
+      for (let i = 0; i < leftPoles.length - 1; i++) {
+        const A = leftPoles[i];
+        const B = leftPoles[i + 1];
+        const span = Math.hypot(B.x - A.x, B.z - A.z);
+        for (const [dx, y] of [[-0.75, 9.04], [0.75, 9.04], [0.35, 6.94]]) {
+          mats.wire.add(wireGeometry(polePin(A, dx, y), polePin(B, dx, y), span * 0.019, 0.02));
+        }
       }
     }
-    for (let i = 0; i < leftPoles.length - 1; i++) {
-      const A = leftPoles[i];
-      const B = leftPoles[i + 1];
-      const span = Math.hypot(B.x - A.x, B.z - A.z);
-      for (const [dx, y] of [[-0.75, 9.04], [0.75, 9.04], [0.35, 6.94]]) {
-        mats.wire.add(wireGeometry(polePin(A, dx, y), polePin(B, dx, y), span * 0.019, 0.02));
+
+    if (commCfg.vendingCorners && nsAvenueXs.includes(secAvenueX)) {
+      for (const [side, z] of [[-1, 376], [1, 344], [-1, 276], [1, 194]]) {
+        if (z < STREET.from + 12 || z > STREET.to - 12) continue;
+        const c = sampleSecondaryAvenueCenter(secAvenueX, z);
+        const vx = c.x + side * (4.4 + 1.58);
+        const vy = terrainHeightAt(vx, z) + 0.18;
+        const vLot = new LotContext(vx, z, c.yaw - side * Math.PI * 0.5, vy);
+        vLot.addBox(mats.concrete, 2.75, 0.46, 0.88, 0.25, -0.22, 0);
+        addDetailedVendingCluster(vLot, mats, {
+          x: 0,
+          y: 0,
+          z: 0,
+          yaw: 0,
+          count: 2,
+          withBin: true,
+          seed: Math.round(Math.abs(secAvenueX) + z),
+        });
+      }
+      const busZ = secAvenueX < 0 ? 286 : 264;
+      if (busZ > STREET.from + 14 && busZ < STREET.to - 14) {
+        const cBus = sampleSecondaryAvenueCenter(secAvenueX, busZ);
+        const bSide = secAvenueX < 0 ? -1 : 1;
+        const bx = cBus.x + bSide * (4.4 + 1.45);
+        addJapaneseBusStop(mats, bx, busZ, terrainHeightAt(bx, busZ) + 0.16, cBus.yaw - bSide * Math.PI * 0.5, lampSpots);
       }
     }
   }
 
-  // Street-side Vending Machine Corners along secondary hillside commercial street
-  if (commCfg.vendingCorners && nsAvenueXs.includes(secAvenueX)) {
-    for (const [side, z] of [[-1, 376], [1, 344], [-1, 276], [1, 194]]) {
-      if (z < STREET.from + 12 || z > STREET.to - 12) continue;
-      const c = sampleSecondaryAvenueCenter(secAvenueX, z);
-      const vx = c.x + side * (4.4 + 1.55);
-      const vy = terrainHeightAt(vx, z) + 0.18;
-      const vLot = new LotContext(vx, z, c.yaw, vy);
-      vLot.addBox(mats.vendRed, 0.72, 1.9, 0.96, 0, 0.95, 0);
-      vLot.addBox(mats.vendFace, 0.05, 1.26, 0.82, -side * 0.37, 1.16, 0);
-      vLot.addBox(mats.vendWhite, 0.72, 1.9, 0.96, 0, 0.95, 1.06);
-      vLot.addBox(mats.vendFace, 0.05, 1.26, 0.82, -side * 0.37, 1.16, 1.06);
-      vLot.addBox(mats.vendBlue, 0.45, 0.86, 0.46, 0, 0.43, 1.88);
-      vLot.addBox(mats.concrete, 0.84, 0.45, 2.55, 0, -0.20, 0.70);
+  // Iconic Japanese red-and-white steel lattice communication/observation towers (`電波塔・鉄塔`) framing both uphill & downhill skylines!
+  if (commCfg.enabled) {
+    if (!insidePcgExclusionZone(-114, 614, 14) && !insideAnyPlotPlaza(-114, 614, 14)) {
+      buildHilltopRadioTower(mats, -114, 614, terrainHeightAt(-114, 614), 48.0, 0.28);
+    }
+    if (!insidePcgExclusionZone(-152, 166, 12) && !insideAnyPlotPlaza(-152, 166, 12)) {
+      buildHilltopRadioTower(mats, -152, 166, terrainHeightAt(-152, 166), 42.0, -0.18);
     }
   }
 
@@ -3125,7 +3613,7 @@ export function buildStreet(scene, { carMode = 'instanced', spec = null } = {}) 
 
   for (const key of [
     'road', 'lane', 'asphaltApron', 'sidewalk', 'promenadePaver', 'plaza', 'plazaBorder',
-    'lotPad', 'parkGrass', 'roadPaint', 'tactileYellow', 'drainGrate',
+    'lotPad', 'parkGrass', 'roadPaint', 'roadTomare', 'tactileYellow', 'drainGrate', 'ditchSlab', 'manholeCover',
   ]) {
     buildAll(mats[key], { castShadow: false, receiveShadow: true });
   }
@@ -3136,13 +3624,15 @@ export function buildStreet(scene, { carMode = 'instanced', spec = null } = {}) 
 
   const skipKeys = new Set([
     'road', 'lane', 'asphaltApron', 'sidewalk', 'promenadePaver', 'plaza', 'plazaBorder', 'lotPad', 'parkGrass',
-    'roadPaint', 'tactileYellow', 'drainGrate', 'shopGlass', 'carGlass', 'carClearLens', 'terraceHalo',
+    'roadPaint', 'roadTomare', 'tactileYellow', 'drainGrate', 'ditchSlab', 'manholeCover',
+    'shopGlass', 'carGlass', 'carClearLens', 'terraceHalo',
     'houseLightBlanks', 'houseDarkBlanks', 'shikkuiBlank',
     'commUpperLight', 'windowLitList', 'konbiniLitList',
     'fasciasIzakaya', 'fasciasRamen', 'fasciasKissaten', 'fasciasPharmacy', 'fasciasBookstore',
     'shopRetails', 'norenSets', 'awnings', 'carWhite', 'carPlacements', 'flowers', 'pickFascia',
     'lanternRed', 'lanternWarm', 'lanternAll', 'tramStationSign',
     'kabukiFascia', 'imaiFascia', 'sprinterPoster', 'neonRingPoster', 'cosmePoster', 'kabukiPoster',
+    'vendDisplays',
   ]);
   for (const [key, val] of Object.entries(mats)) {
     if (skipKeys.has(key)) continue;
