@@ -96,6 +96,7 @@ import {
   buildJapaneseMansion,
   buildMonthlyParkingLot,
   buildHilltopRadioTower,
+  classifyPieceTier,
 } from './japanese-buildings.js';
 import { applyInteriorMapping } from './interior-mapping.js';
 import { buildPcgLayers } from './pcg-layers.js';
@@ -113,54 +114,208 @@ function mulberry32(seed) {
   };
 }
 
-// ------------------------------------------------------------------ geometry merging bucket
+// ------------------------------------------------------------------ spatial chunked geometry bucket
 const _matrix = new THREE.Matrix4();
 const _quaternion = new THREE.Quaternion();
 const _euler = new THREE.Euler();
 const _position = new THREE.Vector3();
 const _scale = new THREE.Vector3(1, 1, 1);
 
+export const DEFAULT_WEB_CHUNK_SIZE = 96;
+export const TIER1_MAX_DIST = 220;
+export const TIER2_MAX_DIST = 95;
+let _activeBucketChunkSize = 0;
+let _activeBucketMaxTier = 2;
+
+function normalizeForMerge(geomList) {
+  return geomList.map((geom) => {
+    if (!geom.attributes.normal) geom.computeVertexNormals();
+    if (!geom.attributes.uv) {
+      const count = geom.attributes.position.count;
+      geom.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(count * 2), 2));
+    }
+    if (!geom.index) {
+      const count = geom.attributes.position.count;
+      const idx = count > 65535 ? new Uint32Array(count) : new Uint16Array(count);
+      for (let i = 0; i < count; i++) idx[i] = i;
+      geom.setIndex(new THREE.BufferAttribute(idx, 1));
+    }
+    return geom;
+  });
+}
+
 class Bucket {
   constructor(material) {
     this.material = material;
+    this.chunkSize = _activeBucketChunkSize;
+    this.maxTier = _activeBucketMaxTier;
     this.geometries = [];
+    this.wideTiers = [[], [], []];
+    this.chunks = new Map();
   }
-  add(geometry, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) {
+
+  pushWorld(geometry, wx, wz, tier = null) {
+    if (!geometry) return this;
+    let resolvedTier = tier;
+    let cx = wx;
+    let cz = wz;
+    let isWide = false;
+
+    if (cx === undefined || cz === undefined || resolvedTier === null || resolvedTier === undefined) {
+      const pos = geometry.attributes?.position;
+      if (pos && pos.count > 0) {
+        let minX = Infinity;
+        let maxX = -Infinity;
+        let minY = Infinity;
+        let maxY = -Infinity;
+        let minZ = Infinity;
+        let maxZ = -Infinity;
+        const step = pos.count > 96 ? Math.max(1, Math.floor(pos.count / 48)) : 1;
+        for (let i = 0; i < pos.count; i += step) {
+          const px = pos.getX(i);
+          const py = pos.getY(i);
+          const pz = pos.getZ(i);
+          if (px < minX) minX = px;
+          if (px > maxX) maxX = px;
+          if (py < minY) minY = py;
+          if (py > maxY) maxY = py;
+          if (pz < minZ) minZ = pz;
+          if (pz > maxZ) maxZ = pz;
+        }
+        const dx = maxX - minX;
+        const dy = maxY - minY;
+        const dz = maxZ - minZ;
+        if (resolvedTier === null || resolvedTier === undefined) {
+          resolvedTier = classifyPieceTier(this, Math.max(dx, dy, dz), Math.min(dx, dy, dz), null);
+        }
+        if (this.chunkSize > 0 && (dx > this.chunkSize * 1.25 || dz > this.chunkSize * 1.25)) {
+          isWide = true;
+        }
+        if (cx === undefined || cz === undefined) {
+          cx = (minX + maxX) * 0.5;
+          cz = (minZ + maxZ) * 0.5;
+        }
+      } else {
+        resolvedTier = resolvedTier ?? 0;
+        cx = cx ?? 0;
+        cz = cz ?? 0;
+      }
+    }
+
+    const tIdx = Math.max(0, Math.min(2, resolvedTier | 0));
+    if (tIdx > this.maxTier) {
+      geometry.dispose();
+      return this;
+    }
+    if (this.chunkSize <= 0) {
+      this.geometries.push(geometry);
+      return this;
+    }
+    if (isWide) {
+      this.wideTiers[tIdx].push(geometry);
+      return this;
+    }
+    const key = `${Math.floor(cx / this.chunkSize)},${Math.floor(cz / this.chunkSize)}`;
+    let tiers = this.chunks.get(key);
+    if (!tiers) {
+      tiers = [[], [], []];
+      this.chunks.set(key, tiers);
+    }
+    tiers[tIdx].push(geometry);
+    return this;
+  }
+
+  add(geometry, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0, tier = null) {
     _euler.set(rx, ry, rz, 'YXZ');
     _quaternion.setFromEuler(_euler);
     _position.set(x, y, z);
     _matrix.compose(_position, _quaternion, _scale);
     geometry.applyMatrix4(_matrix);
-    this.geometries.push(geometry);
+    this.pushWorld(geometry, undefined, undefined, tier);
     return this;
   }
-  build(parent, { name, castShadow = true, receiveShadow = true } = {}) {
-    if (!this.geometries.length) return null;
-    const normalized = this.geometries.map((geom) => {
-      if (!geom.attributes.normal) geom.computeVertexNormals();
-      if (!geom.attributes.uv) {
-        const count = geom.attributes.position.count;
-        geom.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(count * 2), 2));
-      }
-      if (!geom.index) {
-        const count = geom.attributes.position.count;
-        const idx = count > 65535 ? new Uint32Array(count) : new Uint16Array(count);
-        for (let i = 0; i < count; i++) idx[i] = i;
-        geom.setIndex(new THREE.BufferAttribute(idx, 1));
-      }
-      return geom;
-    });
-    this.geometries.length = 0;
+
+  _buildMeshFromList(geomList, targetParent, meshName, castShadow, receiveShadow, expandBox = null) {
+    if (!geomList || !geomList.length) return null;
+    const normalized = normalizeForMerge(geomList);
+    geomList.length = 0;
     const merged = mergeGeometries(normalized, false);
     normalized.forEach((g) => g.dispose());
     if (!merged) return null;
+    merged.computeBoundingBox();
     merged.computeBoundingSphere();
+    if (expandBox && merged.boundingBox) {
+      expandBox.union(merged.boundingBox);
+    }
     const mesh = new THREE.Mesh(merged, this.material);
-    mesh.name = name ?? this.material.name;
+    mesh.name = meshName;
     mesh.castShadow = castShadow;
     mesh.receiveShadow = receiveShadow;
-    parent.add(mesh);
+    mesh.frustumCulled = true;
+    targetParent.add(mesh);
     return mesh;
+  }
+
+  build(parent, { name, castShadow = true, receiveShadow = true, getChunkTierGroup = null, getWideTierGroup = null } = {}) {
+    const baseName = name ?? this.material.name;
+    if (this.chunkSize <= 0 || typeof getChunkTierGroup !== 'function') {
+      for (let t = 0; t <= 2; t++) {
+        if (this.wideTiers[t].length) {
+          this.geometries.push(...this.wideTiers[t]);
+          this.wideTiers[t].length = 0;
+        }
+      }
+      for (const tiers of this.chunks.values()) {
+        for (let t = 0; t <= 2; t++) {
+          if (tiers[t].length) this.geometries.push(...tiers[t]);
+        }
+      }
+      this.chunks.clear();
+      return this._buildMeshFromList(this.geometries, parent, baseName, castShadow, receiveShadow);
+    }
+
+    // Drain any direct `.geometries.push(...)` stragglers through spatial + tier chunker
+    if (this.geometries.length) {
+      const stragglers = this.geometries.splice(0, this.geometries.length);
+      for (let i = 0; i < stragglers.length; i++) {
+        this.pushWorld(stragglers[i]);
+      }
+    }
+
+    let builtCount = 0;
+    for (let t = 0; t <= 2; t++) {
+      if (this.wideTiers[t].length) {
+        const wideTarget = typeof getWideTierGroup === 'function' ? getWideTierGroup(t) : parent;
+        const m = this._buildMeshFromList(
+          this.wideTiers[t],
+          wideTarget,
+          `${baseName}_wide__t${t}`,
+          castShadow && t <= 1,
+          receiveShadow,
+        );
+        if (m) builtCount += 1;
+      }
+    }
+
+    for (const [chunkKey, tiers] of this.chunks.entries()) {
+      for (let t = 0; t <= 2; t++) {
+        const list = tiers[t];
+        if (!list.length) continue;
+        const tGroup = getChunkTierGroup(chunkKey, t);
+        const chunkBox = tGroup?.parent?.userData?.boundingBox ?? null;
+        const m = this._buildMeshFromList(
+          list,
+          tGroup,
+          `${baseName}_${chunkKey}__t${t}`,
+          castShadow && t <= 1,
+          receiveShadow,
+          chunkBox,
+        );
+        if (m) builtCount += 1;
+      }
+    }
+    this.chunks.clear();
+    return builtCount > 0 ? true : null;
   }
 }
 
@@ -435,7 +590,26 @@ function ribbonBoxGeometry(sampleCenter, t0, t1, stepLen, {
   return g;
 }
 
-function subtractSpans(t0, t1, cuts) {
+// 95.2 m = 28 * 3.4 m, an exact multiple of promenade stone paver repeat so 96 m chunk joints stay seamless
+function subdivideSpans(intervals, maxSpan = 95.2) {
+  if (!maxSpan || maxSpan <= 0) return intervals;
+  const out = [];
+  for (const [a, b] of intervals) {
+    const len = b - a;
+    if (len <= maxSpan * 1.12) {
+      out.push([a, b]);
+    } else {
+      const parts = Math.max(2, Math.ceil(len / maxSpan));
+      const step = len / parts;
+      for (let i = 0; i < parts; i++) {
+        out.push([a + i * step, i === parts - 1 ? b : a + (i + 1) * step]);
+      }
+    }
+  }
+  return out;
+}
+
+function subtractSpans(t0, t1, cuts, maxSpan = 95.2) {
   let intervals = [[t0, t1]];
   for (const [c0, c1] of cuts) {
     const next = [];
@@ -449,7 +623,7 @@ function subtractSpans(t0, t1, cuts) {
     }
     intervals = next;
   }
-  return intervals;
+  return subdivideSpans(intervals, maxSpan);
 }
 
 // ------------------------------------------------------------------ plot clearances
@@ -1771,17 +1945,19 @@ function addCurvedNorthSouthAvenue(mats, sampleFn, z0, z1, {
   if (z1 - z0 <= 2) return;
   const stepLen = promenade ? 3.5 : 5.0;
 
-  // Continuous carriageway ribbon (deep-skirted into sloped terrain)
-  if (promenade && mats.promenadePaver) {
-    const g = ribbonBoxGeometry(sampleFn, z0, z1, stepLen, {
-      offset: 0, width: roadHalf * 2, yBottom: -0.22, yTop: 0.105, tileW: 3.4, tileL: 3.4,
-    });
-    if (g) mats.promenadePaver.add(g);
-  } else {
-    const g = ribbonBoxGeometry(sampleFn, z0, z1, stepLen, {
-      offset: 0, width: roadHalf * 2, yBottom: -0.22, yTop: 0.10, followCrossTerrain: !promenade,
-    });
-    if (g) mats.road.add(g);
+  // Chunk-subdivided carriageway ribbons (deep-skirted into sloped terrain, seamless 119 m joints)
+  for (const [rz0, rz1] of subdivideSpans([[z0, z1]], 95.2)) {
+    if (promenade && mats.promenadePaver) {
+      const g = ribbonBoxGeometry(sampleFn, rz0, rz1, stepLen, {
+        offset: 0, width: roadHalf * 2, yBottom: -0.22, yTop: 0.105, tileW: 3.4, tileL: 3.4,
+      });
+      if (g) mats.promenadePaver.add(g);
+    } else {
+      const g = ribbonBoxGeometry(sampleFn, rz0, rz1, stepLen, {
+        offset: 0, width: roadHalf * 2, yBottom: -0.22, yTop: 0.10, followCrossTerrain: !promenade,
+      });
+      if (g) mats.road.add(g);
+    }
   }
 
   // Split sidewalks, curbs & tactile strips cleanly at curved cross-street intersections!
@@ -1834,7 +2010,7 @@ function addCurvedNorthSouthAvenue(mats, sampleFn, z0, z1, {
 
     if (withDrainGrates) {
       if (!promenade && mats.ditchSlab) {
-        for (const [sz0, sz1] of segments) {
+        for (const [sz0, sz1] of walkSpans) {
           const ditch = ribbonBoxGeometry(sampleFn, sz0 + 0.6, sz1 - 0.6, stepLen, {
             offset: s * (roadHalf - 0.16),
             width: 0.32,
@@ -1947,28 +2123,33 @@ function addResidentialLaneEW(mats, laneZFn, x0, x1) {
   if (x1 - x0 <= 4) return;
   const sampleEW = (x) => sampleCurveEW(laneZFn, x);
   const stepLen = 5.5;
-  const laneGeo = ribbonBoxGeometry(sampleEW, x0, x1, stepLen, {
-    offset: 0, width: 4.6, yBottom: -0.20, yTop: 0.07, followCrossTerrain: true,
-  });
-  if (laneGeo) mats.lane.add(laneGeo);
-
-  for (const s of [-1, 1]) {
-    const stripe = ribbonBoxGeometry(sampleEW, x0 + 1, x1 - 1, stepLen, {
-      offset: s * 1.85, width: 0.11, yBottom: 0.068, yTop: 0.082, followCrossTerrain: true,
+  for (const [lx0, lx1] of subdivideSpans([[x0, x1]], 95.2)) {
+    const laneGeo = ribbonBoxGeometry(sampleEW, lx0, lx1, stepLen, {
+      offset: 0, width: 4.6, yBottom: -0.20, yTop: 0.07, followCrossTerrain: true,
     });
-    if (stripe) mats.roadPaint.add(stripe);
+    if (laneGeo) mats.lane.add(laneGeo);
+  }
 
-    if (mats.ditchSlab) {
-      const ditch = ribbonBoxGeometry(sampleEW, x0 + 0.8, x1 - 0.8, stepLen, {
-        offset: s * 2.12,
-        width: 0.36,
-        yBottom: -0.12,
-        yTop: 0.076,
-        tileW: 0.36,
-        tileL: 1.16,
-        followCrossTerrain: true,
+  const edgeSpans = subdivideSpans([[x0 + 0.8, x1 - 0.8]], 95.2);
+  for (const s of [-1, 1]) {
+    for (const [ex0, ex1] of edgeSpans) {
+      const stripe = ribbonBoxGeometry(sampleEW, ex0 + 0.2, ex1 - 0.2, stepLen, {
+        offset: s * 1.85, width: 0.11, yBottom: 0.068, yTop: 0.082, followCrossTerrain: true,
       });
-      if (ditch) mats.ditchSlab.add(ditch);
+      if (stripe) mats.roadPaint.add(stripe);
+
+      if (mats.ditchSlab) {
+        const ditch = ribbonBoxGeometry(sampleEW, ex0, ex1, stepLen, {
+          offset: s * 2.12,
+          width: 0.36,
+          yBottom: -0.12,
+          yTop: 0.076,
+          tileW: 0.36,
+          tileL: 1.16,
+          followCrossTerrain: true,
+        });
+        if (ditch) mats.ditchSlab.add(ditch);
+      }
     }
   }
 
@@ -2849,9 +3030,238 @@ export function disposeStreet(scene, streetGroup) {
   scene.remove(streetGroup);
 }
 
+// ------------------------------------------------------------------ spatial frustum, occlusion & 3-tier LOD culling
+
+const _cullProjMat = new THREE.Matrix4();
+const _cullFrustum = new THREE.Frustum();
+const _RIDGE_FRACS = [0.22, 0.36, 0.50, 0.64, 0.78];
+
+function pointToBoxDistSq(px, py, pz, box3) {
+  const dx = px < box3.min.x ? box3.min.x - px : (px > box3.max.x ? px - box3.max.x : 0);
+  const dy = py < box3.min.y ? box3.min.y - py : (py > box3.max.y ? py - box3.max.y : 0);
+  const dz = pz < box3.min.z ? box3.min.z - pz : (pz > box3.max.z ? pz - box3.max.z : 0);
+  return dx * dx + dy * dy + dz * dz;
+}
+
+function segmentHitsAABB(ax, ay, az, bx, by, bz, occ) {
+  let tMin = 0.0;
+  let tMax = 0.985; // strictly before target point
+  const dx = bx - ax;
+  const dy = by - ay;
+  const dz = bz - az;
+
+  if (Math.abs(dx) < 1e-6) {
+    if (ax < occ.min.x || ax > occ.max.x) return false;
+  } else {
+    const inv = 1.0 / dx;
+    let t1 = (occ.min.x - ax) * inv;
+    let t2 = (occ.max.x - ax) * inv;
+    if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+    if (t1 > tMin) tMin = t1;
+    if (t2 < tMax) tMax = t2;
+    if (tMin > tMax) return false;
+  }
+  if (Math.abs(dy) < 1e-6) {
+    if (ay < occ.min.y || ay > occ.max.y) return false;
+  } else {
+    const inv = 1.0 / dy;
+    let t1 = (occ.min.y - ay) * inv;
+    let t2 = (occ.max.y - ay) * inv;
+    if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+    if (t1 > tMin) tMin = t1;
+    if (t2 < tMax) tMax = t2;
+    if (tMin > tMax) return false;
+  }
+  if (Math.abs(dz) < 1e-6) {
+    if (az < occ.min.z || az > occ.max.z) return false;
+  } else {
+    const inv = 1.0 / dz;
+    let t1 = (occ.min.z - az) * inv;
+    let t2 = (occ.max.z - az) * inv;
+    if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+    if (t1 > tMin) tMin = t1;
+    if (t2 < tMax) tMax = t2;
+    if (tMin > tMax) return false;
+  }
+  return tMax > 0.015 && tMin <= tMax;
+}
+
+/**
+ * Conservative hillside terrain ridge occlusion:
+ * Returns true ONLY if all 5 upper envelope points of `box3` lie strictly below an intervening hillside ridge.
+ */
+function isOccludedByTerrainRidge(ex, ey, ez, box3) {
+  if (ey > HILL.peakY + 22) return false;
+  const topY = box3.max.y + 1.0;
+  const mx = (box3.min.x + box3.max.x) * 0.5;
+  const mz = (box3.min.z + box3.max.z) * 0.5;
+  const targets = [
+    [box3.min.x, box3.min.z],
+    [box3.max.x, box3.min.z],
+    [box3.min.x, box3.max.z],
+    [box3.max.x, box3.max.z],
+    [mx, mz],
+  ];
+  for (let i = 0; i < 5; i++) {
+    const tx = targets[i][0];
+    const tz = targets[i][1];
+    let rayBlocked = false;
+    for (let k = 0; k < _RIDGE_FRACS.length; k++) {
+      const u = _RIDGE_FRACS[k];
+      const sx = ex + (tx - ex) * u;
+      const sz = ez + (tz - ez) * u;
+      // Only sample strictly outside the target chunk's XZ footprint
+      if (sx >= box3.min.x - 2 && sx <= box3.max.x + 2 && sz >= box3.min.z - 2 && sz <= box3.max.z + 2) continue;
+      if (sz <= HILL.toeZ + 4) continue;
+      const rayY = ey + (topY - ey) * u;
+      if (terrainHeightAt(sx, sz) - 0.95 > rayY) {
+        rayBlocked = true;
+        break;
+      }
+    }
+    if (!rayBlocked) return false;
+  }
+  return true;
+}
+
+/**
+ * Conservative convex AABB occlusion against solid opaque Hero-Tower cores:
+ * By convexity, if all 8 corners of `box3` are intercepted by the SAME solid convex occluder box `occ`,
+ * then 100% of `box3` lies inside `occ`'s occlusion shadow cone.
+ */
+function isOccludedByHeroBoxes(ex, ey, ez, box3, chunkDistSq, occluderBoxes) {
+  if (!occluderBoxes || !occluderBoxes.length) return false;
+  for (let o = 0; o < occluderBoxes.length; o++) {
+    const occ = occluderBoxes[o];
+    // Camera inside or too close to occluder, or chunk not strictly behind occluder
+    const occDistSq = pointToBoxDistSq(ex, ey, ez, occ);
+    if (occDistSq < 4.0 || occDistSq >= chunkDistSq) continue;
+
+    let allHit = true;
+    for (let ix = 0; ix < 2 && allHit; ix++) {
+      const cx = ix === 0 ? box3.min.x : box3.max.x;
+      for (let iy = 0; iy < 2 && allHit; iy++) {
+        const cy = iy === 0 ? box3.min.y : box3.max.y;
+        for (let iz = 0; iz < 2; iz++) {
+          const cz = iz === 0 ? box3.min.z : box3.max.z;
+          if (!segmentHitsAABB(ex, ey, ez, cx, cy, cz, occ)) {
+            allHit = false;
+            break;
+          }
+        }
+      }
+    }
+    if (allHit) return true;
+  }
+  return false;
+}
+
+/**
+ * Hierarchical O(chunks) frustum + hillside/hero-building occlusion + 3-tier additive LOD culler:
+ * - Tier 0 (`__t0`, Core Hulls + Roofs + Lit Windows + Fascias + Radio Towers): always visible in frustum.
+ * - Tier 1 (`__t1`, Mid Architecture + Balconies + Cars + Tree Crowns): visible within `tier1Dist` (220 m).
+ * - Tier 2 (`__t2`, Micro Props + Window Jambs + Gutters + AC + Wires + Car Wheels): visible within `tier2Dist` (95 m).
+ */
+export function updateStreetCulling(streetGroup, camera, opts = false) {
+  const chunks = streetGroup?.userData?.chunks;
+  if (!chunks || !chunks.length || !camera) return null;
+
+  const isObj = typeof opts === 'object' && opts !== null;
+  const keepAllVisible = isObj ? Boolean(opts.keepAllVisible) : Boolean(opts);
+  const occluderBoxes = isObj ? (opts.occluderBoxes ?? null) : null;
+  const tier1Dist = isObj && opts.tier1Dist !== undefined ? opts.tier1Dist : TIER1_MAX_DIST;
+  const tier2Dist = isObj && opts.tier2Dist !== undefined ? opts.tier2Dist : TIER2_MAX_DIST;
+  const wideTiers = streetGroup.userData?.wideTierGroups;
+
+  if (keepAllVisible) {
+    for (let i = 0; i < chunks.length; i++) {
+      const cg = chunks[i];
+      cg.visible = true;
+      const tg = cg.userData.tierGroups;
+      if (tg) {
+        if (tg[0]) tg[0].visible = true;
+        if (tg[1]) tg[1].visible = true;
+        if (tg[2]) tg[2].visible = true;
+      }
+    }
+    if (wideTiers) {
+      for (let t = 0; t <= 2; t++) if (wideTiers[t]) wideTiers[t].visible = true;
+    }
+    const stats = {
+      totalChunks: chunks.length,
+      visibleChunks: chunks.length,
+      occludedChunks: 0,
+      tier1Active: chunks.length,
+      tier2Active: chunks.length,
+    };
+    streetGroup.userData.cullStats = stats;
+    return stats;
+  }
+
+  camera.updateMatrixWorld();
+  _cullProjMat.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+  _cullFrustum.setFromProjectionMatrix(_cullProjMat);
+  const ex = camera.position.x;
+  const ey = camera.position.y;
+  const ez = camera.position.z;
+  const t1Sq = tier1Dist * tier1Dist;
+  const t2Sq = tier2Dist * tier2Dist;
+
+  let visibleChunks = 0;
+  let occludedChunks = 0;
+  let tier1Active = 0;
+  let tier2Active = 0;
+
+  for (let i = 0; i < chunks.length; i++) {
+    const chunk = chunks[i];
+    const box3 = chunk.userData.boundingBox;
+    if (!box3 || box3.isEmpty()) {
+      chunk.visible = true;
+      visibleChunks += 1;
+      continue;
+    }
+    if (!_cullFrustum.intersectsBox(box3)) {
+      chunk.visible = false;
+      continue;
+    }
+
+    const distSq = pointToBoxDistSq(ex, ey, ez, box3);
+    // Conservative terrain ridge + solid hero-tower occlusion test for chunks beyond 75 m
+    if (distSq > 75.0 * 75.0) {
+      if (isOccludedByTerrainRidge(ex, ey, ez, box3) || isOccludedByHeroBoxes(ex, ey, ez, box3, distSq, occluderBoxes)) {
+        chunk.visible = false;
+        occludedChunks += 1;
+        continue;
+      }
+    }
+
+    chunk.visible = true;
+    visibleChunks += 1;
+    const tg = chunk.userData.tierGroups;
+    if (tg) {
+      if (tg[0]) tg[0].visible = true;
+      const showT1 = distSq <= t1Sq;
+      const showT2 = distSq <= t2Sq;
+      if (tg[1]) tg[1].visible = showT1;
+      if (tg[2]) tg[2].visible = showT2;
+      if (showT1) tier1Active += 1;
+      if (showT2) tier2Active += 1;
+    }
+  }
+
+  const stats = { totalChunks: chunks.length, visibleChunks, occludedChunks, tier1Active, tier2Active };
+  streetGroup.userData.cullStats = stats;
+  return stats;
+}
+
 // ------------------------------------------------------------------ main town builder
 
-export function buildStreet(scene, { carMode = 'instanced', spec = null } = {}) {
+export function buildStreet(scene, {
+  carMode = 'instanced',
+  spec = null,
+  chunkSize = DEFAULT_WEB_CHUNK_SIZE,
+  maxTier = 2,
+} = {}) {
   const activeSpec = spec ? setActiveTownSpec(spec) : getActiveTownSpec();
   STREET.road = activeSpec.roads.promenadeWidth;
   STREET.walk = activeSpec.roads.sidewalkWidth;
@@ -2863,7 +3273,12 @@ export function buildStreet(scene, { carMode = 'instanced', spec = null } = {}) 
   _globalSignSeq = 0;
   _promExtraFasciaCursor = 0;
   _promTowerSignCursor = 0;
+  _resSpecialSeed = 1;
+  _activeBucketChunkSize = chunkSize > 0 ? chunkSize : 0;
+  _activeBucketMaxTier = Math.max(0, Math.min(2, maxTier | 0));
   const mats = createMaterialLibrary();
+  _activeBucketChunkSize = 0;
+  _activeBucketMaxTier = 2;
   mats.flowers = [mats.flowerSakuraPink, mats.flowerMarigold, mats.flowerHydrangea, mats.flowerWhite];
   const lampSpots = [
     { x: 0, y: 6.5, z: 134, groundY: 0.12, radius: 28 },
@@ -3596,18 +4011,70 @@ export function buildStreet(scene, { carMode = 'instanced', spec = null } = {}) 
   // 6b. Modular Unreal-PCG-style Spatial Layers (`shrine`, `overpass`, etc.)
   buildPcgLayers(mats, rnd, activeSpec, lampSpots);
 
-  // 7. Build all merged static meshes into one clean `street` group
+  // 7. Build spatial neighborhood chunks (`chunk_${ix}_${iz}`) -> 3 additive detail tier nodes (`__t0`, `__t1`, `__t2`)
   const group = new THREE.Group();
   group.name = 'street';
   scene.add(group);
 
+  const tierMetaFor = (t) => (
+    t === 0
+      ? { lodTier: 0 }
+      : t === 1
+        ? { lodTier: 1, maxDist: TIER1_MAX_DIST }
+        : { lodTier: 2, maxDist: TIER2_MAX_DIST }
+  );
+
+  const wideTierGroups = [null, null, null];
+  const getWideTierGroup = chunkSize > 0
+    ? (tier) => {
+      const t = Math.max(0, Math.min(2, tier | 0));
+      if (!wideTierGroups[t]) {
+        const wg = new THREE.Group();
+        wg.name = `street_wide__t${t}`;
+        wg.userData = tierMetaFor(t);
+        wideTierGroups[t] = wg;
+        group.add(wg);
+      }
+      return wideTierGroups[t];
+    }
+    : null;
+
+  const chunkGroupMap = new Map();
+  const getChunkTierGroup = chunkSize > 0
+    ? (chunkKey, tier = 0) => {
+      let cg = chunkGroupMap.get(chunkKey);
+      if (!cg) {
+        cg = new THREE.Group();
+        cg.name = `chunk_${chunkKey}`;
+        cg.userData.chunkKey = chunkKey;
+        cg.userData.boundingBox = new THREE.Box3();
+        cg.userData.tierGroups = [null, null, null];
+        chunkGroupMap.set(chunkKey, cg);
+        group.add(cg);
+      }
+      const t = Math.max(0, Math.min(2, tier | 0));
+      let tg = cg.userData.tierGroups[t];
+      if (!tg) {
+        tg = new THREE.Group();
+        tg.name = `chunk_${chunkKey}__t${t}`;
+        tg.userData = tierMetaFor(t);
+        cg.userData.tierGroups[t] = tg;
+        cg.add(tg);
+      }
+      return tg;
+    }
+    : null;
+
   const buildAll = (bucketOrArray, shadowOpts = {}) => {
+    const opts = getChunkTierGroup
+      ? { ...shadowOpts, getChunkTierGroup, getWideTierGroup }
+      : shadowOpts;
     if (Array.isArray(bucketOrArray)) {
       bucketOrArray.forEach((b) => {
-        if (b instanceof Bucket) b.build(group, shadowOpts);
+        if (b instanceof Bucket) b.build(group, opts);
       });
     } else if (bucketOrArray instanceof Bucket) {
-      bucketOrArray.build(group, shadowOpts);
+      bucketOrArray.build(group, opts);
     }
   };
 
@@ -3639,11 +4106,47 @@ export function buildStreet(scene, { carMode = 'instanced', spec = null } = {}) 
     buildAll(val, { castShadow: true, receiveShadow: true });
   }
 
-  buildKeiCarInstances(group, mats, { mode: carMode });
+  buildKeiCarInstances(group, mats, {
+    mode: carMode,
+    chunkSize,
+    maxTier,
+    getChunkTierGroup,
+  });
+
+  for (let t = 0; t <= 2; t++) {
+    if (wideTierGroups[t] && wideTierGroups[t].children.length === 0) {
+      group.remove(wideTierGroups[t]);
+      wideTierGroups[t] = null;
+    }
+  }
+
+  const chunks = [];
+  for (const cg of chunkGroupMap.values()) {
+    const tg = cg.userData.tierGroups;
+    for (let t = 0; t <= 2; t++) {
+      if (tg[t] && tg[t].children.length === 0) {
+        cg.remove(tg[t]);
+        tg[t] = null;
+      }
+    }
+    if (cg.children.length > 0) {
+      // Ensure car-only chunks in gltfNodes export also have a valid boundingBox
+      if (cg.userData.boundingBox.isEmpty()) {
+        cg.userData.boundingBox.setFromObject(cg);
+      }
+      chunks.push(cg);
+    } else {
+      group.remove(cg);
+    }
+  }
 
   group.userData.ground = ground;
   group.userData.mats = mats;
   group.userData.lampSpots = lampSpots;
   group.userData.spec = activeSpec;
+  group.userData.chunkSize = chunkSize;
+  group.userData.maxTier = maxTier;
+  group.userData.chunks = chunks;
+  group.userData.wideTierGroups = wideTierGroups;
   return group;
 }

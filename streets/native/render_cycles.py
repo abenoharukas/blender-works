@@ -509,30 +509,34 @@ def add_street_lights(data, watt, cam_pos=None):
         obj.location = to_blender(light["pos"])
         bpy.context.collection.objects.link(obj)
 
-    # Also spawn warm Cycles lights under nearby residential lane streetlamps (`warm_lamp` mesh)
+    # Also spawn warm Cycles lights under nearby residential lane streetlamps (`warm_lamp` meshes)
     # so Ikkodate lanes cast authentic warm night pools onto the asphalt, hedges, and houses!
-    warm_obj = bpy.data.objects.get("warm_lamp")
-    if warm_obj and warm_obj.type == "MESH" and cam_pos is not None:
-        me = warm_obj.data
-        M = warm_obj.matrix_world
+    warm_objs = [
+        o for o in bpy.data.objects
+        if o.type == "MESH" and (o.name == "warm_lamp" or o.name.startswith("warm_lamp_"))
+    ]
+    if warm_objs and cam_pos is not None:
         existing = [to_blender(l["pos"]) for l in data["points"]]
         placed = []
-        for poly in me.polygons:
-            c = M @ poly.center
-            if c.z < 3.0 or c.z > 64.0:
-                continue
-            if (c - cam_pos).length > 110.0:
-                continue
-            if any((c - e).length < 4.0 for e in existing) or any((c - p).length < 4.0 for p in placed):
-                continue
-            placed.append(c)
-            lamp = bpy.data.lights.new(f"LaneLamp_{len(placed)}", type="POINT")
-            lamp.energy = watt * 0.85
-            lamp.color = (1.0, 0.78, 0.48)
-            lamp.shadow_soft_size = 0.22
-            obj = bpy.data.objects.new(f"LaneLamp_{len(placed)}", lamp)
-            obj.location = Vector((c.x, c.y, c.z - 0.22))
-            bpy.context.collection.objects.link(obj)
+        for warm_obj in warm_objs:
+            me = warm_obj.data
+            M = warm_obj.matrix_world
+            for poly in me.polygons:
+                c = M @ poly.center
+                if c.z < 3.0 or c.z > 64.0:
+                    continue
+                if (c - cam_pos).length > 110.0:
+                    continue
+                if any((c - e).length < 4.0 for e in existing) or any((c - p).length < 4.0 for p in placed):
+                    continue
+                placed.append(c)
+                lamp = bpy.data.lights.new(f"LaneLamp_{len(placed)}", type="POINT")
+                lamp.energy = watt * 0.85
+                lamp.color = (1.0, 0.78, 0.48)
+                lamp.shadow_soft_size = 0.22
+                obj = bpy.data.objects.new(f"LaneLamp_{len(placed)}", lamp)
+                obj.location = Vector((c.x, c.y, c.z - 0.22))
+                bpy.context.collection.objects.link(obj)
 
 
 def add_camera(view):

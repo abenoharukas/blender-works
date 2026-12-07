@@ -668,19 +668,102 @@ export function hippedRoofGeometry(W, rise, D, fasciaH = 0.16, tileW = 2.2, tile
  * Local coordinate helper for placing building parts on a rotated lot.
  * Local +Z always faces the fronting street; y = 0 is lot ground.
  */
+const _TIER0_EXACT = new Set([
+  'road', 'lane', 'promenade_paver', 'sidewalk', 'plaza', 'plaza_border',
+  'lot_pad', 'park_grass', 'asphalt_apron', 'terrace_wall', 'block_wall',
+  'shotengai_banner', 'tower_beacon', 'kabuki_fascia', 'imai_fascia',
+]);
+const _TIER0_PREFIXES = [
+  'window_', 'konbini_lit_', 'fascia_', 'dotonbori_fascia_',
+  'rooftop_sign_', 'tower_sign_', 'arch_banner_',
+];
+const _TIER2_EXACT = new Set([
+  'road_tomare', 'ditch_slab', 'manhole_cover', 'drain_grate', 'tactile_yellow',
+  'wire', 'pole_reflector', 'street_flag', 'electric_meter', 'stop_sign_face',
+  'postbox_front', 'bus_stop_disc', 'bus_timetable', 'notice_poster',
+  'vend_face', 'terrace_halo', 'ac_body', 'ceramic_pot', 'foliage_shrub',
+]);
+const _TIER2_PREFIXES = [
+  'pole_plaque_', 'stand_sign_', 'vend_display_', 'flower_', 'kei_plate_',
+];
+
+export function classifyPieceTier(bucket, maxDim, minDim, explicitTier = null) {
+  if (explicitTier !== null && explicitTier !== undefined) return explicitTier;
+  const name = bucket?.material?.name || '';
+  if (name) {
+    if (_TIER0_EXACT.has(name)) return 0;
+    for (let i = 0; i < _TIER0_PREFIXES.length; i++) {
+      if (name.startsWith(_TIER0_PREFIXES[i])) return 0;
+    }
+    if (_TIER2_EXACT.has(name)) return 2;
+    for (let i = 0; i < _TIER2_PREFIXES.length; i++) {
+      if (name.startsWith(_TIER2_PREFIXES[i])) return 2;
+    }
+    if (name.startsWith('shop3d_')) {
+      return (name === 'shop3d_cooler_glow' || name === 'shop3d_lamp_warm') ? 1 : 2;
+    }
+    if (name === 'warm_lamp' || name === 'terrace_lamp_glow') {
+      return maxDim >= 0.22 ? 1 : 2;
+    }
+    if (name.startsWith('sleeve_sign_') || name.startsWith('podium_poster_') || name.startsWith('noren_')) {
+      return 1;
+    }
+  }
+  if (maxDim <= 1.05 || (minDim <= 0.088 && maxDim <= 2.75)) return 2;
+  if (maxDim <= 2.85 || (minDim <= 0.18 && maxDim <= 4.60)) return 1;
+  return 0;
+}
+
+function estimateGeomDims(geometry) {
+  const pos = geometry?.attributes?.position;
+  if (!pos || pos.count === 0) return [1.0, 1.0];
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  const step = pos.count > 48 ? Math.max(1, Math.floor(pos.count / 24)) : 1;
+  for (let i = 0; i < pos.count; i += step) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+    if (z < minZ) minZ = z;
+    if (z > maxZ) maxZ = z;
+  }
+  const dx = maxX - minX;
+  const dy = maxY - minY;
+  const dz = maxZ - minZ;
+  return [Math.max(dx, dy, dz), Math.min(dx, dy, dz)];
+}
+
+function pushToBucket(bucket, geometry, worldMat, tier = 0) {
+  const e = worldMat.elements;
+  if (typeof bucket.pushWorld === 'function') {
+    bucket.pushWorld(geometry, e[12], e[14], tier);
+  } else {
+    bucket.geometries.push(geometry);
+  }
+}
+
 export class LotContext {
-  constructor(cx, cz, yaw = 0, baseY = 0) {
+  constructor(cx, cz, yaw = 0, baseY = 0, tier = null) {
     this.cx = cx;
     this.cz = cz;
     this.yaw = yaw;
     this.baseY = baseY;
+    this.tier = tier;
     _euler.set(0, yaw, 0);
     _quat.setFromEuler(_euler);
     _pos.set(cx, baseY, cz);
     this.worldMatrix = new THREE.Matrix4().compose(_pos, _quat, _one);
   }
 
-  subContext(lx, lz, relYaw = 0, relY = 0) {
+  subContext(lx, lz, relYaw = 0, relY = 0, tierOverride = undefined) {
     const cos = Math.cos(this.yaw);
     const sin = Math.sin(this.yaw);
     return new LotContext(
@@ -688,20 +771,38 @@ export class LotContext {
       this.cz - lx * sin + lz * cos,
       this.yaw + relYaw,
       this.baseY + relY,
+      tierOverride !== undefined ? tierOverride : this.tier,
     );
   }
 
+  withTier(tier) {
+    return new LotContext(this.cx, this.cz, this.yaw, this.baseY, tier);
+  }
+
   add(bucket, geometry, lx = 0, ly = 0, lz = 0, rx = 0, ry = 0, rz = 0) {
+    let tier = this.tier;
+    if (tier === null || tier === undefined) {
+      const [maxD, minD] = estimateGeomDims(geometry);
+      tier = classifyPieceTier(bucket, maxD, minD, null);
+    }
+    if (bucket?.maxTier !== undefined && tier > bucket.maxTier) {
+      geometry.dispose();
+      return;
+    }
     _euler.set(rx, ry, rz, 'YXZ');
     _quat.setFromEuler(_euler);
     _pos.set(lx, ly, lz);
     _localMat.compose(_pos, _quat, _one);
     _mat4.multiplyMatrices(this.worldMatrix, _localMat);
     geometry.applyMatrix4(_mat4);
-    bucket.geometries.push(geometry);
+    pushToBucket(bucket, geometry, _mat4, tier);
   }
 
   addProto(bucket, proto, lx, ly, lz, sx, sy, sz, rx = 0, ry = 0, rz = 0) {
+    const maxD = Math.max(sx * 2, sy, sz * 2);
+    const minD = Math.min(sx * 2, sy, sz * 2);
+    const tier = classifyPieceTier(bucket, maxD, minD, this.tier);
+    if (bucket?.maxTier !== undefined && tier > bucket.maxTier) return;
     _euler.set(rx, ry, rz, 'YXZ');
     _quat.setFromEuler(_euler);
     _pos.set(lx, ly, lz);
@@ -711,10 +812,12 @@ export class LotContext {
     const g = proto.clone();
     g.applyMatrix4(_mat4);
     if (sx !== sy || sy !== sz || sx !== sz) g.computeVertexNormals();
-    bucket.geometries.push(g);
+    pushToBucket(bucket, g, _mat4, tier);
   }
 
   addBox(bucket, w, h, d, lx = 0, ly = 0, lz = 0, rx = 0, ry = 0, rz = 0) {
+    const tier = classifyPieceTier(bucket, Math.max(w, h, d), Math.min(w, h, d), this.tier);
+    if (bucket?.maxTier !== undefined && tier > bucket.maxTier) return;
     _euler.set(rx, ry, rz, 'YXZ');
     _quat.setFromEuler(_euler);
     _pos.set(lx, ly, lz);
@@ -724,7 +827,7 @@ export class LotContext {
     const g = PROTO_BOX.clone();
     g.applyMatrix4(_mat4);
     if (rx !== 0 || ry !== 0 || rz !== 0 || w !== h || h !== d) g.computeVertexNormals();
-    bucket.geometries.push(g);
+    pushToBucket(bucket, g, _mat4, tier);
   }
 
   /** Connects two 3D local points [x0,y0,z0] -> [x1,y1,z1] with a square bar of thickness `t`. */
@@ -734,6 +837,8 @@ export class LotContext {
     const dz = b[2] - a[2];
     const len = Math.hypot(dx, dy, dz);
     if (len < 1e-4) return;
+    const tier = classifyPieceTier(bucket, Math.max(len, t), t, this.tier);
+    if (bucket?.maxTier !== undefined && tier > bucket.maxTier) return;
     const mx = (a[0] + b[0]) * 0.5;
     const my = (a[1] + b[1]) * 0.5;
     const mz = (a[2] + b[2]) * 0.5;
@@ -746,7 +851,7 @@ export class LotContext {
     const g = PROTO_BOX.clone();
     g.applyMatrix4(_mat4);
     g.computeVertexNormals();
-    bucket.geometries.push(g);
+    pushToBucket(bucket, g, _mat4, tier);
   }
 
   /** Connects two 3D local points [x0,y0,z0] -> [x1,y1,z1] with a smooth tapered cylindrical tree limb. */
@@ -756,6 +861,8 @@ export class LotContext {
     const dz = b[2] - a[2];
     const len = Math.hypot(dx, dy, dz);
     if (len < 1e-4) return;
+    const tier = classifyPieceTier(bucket, Math.max(len, rBase * 2), rBase * 2, this.tier);
+    if (bucket?.maxTier !== undefined && tier > bucket.maxTier) return;
     const mx = (a[0] + b[0]) * 0.5;
     const my = (a[1] + b[1]) * 0.5;
     const mz = (a[2] + b[2]) * 0.5;
@@ -768,7 +875,7 @@ export class LotContext {
     const g = PROTO_TAPER_LIMB.clone();
     g.applyMatrix4(_mat4);
     g.computeVertexNormals();
-    bucket.geometries.push(g);
+    pushToBucket(bucket, g, _mat4, tier);
   }
 }
 
@@ -942,7 +1049,7 @@ function addWindowAssembly(lot, mats, rnd, {
 function addAcWithDuct(lot, mats, {
   x, y, z, rotY = 0, wallMount = false, ductH = 1.65, ductSide = 1, withVentHood = true,
 }) {
-  const sub = lot.subContext(x, z, rotY, y);
+  const sub = lot.subContext(x, z, rotY, y, 2);
   // Textured AC unit body (front +Z has fan grille, edges/top stay clean ivory!)
   sub.add(mats.acBody, frontFaceBox(0.80, 0.56, 0.30, 0.02, 0.02), 0, 0.28, 0.20);
 
@@ -1122,36 +1229,37 @@ function buildLeanToEave(lot, mats, { x, y, z, w, depth = 1.15, drop = 0.28, roo
 export function addGardenTree(lot, mats, lx, lz, scale = 1.0, style = 'leafy', rich = true) {
   const foliage = style === 'autumn' ? mats.foliageWarm : (style === 'pine' ? mats.foliagePine : mats.foliageFresh);
   const yawSpin = ((Math.abs(Math.round(lx * 13 + lz * 29)) % 12) / 12) * Math.PI * 2;
-  const sub = lot.subContext(lx, lz, yawSpin, 0);
+  // Primary trunk + central crown stay in Tier 1 (<=220m); secondary limbs & side crowns sit in Tier 2 (<=95m)
+  const subT1 = lot.subContext(lx, lz, yawSpin, 0, 1);
+  const subT2 = subT1.withTier(2);
 
   const forkY = (style === 'pine' ? 1.18 : 1.35) * scale;
-  // Root-flared primary trunk with slight natural lean
-  sub.addProto(mats.trunk, PROTO_TAPER_TRUNK, 0.02 * scale, forkY * 0.5, 0, 0.145 * scale, forkY + 0.08 * scale, 0.145 * scale, 0.035, 0, -0.03);
+  subT1.addProto(mats.trunk, PROTO_TAPER_TRUNK, 0.02 * scale, forkY * 0.5, 0, 0.145 * scale, forkY + 0.08 * scale, 0.145 * scale, 0.035, 0, -0.03);
 
   if (style === 'pine') {
-    // Sculpted Japanese garden Black Pine (庭木黒松: 玉散らし仕立 cloud-pruned pads on gnarled limbs)
     const crownProto = rich ? PROTO_PINE_CROWN_RICH : PROTO_PINE_CROWN_LITE;
     const pads = rich
       ? [
-          { p: [-0.36 * scale, forkY + 0.42 * scale, 0.18 * scale], r: 0.72 * scale, ry: 0.4 },  // Lower-left cloud pad
-          { p: [0.38 * scale, forkY + 0.66 * scale, -0.16 * scale], r: 0.66 * scale, ry: 2.1 },  // Mid-right cloud pad
-          { p: [-0.08 * scale, forkY + 1.08 * scale, 0.04 * scale], r: 0.62 * scale, ry: 4.0 },  // Upper apex pad
+          { p: [-0.08 * scale, forkY + 1.08 * scale, 0.04 * scale], r: 0.68 * scale, ry: 4.0 },
+          { p: [-0.36 * scale, forkY + 0.42 * scale, 0.18 * scale], r: 0.72 * scale, ry: 0.4 },
+          { p: [0.38 * scale, forkY + 0.66 * scale, -0.16 * scale], r: 0.66 * scale, ry: 2.1 },
         ]
       : [
           { p: [0, forkY + 0.58 * scale, 0], r: 0.92 * scale, ry: 0.8 },
         ];
     const forkOrigin = [0.02 * scale, forkY * 0.92, 0];
-    for (const pad of pads) {
-      sub.addLimb(mats.trunk, forkOrigin, [pad.p[0] * 0.92, pad.p[1] + 0.04 * scale, pad.p[2] * 0.92], 0.078 * scale);
-      sub.addProto(foliage, crownProto, pad.p[0], pad.p[1], pad.p[2], pad.r, pad.r, pad.r, 0, pad.ry, 0);
+    for (let i = 0; i < pads.length; i++) {
+      const pad = pads[i];
+      const target = i === 0 ? subT1 : subT2;
+      subT2.addLimb(mats.trunk, forkOrigin, [pad.p[0] * 0.92, pad.p[1] + 0.04 * scale, pad.p[2] * 0.92], 0.078 * scale);
+      target.addProto(foliage, i === 0 ? PROTO_PINE_CROWN_LITE : crownProto, pad.p[0], pad.p[1], pad.p[2], pad.r, pad.r, pad.r, 0, pad.ry, 0);
     }
   } else {
-    // Spreading Zelkova (ケヤキ) or Japanese Maple (イロハモミジ) with 4 forked limbs & layered botanical crowns
     const crownProto = rich ? PROTO_LEAF_CROWN_RICH : PROTO_LEAF_CROWN_LITE;
     const forkOrigin = [0.03 * scale, forkY * 0.92, 0];
     const clusters = rich
       ? [
-          { p: [0.02 * scale, forkY + 1.12 * scale, 0.02 * scale], r: 0.82 * scale, ry: 0.2 },
+          { p: [0.02 * scale, forkY + 1.02 * scale, 0.02 * scale], r: 0.90 * scale, ry: 0.2 },
           { p: [0.46 * scale, forkY + 0.64 * scale, 0.24 * scale], r: 0.68 * scale, ry: 1.9 },
           { p: [-0.44 * scale, forkY + 0.72 * scale, 0.18 * scale], r: 0.66 * scale, ry: 3.6 },
           { p: [-0.08 * scale, forkY + 0.68 * scale, -0.42 * scale], r: 0.64 * scale, ry: 5.1 },
@@ -1159,9 +1267,11 @@ export function addGardenTree(lot, mats, lx, lz, scale = 1.0, style = 'leafy', r
       : [
           { p: [0, forkY + 0.82 * scale, 0], r: 1.02 * scale, ry: 0.5 },
         ];
-    for (const cl of clusters) {
-      sub.addLimb(mats.trunk, forkOrigin, [cl.p[0] * 0.88, cl.p[1] + 0.08 * scale, cl.p[2] * 0.88], 0.072 * scale);
-      sub.addProto(foliage, crownProto, cl.p[0], cl.p[1], cl.p[2], cl.r, cl.r * 0.92, cl.r, 0, cl.ry, 0);
+    for (let i = 0; i < clusters.length; i++) {
+      const cl = clusters[i];
+      const target = i === 0 ? subT1 : subT2;
+      subT2.addLimb(mats.trunk, forkOrigin, [cl.p[0] * 0.88, cl.p[1] + 0.08 * scale, cl.p[2] * 0.88], 0.072 * scale);
+      target.addProto(foliage, i === 0 ? PROTO_LEAF_CROWN_LITE : crownProto, cl.p[0], cl.p[1], cl.p[2], cl.r, cl.r * 0.92, cl.r, 0, cl.ry, 0);
     }
   }
 }
@@ -1170,7 +1280,7 @@ export function addGardenTree(lot, mats, lx, lz, scale = 1.0, style = 'leafy', r
  * Storefront Shigaraki/terracotta ceramic pot + soil + lush evergreen botanical shrub rosette (鉢植え).
  */
 export function addPottedPlant(lot, mats, { x, z, scale = 1.0, yaw = 0 }) {
-  const sub = lot.subContext(x, z, yaw, 0);
+  const sub = lot.subContext(x, z, yaw, 0, 2);
   const potH = 0.36 * scale;
   const potR = 0.20 * scale;
   // Tapered ceramic pot body + rolled lip rim + dark soil bed
@@ -1611,9 +1721,14 @@ export function addKeiCar(lot, mats, lx, lz, yaw = 0, bodyBucket = null, isVan =
  *   sharing ~4 multi-material prototype geometries + per-variant material arrays so GLTFExporter writes
  *   each vehicle mesh once and instantiates it by glTF node reference.
  */
-export function buildKeiCarInstances(parent, mats, { mode = 'instanced' } = {}) {
+export function buildKeiCarInstances(parent, mats, {
+  mode = 'instanced',
+  chunkSize = 0,
+  maxTier = 2,
+  getChunkTierGroup = null,
+} = {}) {
   const placements = mats.carPlacements;
-  if (!placements || !placements.length) return null;
+  if (!placements || !placements.length || maxTier < 1) return null;
 
   const plates = getKeiPlateProtos();
   const matOf = (bucket) => bucket.material;
@@ -1684,84 +1799,123 @@ export function buildKeiCarInstances(parent, mats, { mode = 'instanced' } = {}) 
       return list;
     };
 
+    const useChunksGltf = chunkSize > 0 && typeof getChunkTierGroup === 'function';
     for (let i = 0; i < placements.length; i++) {
       const p = placements[i];
-      const modelKey = p.isVan ? 'van' : 'alto';
-      const geo = getCombinedGeo(modelKey, p.withWheels);
-      const matList = getVariantMats(p);
+      const useWheels = p.withWheels && maxTier >= 2;
+      const pEff = useWheels === p.withWheels ? p : { ...p, withWheels: useWheels };
+      const modelKey = pEff.isVan ? 'van' : 'alto';
+      const geo = getCombinedGeo(modelKey, pEff.withWheels);
+      const matList = getVariantMats(pEff);
       const mesh = new THREE.Mesh(geo, matList);
-      mesh.name = `kei_${modelKey}_${i}`;
+      mesh.name = `kei_${modelKey}_${i}__t1`;
       mesh.position.set(p.x, p.y, p.z);
       mesh.rotation.set(p.pitch || 0, p.yaw, p.roll || 0, 'YXZ');
       mesh.castShadow = true;
       mesh.receiveShadow = true;
-      carsGroup.add(mesh);
+      if (useChunksGltf) {
+        const ck = `${Math.floor(p.x / chunkSize)},${Math.floor(p.z / chunkSize)}`;
+        const tg = getChunkTierGroup(ck, 1);
+        tg.add(mesh);
+      } else {
+        carsGroup.add(mesh);
+      }
     }
-    parent.add(carsGroup);
-    return carsGroup;
+    if (!useChunksGltf) {
+      parent.add(carsGroup);
+      return carsGroup;
+    }
+    return null;
   }
 
-  // Default WebGL path: group by (geometry, material) into InstancedMeshes (~35 draw calls total)
-  const buckets = new Map();
-  const pushInst = (key, geo, mat, castShadow, receiveShadow, p) => {
-    let entry = buckets.get(key);
+  // Default WebGL path: partition by spatial chunk (when `chunkSize > 0`), detail tier (1=hull, 2=wheels/plates),
+  // and (geometry, material) into frustum- & distance-culled InstancedMeshes!
+  const useChunks = chunkSize > 0 && typeof getChunkTierGroup === 'function';
+  const chunkBuckets = new Map();
+  const pushInst = (chunkKey, tier, key, geo, mat, castShadow, receiveShadow, p) => {
+    if (tier > maxTier) return;
+    const mapKey = `${chunkKey}|${tier}`;
+    let byPart = chunkBuckets.get(mapKey);
+    if (!byPart) {
+      byPart = { chunkKey, tier, parts: new Map() };
+      chunkBuckets.set(mapKey, byPart);
+    }
+    let entry = byPart.parts.get(key);
     if (!entry) {
       entry = { key, geo, mat, castShadow, receiveShadow, list: [] };
-      buckets.set(key, entry);
+      byPart.parts.set(key, entry);
     }
     entry.list.push(p);
   };
 
   for (const p of placements) {
+    const chunkKey = useChunks
+      ? `${Math.floor(p.x / chunkSize)},${Math.floor(p.z / chunkSize)}`
+      : 'global';
     const modelKey = p.isVan ? 'van' : 'alto';
     const proto = KEI_VEHICLE_PROTOS[modelKey];
     const bodyMat = matOf(p.bodyBucket);
     const headMat = p.isDriving ? headOnMat : headOffMat;
     const tailMat = p.isDriving ? tailOnMat : tailOffMat;
 
-    pushInst(`${modelKey}_body_${bodyMat.name}`, proto.body, bodyMat, true, true, p);
-    pushInst(`${modelKey}_glass`, proto.glass, glassMat, false, false, p);
-    pushInst(`${modelKey}_trim`, proto.trimBlack, trimBlackMat, true, true, p);
-    pushInst(`${modelKey}_under`, proto.undercarriage, underMat, true, true, p);
-    pushInst(`${modelKey}_head_${headMat.name}`, proto.headlamp, headMat, true, true, p);
-    pushInst(`${modelKey}_tail_${tailMat.name}`, proto.taillamp, tailMat, true, true, p);
-    pushInst(`${modelKey}_tire`, proto.wheelTire, tireMat, true, true, p);
+    // Tier 1 (<=220m): vehicle body shell, glass, undercarriage & lamps
+    pushInst(chunkKey, 1, `${modelKey}_body_${bodyMat.name}`, proto.body, bodyMat, true, true, p);
+    pushInst(chunkKey, 1, `${modelKey}_glass`, proto.glass, glassMat, false, false, p);
+    pushInst(chunkKey, 1, `${modelKey}_trim`, proto.trimBlack, trimBlackMat, true, true, p);
+    pushInst(chunkKey, 1, `${modelKey}_under`, proto.undercarriage, underMat, true, true, p);
+    pushInst(chunkKey, 1, `${modelKey}_head_${headMat.name}`, proto.headlamp, headMat, true, true, p);
+    pushInst(chunkKey, 1, `${modelKey}_tail_${tailMat.name}`, proto.taillamp, tailMat, true, true, p);
 
+    // Tier 2 (<=95m): high-poly rotational tires, alloy rims, clear lenses & license plates
+    pushInst(chunkKey, 2, `${modelKey}_tire`, proto.wheelTire, tireMat, true, true, p);
     if (p.withWheels) {
       const plateMat = (p.isVan && p.isDriving) ? plateBlackMat : plateYellowMat;
-      pushInst(`${modelKey}_lens`, proto.clearLens, clearLensMat, false, false, p);
-      pushInst(`${modelKey}_silver`, proto.silver, silverMat, true, true, p);
-      pushInst(`${modelKey}_amber`, proto.amber, amberMat, true, true, p);
-      pushInst(`${modelKey}_rim`, proto.wheelRim, silverMat, true, true, p);
-      pushInst(`plate_backing`, plates.backing, trimBlackMat, true, true, p);
-      pushInst(`plate_${plateMat.name}`, plates.face, plateMat, true, true, p);
+      pushInst(chunkKey, 2, `${modelKey}_lens`, proto.clearLens, clearLensMat, false, false, p);
+      pushInst(chunkKey, 2, `${modelKey}_silver`, proto.silver, silverMat, true, true, p);
+      pushInst(chunkKey, 2, `${modelKey}_amber`, proto.amber, amberMat, true, true, p);
+      pushInst(chunkKey, 2, `${modelKey}_rim`, proto.wheelRim, silverMat, true, true, p);
+      pushInst(chunkKey, 2, `plate_backing`, plates.backing, trimBlackMat, true, true, p);
+      pushInst(chunkKey, 2, `plate_${plateMat.name}`, plates.face, plateMat, true, true, p);
     }
   }
 
-  for (const entry of buckets.values()) {
-    const inst = new THREE.InstancedMesh(entry.geo, entry.mat, entry.list.length);
-    inst.name = `kei_inst_${entry.key}`;
-    inst.castShadow = entry.castShadow;
-    inst.receiveShadow = entry.receiveShadow;
-    for (let i = 0; i < entry.list.length; i++) {
-      const p = entry.list[i];
-      _euler.set(p.pitch || 0, p.yaw, p.roll || 0, 'YXZ');
-      _quat.setFromEuler(_euler);
-      _pos.set(p.x, p.y, p.z);
-      _mat4.compose(_pos, _quat, _one);
-      inst.setMatrixAt(i, _mat4);
+  for (const { chunkKey, tier, parts } of chunkBuckets.values()) {
+    const targetGroup = useChunks ? getChunkTierGroup(chunkKey, tier) : carsGroup;
+    const chunkBox = targetGroup?.parent?.userData?.boundingBox ?? targetGroup?.userData?.boundingBox ?? null;
+    for (const entry of parts.values()) {
+      const inst = new THREE.InstancedMesh(entry.geo, entry.mat, entry.list.length);
+      inst.name = useChunks ? `kei_inst_${entry.key}_${chunkKey}__t${tier}` : `kei_inst_${entry.key}`;
+      inst.castShadow = entry.castShadow && tier <= 1;
+      inst.receiveShadow = entry.receiveShadow;
+      inst.frustumCulled = true;
+      for (let i = 0; i < entry.list.length; i++) {
+        const p = entry.list[i];
+        _euler.set(p.pitch || 0, p.yaw, p.roll || 0, 'YXZ');
+        _quat.setFromEuler(_euler);
+        _pos.set(p.x, p.y, p.z);
+        _mat4.compose(_pos, _quat, _one);
+        inst.setMatrixAt(i, _mat4);
+      }
+      inst.instanceMatrix.needsUpdate = true;
+      inst.computeBoundingBox();
+      inst.computeBoundingSphere();
+      if (useChunks && chunkBox && inst.boundingBox) {
+        chunkBox.union(inst.boundingBox);
+      }
+      targetGroup.add(inst);
     }
-    inst.instanceMatrix.needsUpdate = true;
-    inst.computeBoundingSphere();
-    carsGroup.add(inst);
   }
-  parent.add(carsGroup);
-  return carsGroup;
+
+  if (!useChunks) {
+    parent.add(carsGroup);
+    return carsGroup;
+  }
+  return null;
 }
 
 export function addBicycleCluster(lot, mats, lx, lz, count = 2, rotY = 0) {
   for (let i = 0; i < count; i++) {
-    const sub = lot.subContext(lx + i * 0.64, lz, rotY + (i % 2 ? -0.08 : 0.06), 0);
+    const sub = lot.subContext(lx + i * 0.64, lz, rotY + (i % 2 ? -0.08 : 0.06), 0, 2);
     const rW = 0.31;
     // Slim pneumatic tires + silver alloy rims (no chunky solid blocks!)
     for (const wz of [-0.48, 0.48]) {
@@ -2444,7 +2598,7 @@ function addMultiPanelNoren(lot, mats, norenSet, { x, y, z, totalW = 2.6, panelH
 
 /** Sidewalk A-frame hinged wooden chalkboard menu stand (A型立看板). */
 function addMenuBoardStand(lot, mats, { x, z, yaw = -0.2 }) {
-  const sub = lot.subContext(x, z, yaw, 0);
+  const sub = lot.subContext(x, z, yaw, 0, 2);
   sub.addBox(mats.woodWarm, 0.52, 0.88, 0.04, 0, 0.44, 0.13, -0.18, 0, 0);
   sub.addBox(mats.woodWarm, 0.52, 0.88, 0.04, 0, 0.44, -0.13, 0.18, 0, 0);
   sub.addBox(mats.darkMetal, 0.42, 0.64, 0.02, 0, 0.48, 0.155, -0.18, 0, 0);
@@ -2453,11 +2607,12 @@ function addMenuBoardStand(lot, mats, { x, z, yaw = -0.2 }) {
 
 /** Stacked Japanese plastic beverage/beer crates (ビールケース) beside Izakaya/Ramen storefronts. */
 function addBeerCrateStack(lot, mats, { x, z, count = 2, blue = true }) {
+  const sub = lot.withTier(2);
   const crateMat = blue ? mats.vendBlue : mats.vendRed;
   for (let i = 0; i < count; i++) {
     const rot = (i % 2) * 0.08;
-    lot.addBox(crateMat, 0.44, 0.30, 0.36, x, 0.15 + i * 0.305, z, 0, rot, 0);
-    lot.addBox(mats.darkMetal, 0.36, 0.03, 0.28, x, 0.29 + i * 0.305, z, 0, rot, 0);
+    sub.addBox(crateMat, 0.44, 0.30, 0.36, x, 0.15 + i * 0.305, z, 0, rot, 0);
+    sub.addBox(mats.darkMetal, 0.36, 0.03, 0.28, x, 0.29 + i * 0.305, z, 0, rot, 0);
   }
 }
 
@@ -3541,7 +3696,7 @@ function addOrganicLimb(sub, bodyBucket, jointBucket, a, b, rBase, rTip = null) 
   const g = (rTip !== null && rTip < rBase * 0.65 ? PROTO_TAPER_LIMB : PROTO_CYL12).clone();
   g.applyMatrix4(_mat4);
   g.computeVertexNormals();
-  bodyBucket.geometries.push(g);
+  pushToBucket(bodyBucket, g, _mat4, 1);
 
   if (jointBucket) {
     sub.addProto(jointBucket, PROTO_SPHERE, a[0], a[1], a[2], rBase * 0.96, rBase * 0.96, rBase * 0.82);
@@ -4826,7 +4981,7 @@ export function addDetailedVendingCluster(lot, mats, {
   withBin = true,
   seed = 0,
 } = {}) {
-  const sub = lot.subContext(x, z, yaw, y);
+  const sub = lot.subContext(x, z, yaw, y, 2);
   const themes = ['red', 'blue', 'white'];
   const pitchX = 1.02;
   const startX = -((count - 1) * pitchX) * 0.5;
@@ -4859,7 +5014,7 @@ export function addDetailedVendingCluster(lot, mats, {
  * Slanted wooden/steel greengrocer & fruit-shop sidewalk display rack (`八百屋の店頭陳列台`).
  */
 export function addGreengrocerStand(lot, mats, { x = 0, y = 0, z = 0, yaw = 0, w = 1.62, seed = 0 } = {}) {
-  const sub = lot.subContext(x, z, yaw, y);
+  const sub = lot.subContext(x, z, yaw, y, 2);
   const legMat = mats.darkMetal;
   for (const sx of [-w * 0.44, w * 0.44]) {
     sub.addBox(legMat, 0.05, 0.68, 0.05, sx, 0.34, -0.24);
@@ -4906,7 +5061,7 @@ export function addGreengrocerStand(lot, mats, { x = 0, y = 0, z = 0, yaw = 0, w
  */
 export function addStandingLightboxSign(lot, mats, { x = 0, y = 0, z = 0, yaw = 0, variant = 0 } = {}) {
   if (!mats.standSigns || mats.standSigns.length === 0) return;
-  const sub = lot.subContext(x, z, yaw, y);
+  const sub = lot.subContext(x, z, yaw, y, 2);
   const signMat = mats.standSigns[((variant % mats.standSigns.length) + mats.standSigns.length) % mats.standSigns.length];
   // Black steel H-base + upright legs + top cap
   sub.addBox(mats.darkMetal, 0.50, 0.04, 0.05, -0.18, 0.03, 0, 0, Math.PI * 0.5, 0);
@@ -4922,7 +5077,7 @@ export function addStandingLightboxSign(lot, mats, { x = 0, y = 0, z = 0, yaw = 
  * Traditional crimson-felt covered Japanese shopfront bench (`緋毛氈の縁台`).
  */
 export function addEndaiBench(lot, mats, { x = 0, y = 0, z = 0, yaw = 0, w = 1.42 } = {}) {
-  const sub = lot.subContext(x, z, yaw, y);
+  const sub = lot.subContext(x, z, yaw, y, 2);
   const feltMat = mats.kaniRed ?? mats.accentRed;
   sub.addBox(mats.woodDark, w, 0.05, 0.44, 0, 0.39, 0);
   sub.addBox(feltMat, w + 0.02, 0.03, 0.46, 0, 0.42, 0);
@@ -4954,7 +5109,7 @@ export function addAlleyMeterCluster(lot, mats, { x = 0, y = 1.62, z = 0, side =
  * Iconic vermilion Japan Post `郵便差出箱13号` double-slot postbox on grey steel column.
  */
 export function addJapanesePostbox(mats, x, z, baseY = 0, yaw = 0) {
-  const lot = new LotContext(x, z, yaw, baseY);
+  const lot = new LotContext(x, z, yaw, baseY, 2);
   const redMat = mats.kaniRed ?? mats.accentRed;
   const frontMat = mats.postboxFront ?? redMat;
 
@@ -4973,7 +5128,7 @@ export function addJapanesePostbox(mats, x, z, baseY = 0, yaw = 0) {
  * Dark-green steel shelter + smoked glass roof + glass windbreak + timetable + blue slat bench + round bus sign.
  */
 export function addJapaneseBusStop(mats, x, z, baseY = 0, yaw = 0, lampSpots = null) {
-  const lot = new LotContext(x, z, yaw, baseY);
+  const lot = new LotContext(x, z, yaw, baseY, 1);
   const frameMat = mats.darkMetal;
   const benchMat = mats.benchBlue ?? mats.vendBlue;
 
@@ -5028,7 +5183,7 @@ export function addJapaneseBusStop(mats, x, z, baseY = 0, yaw = 0, lampSpots = n
  * Neighborhood Chonaikai community bulletin board (`町内会掲示板`) with cedar posts & green pitched rooflet.
  */
 export function addCommunityNoticeboard(mats, x, z, baseY = 0, yaw = 0) {
-  const lot = new LotContext(x, z, yaw, baseY);
+  const lot = new LotContext(x, z, yaw, baseY, 2);
   for (const px of [-0.78, 0.78]) {
     lot.addBox(mats.woodDark, 0.09, 2.05, 0.09, px, 0.96, 0);
   }
@@ -5046,7 +5201,7 @@ export function addCommunityNoticeboard(mats, x, z, baseY = 0, yaw = 0) {
  */
 export function addTrafficStopSign(mats, x, z, baseY = 0, yaw = 0) {
   if (!mats.stopSignFace) return;
-  const lot = new LotContext(x, z, yaw, baseY);
+  const lot = new LotContext(x, z, yaw, baseY, 2);
   lot.addProto(mats.silverMetal, PROTO_CYL8, 0, 1.18, 0, 0.034, 2.56, 0.034);
   lot.add(mats.stopSignFace, PROTO_STOP_TRIANGLE.clone(), 0, 2.34, 0.045);
   lot.addBox(mats.silverMetal, 0.24, 0.05, 0.05, 0, 2.44, 0.018);
@@ -5056,7 +5211,7 @@ export function addTrafficStopSign(mats, x, z, baseY = 0, yaw = 0) {
  * Japanese orange street-corner convex traffic mirror (`カーブミラー`) on yellow steel post.
  */
 export function addConvexCurveMirror(mats, x, z, baseY = 0, yaw = 0, mirrorYawOffset = 0.42) {
-  const lot = new LotContext(x, z, yaw, baseY);
+  const lot = new LotContext(x, z, yaw, baseY, 2);
   const hoodMat = mats.safetyOrange ?? mats.accentRed;
   const mirrorMat = mats.mirrorChrome ?? mats.silverMetal;
 
@@ -5089,7 +5244,7 @@ export function addPedestrianGuardrail(mats, x0, z0, x1, z1, y0 = 0, y1 = 0) {
     const px = x0 + dx * t;
     const pz = z0 + dz * t;
     const py = y0 + dy * t;
-    const pLot = new LotContext(px, pz, 0, py);
+    const pLot = new LotContext(px, pz, 0, py, 2);
     pLot.addProto(railMat, PROTO_CYL8, 0, 0.38, 0, 0.032, 0.84, 0.032);
   }
   const yaw = Math.atan2(dx, dz);
@@ -5098,7 +5253,7 @@ export function addPedestrianGuardrail(mats, x0, z0, x1, z1, y0 = 0, y1 = 0) {
   const mx = (x0 + x1) * 0.5;
   const mz = (z0 + z1) * 0.5;
   const my = (y0 + y1) * 0.5;
-  const mLot = new LotContext(mx, mz, yaw, my);
+  const mLot = new LotContext(mx, mz, yaw, my, 2);
   // Upper thick white top-pipe + twin middle horizontal safety bars
   mLot.addBox(railMat, 0.058, 0.058, span3D, 0, 0.78, 0, pitch, 0, 0);
   mLot.addBox(railMat, 0.036, 0.036, span3D, 0, 0.50, 0, pitch, 0, 0);
@@ -5361,7 +5516,8 @@ export function buildMonthlyParkingLot(lot, mats, rnd, {
  * parabolic relay dishes, upper mast spire, and glowing red aviation obstruction beacons.
  */
 export function buildHilltopRadioTower(mats, x, z, baseY = 0, height = 46.0, yaw = 0) {
-  const lot = new LotContext(x, z, yaw, baseY);
+  // Keep skyline radio towers in Tier 0 so their iconic red/white silhouette & beacons remain visible town-wide
+  const lot = new LotContext(x, z, yaw, baseY, 0);
   const redSteel = mats.kaniRed ?? mats.accentRed;
   const whiteSteel = mats.vendWhite ?? mats.silverMetal;
   const beaconMat = mats.towerBeacon ?? mats.carTaillampOn ?? mats.accentRed;

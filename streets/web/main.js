@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
-import { buildStreet, disposeStreet } from './street.js';
+import { buildStreet, disposeStreet, updateStreetCulling } from './street.js';
 import {
   MODELS,
   PLOTS,
@@ -477,6 +477,7 @@ async function _runApplyTownSpec(rawSpec, { animateCamera = false, forceRebuild 
       if (plot) {
         entry.group.position.set(plot.x, groundHeightAt(plot.x, plot.z), plot.z);
         entry.group.updateMatrixWorld(true);
+        entry._occluderBoxes = null;
       }
     }
     setStatus(`${spec.name} rebuilt in ${Math.round(performance.now() - t0)} ms`);
@@ -1060,7 +1061,15 @@ renderer.setAnimationLoop((now) => {
     timeSlider.value = atmosphere.state.hour.toFixed(2);
   }
   updateCameraHud();
+  const bakingShadows = Boolean(renderer.shadowMap.needsUpdate);
+  updateStreetCulling(streetGroup, camera, {
+    keepAllVisible: bakingShadows,
+    occluderBoxes: getHeroOccluderBoxes(),
+  });
   renderer.render(scene, camera);
+  if (bakingShadows) {
+    dirtyFrames = Math.max(dirtyFrames, 1);
+  }
 
   _lastCamPos.copy(camera.position);
   _lastCamQuat.copy(camera.quaternion);
@@ -1071,6 +1080,47 @@ renderer.setAnimationLoop((now) => {
   lastRenderedAt = now;
   if (dirtyFrames > 0) dirtyFrames -= 1;
 });
+
+function getHeroOccluderBoxes() {
+  const out = [];
+  for (const entry of placed) {
+    if (!entry || entry.hidden || !entry.group || !entry.group.visible) continue;
+    if (!entry._occluderBoxes) {
+      entry.group.updateMatrixWorld(true);
+      const baseY = entry.group.position.y;
+      const candidates = [];
+      entry.group.traverse((obj) => {
+        if (!obj.isMesh || !obj.visible || !obj.castShadow || !obj.geometry) return;
+        if (!obj.geometry.boundingBox) obj.geometry.computeBoundingBox();
+        if (!obj.geometry.boundingBox) return;
+        const box = obj.geometry.boundingBox.clone().applyMatrix4(obj.matrixWorld);
+        const sx = box.max.x - box.min.x;
+        const sy = box.max.y - box.min.y;
+        const sz = box.max.z - box.min.z;
+        // Keep tall opaque tower cores; ignore flat podium slabs (>165 m) or low canopies (<16 m).
+        if (sy < 16 || sx < 10 || sz < 10 || sx > 165 || sz > 165) return;
+        box.min.x += sx * 0.18;
+        box.max.x -= sx * 0.18;
+        box.min.z += sz * 0.18;
+        box.max.z -= sz * 0.18;
+        box.min.y = Math.max(box.min.y, baseY + 8.0);
+        box.max.y -= sy * 0.08;
+        const nx = box.max.x - box.min.x;
+        const ny = box.max.y - box.min.y;
+        const nz = box.max.z - box.min.z;
+        if (nx > 4 && ny > 8 && nz > 4) {
+          candidates.push({ box, vol: nx * ny * nz });
+        }
+      });
+      candidates.sort((a, b) => b.vol - a.vol);
+      entry._occluderBoxes = candidates.slice(0, 6).map((c) => c.box);
+    }
+    for (let i = 0; i < entry._occluderBoxes.length; i += 1) {
+      out.push(entry._occluderBoxes[i]);
+    }
+  }
+  return out;
+}
 
 window.addEventListener('resize', resize);
 

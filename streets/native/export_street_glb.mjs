@@ -16,15 +16,26 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const WEB_DIR_URL = new URL('../web/', import.meta.url).href;
 
-// Parse optional CLI flags: `--spec <file.json>` and `--out <file.glb>`
+// Parse optional CLI flags: `--spec <file.json>`, `--out <file.glb>`, `--max-tier <0|1|2>`, `--chunk-size <meters>`
 const argv = process.argv.slice(2);
 let specPath = null;
 let outGlbOverride = null;
+let maxTier = 2;
+let chunkSize = 96;
 for (let i = 0; i < argv.length; i++) {
-  if (argv[i] === '--spec' && argv[i + 1]) {
+  const arg = argv[i];
+  if (arg === '--spec' && argv[i + 1]) {
     specPath = path.resolve(argv[++i]);
-  } else if (argv[i] === '--out' && argv[i + 1]) {
+  } else if (arg === '--out' && argv[i + 1]) {
     outGlbOverride = path.resolve(argv[++i]);
+  } else if (arg === '--max-tier' && argv[i + 1]) {
+    maxTier = Math.max(0, Math.min(2, Number.parseInt(argv[++i], 10) || 0));
+  } else if (arg.startsWith('--max-tier=')) {
+    maxTier = Math.max(0, Math.min(2, Number.parseInt(arg.split('=')[1], 10) || 0));
+  } else if (arg === '--chunk-size' && argv[i + 1]) {
+    chunkSize = Math.max(0, Number.parseFloat(argv[++i]) || 0);
+  } else if (arg.startsWith('--chunk-size=')) {
+    chunkSize = Math.max(0, Number.parseFloat(arg.split('=')[1]) || 0);
   }
 }
 
@@ -130,13 +141,29 @@ if (specPath) {
   console.log(`[export] loaded TownSpec from ${specPath} (${customSpec.name || 'custom'})`);
 }
 
-console.log('[export] building street scene from streets/web/street.js ...');
+console.log(`[export] building street scene from streets/web/street.js (chunkSize=${chunkSize}m, maxTier=${maxTier}) ...`);
 const scene = new THREE.Scene();
-const street = buildStreet(scene, { carMode: 'gltfNodes', spec: customSpec });
+const street = buildStreet(scene, {
+  carMode: 'gltfNodes',
+  spec: customSpec,
+  chunkSize,
+  maxTier,
+});
 
-// Strip runtime-only JS references (`mats` buckets, `ground` ref, `spec` & `lampSpots`)
-// so GLTFExporter does not serialize ~86 MB of unused JSON into `nodes[1].extras`.
+// Strip runtime-only JS references (`mats`, `chunks`, `boundingBox`, `tierGroups`) while keeping
+// lightweight glTF `extras` (`{ lodTier, maxDist }`) on `__t0 / __t1 / __t2` tier nodes for external engines!
+const chunkCount = street.userData?.chunks?.length ?? 0;
 street.userData = {};
+street.traverse((obj) => {
+  if (obj === street || !obj.userData) return;
+  if (obj.userData.lodTier !== undefined) {
+    const clean = { lodTier: obj.userData.lodTier };
+    if (obj.userData.maxDist !== undefined) clean.maxDist = obj.userData.maxDist;
+    obj.userData = clean;
+  } else {
+    obj.userData = {};
+  }
+});
 
 // Bake night emissive strengths for offline Cycles / ThreeRT renders.
 const emissiveTable = JSON.parse(fs.readFileSync(EMISSIVE_JSON, 'utf8'));
@@ -170,7 +197,7 @@ scene.traverse((object) => {
   }
 });
 
-console.log(`[export] built ${street.children.length} children, ${applied} emissive overrides, stripped ${strippedUvs} dummy UVs (${((performance.now() - t0) / 1000).toFixed(1)}s)`);
+console.log(`[export] built ${street.children.length} top nodes (${chunkCount} spatial chunks, maxTier=${maxTier}), ${applied} emissive overrides, stripped ${strippedUvs} dummy UVs (${((performance.now() - t0) / 1000).toFixed(1)}s)`);
 console.log('[export] serializing binary GLB ...');
 
 const glb = await new GLTFExporter().parseAsync(scene, { binary: true });
