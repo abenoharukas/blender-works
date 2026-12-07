@@ -4,6 +4,8 @@
 // Also serves as the live interactive 3D viewport inside ComfyUI (`?embed=comfy`),
 // receiving declarative `TownSpec` updates via `postMessage` (`bw:applyTownSpec`).
 import * as THREE from 'three/webgpu';
+import { pass } from 'three/tsl';
+import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
@@ -178,6 +180,14 @@ const scene = new THREE.Scene();
 // quantization across street (350 m) and overview (900 m) viewing distances.
 const DEFAULT_FOV_DEG = 52;
 const camera = new THREE.PerspectiveCamera(DEFAULT_FOV_DEG, 1, 1.5, 24000);
+
+// Subtle HDR light-only bloom (high threshold so only emissive lamps/fixtures glow softly).
+const postProcessing = new THREE.PostProcessing(renderer);
+const scenePass = pass(scene, camera);
+const scenePassColor = scenePass.getTextureNode('output');
+const bloomPass = bloom(scenePassColor, 0.15, 0.35, 1.15);
+bloomPass.smoothWidth.value = 0.25;
+postProcessing.outputNode = scenePassColor.add(bloomPass);
 
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
@@ -1094,7 +1104,8 @@ function animateFrame(now) {
     shadowBakeTier0: bakingShadows,
     occluderBoxes: getHeroOccluderBoxes(),
   });
-  renderer.render(scene, camera);
+  bloomPass.strength.value = 0.15 * atmosphere.getGlowFactor();
+  postProcessing.render();
   if (bakingShadows) {
     dirtyFrames = Math.max(dirtyFrames, 1);
   }
