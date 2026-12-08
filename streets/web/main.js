@@ -74,17 +74,17 @@ const placedCount = document.querySelector('#placed-count');
 const toast = document.querySelector('#toast');
 const loadingCard = document.querySelector('#loading');
 const viewButtons = [...document.querySelectorAll('[data-view]')];
-const timeSlider = document.querySelector('#time-slider');
-const timeClock = document.querySelector('#time-clock');
+const timeDialWrap = document.querySelector('#time-dial-wrap');
+const timeDialSvg = document.querySelector('#time-dial-svg');
 const timePhase = document.querySelector('#time-phase');
 const timePlayBtn = document.querySelector('#time-play');
 const timeSpeedBtn = document.querySelector('#time-speed');
-const timePresetsEl = document.querySelector('#time-presets');
-const weatherButtonsEl = document.querySelector('#weather-buttons');
-const weatherLabel = document.querySelector('#weather-label');
 const weatherIntensityEl = document.querySelector('#weather-intensity');
 const weatherIntensityVal = document.querySelector('#weather-intensity-val');
 const intensityRow = document.querySelector('.intensity-row');
+const toggleBloomEl = document.querySelector('#toggle-bloom');
+const toggleFogEl = document.querySelector('#toggle-fog');
+const toggleRainEl = document.querySelector('#toggle-rain');
 const camPosEl = document.querySelector('#cam-pos');
 const camDirEl = document.querySelector('#cam-dir');
 const camAnglesEl = document.querySelector('#cam-angles');
@@ -688,48 +688,239 @@ window.addEventListener('keydown', (event) => {
   }
 });
 
-// ------------------------------------------------------------------ environment UI
+// ------------------------------------------------------------------ environment UI (24h Clock Dial)
 const SPEEDS = [1, 4, 12];
 let speedIdx = 0;
+let bloomEnabled = true;
+let fogEnabled = true;
+
+const DIAL_CX = 120;
+const DIAL_CY = 120;
+const DIAL_RING_R = 104;
+const DIAL_SEGMENTS = [
+  { from: 20.0, to: 24.0, color: '#243c6e' }, // Night
+  { from: 0.0, to: 5.0, color: '#243c6e' },   // Night
+  { from: 5.0, to: 7.25, color: '#f08c4b' },  // Dawn / 朝霞
+  { from: 7.25, to: 16.75, color: '#58aaf7' },// Day / 白天
+  { from: 16.75, to: 18.25, color: '#f59638' },// Sunset / 傍晚
+  { from: 18.25, to: 20.0, color: '#396bd8' },// Blue Hour / 蓝调
+];
+
+let dialHandGroup = null;
+let dialKnobEl = null;
+let dialCenterTimeEl = null;
+let dialCenterPhaseEl = null;
+let dialPresetDots = [];
+
+function hourToDialRad(hour) {
+  return (((hour % 24) + 24) % 24 / 24) * Math.PI * 2 - Math.PI / 2;
+}
+
+function dialArcPath(fromHour, toHour, radius) {
+  const a0 = hourToDialRad(fromHour);
+  const a1 = hourToDialRad(toHour);
+  const x0 = DIAL_CX + Math.cos(a0) * radius;
+  const y0 = DIAL_CY + Math.sin(a0) * radius;
+  const x1 = DIAL_CX + Math.cos(a1) * radius;
+  const y1 = DIAL_CY + Math.sin(a1) * radius;
+  const span = ((toHour - fromHour) + 24) % 24;
+  const largeArc = span > 12 ? 1 : 0;
+  return `M ${x0.toFixed(2)} ${y0.toFixed(2)} A ${radius} ${radius} 0 ${largeArc} 1 ${x1.toFixed(2)} ${y1.toFixed(2)}`;
+}
+
+function shortPhaseZh(hour) {
+  const full = phaseLabel(hour);
+  const parts = full.split('·');
+  return (parts[1] || full).trim();
+}
+
+function initTimeDial() {
+  const ns = 'http://www.w3.org/2000/svg';
+  const el = (tag, attrs = {}) => {
+    const node = document.createElementNS(ns, tag);
+    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
+    return node;
+  };
+  timeDialSvg.innerHTML = '';
+
+  // Outer dark glass bezel & dial face
+  timeDialSvg.appendChild(el('circle', {
+    cx: DIAL_CX, cy: DIAL_CY, r: 114,
+    fill: 'rgba(10, 13, 14, 0.92)',
+    stroke: 'rgba(233, 237, 226, 0.12)',
+    'stroke-width': 1,
+  }));
+  timeDialSvg.appendChild(el('circle', {
+    cx: DIAL_CX, cy: DIAL_CY, r: DIAL_RING_R,
+    fill: 'none',
+    stroke: 'rgba(255, 255, 255, 0.08)',
+    'stroke-width': 8,
+  }));
+
+  // Colored 24-hour phase segments
+  for (const seg of DIAL_SEGMENTS) {
+    timeDialSvg.appendChild(el('path', {
+      d: dialArcPath(seg.from, seg.to, DIAL_RING_R),
+      fill: 'none',
+      stroke: seg.color,
+      'stroke-width': 8,
+      'stroke-linecap': 'butt',
+    }));
+  }
+
+  // Hourly ticks & minor dots
+  for (let h = 0; h < 24; h++) {
+    const a = hourToDialRad(h);
+    const cos = Math.cos(a);
+    const sin = Math.sin(a);
+    if (h % 6 === 0) {
+      timeDialSvg.appendChild(el('line', {
+        x1: (DIAL_CX + cos * 88).toFixed(2),
+        y1: (DIAL_CY + sin * 88).toFixed(2),
+        x2: (DIAL_CX + cos * 96).toFixed(2),
+        y2: (DIAL_CY + sin * 96).toFixed(2),
+        stroke: 'rgba(240, 244, 238, 0.92)',
+        'stroke-width': 2.2,
+      }));
+    } else if (h % 3 === 0) {
+      timeDialSvg.appendChild(el('line', {
+        x1: (DIAL_CX + cos * 90).toFixed(2),
+        y1: (DIAL_CY + sin * 90).toFixed(2),
+        x2: (DIAL_CX + cos * 96).toFixed(2),
+        y2: (DIAL_CY + sin * 96).toFixed(2),
+        stroke: 'rgba(233, 237, 226, 0.72)',
+        'stroke-width': 1.8,
+      }));
+    } else {
+      timeDialSvg.appendChild(el('circle', {
+        cx: (DIAL_CX + cos * 93).toFixed(2),
+        cy: (DIAL_CY + sin * 93).toFixed(2),
+        r: 1.1,
+        fill: 'rgba(233, 237, 226, 0.32)',
+      }));
+    }
+  }
+
+  // Cardinal 24h labels
+  const cardinals = [
+    { text: '00:00', x: DIAL_CX, y: 46 },
+    { text: '06:00', x: 185, y: DIAL_CY },
+    { text: '12:00', x: DIAL_CX, y: 194 },
+    { text: '18:00', x: 55, y: DIAL_CY },
+  ];
+  for (const c of cardinals) {
+    const t = el('text', { x: c.x, y: c.y, class: 'dial-label' });
+    t.textContent = c.text;
+    timeDialSvg.appendChild(t);
+  }
+
+  // Clickable preset dots on the outer ring
+  dialPresetDots = TIME_PRESETS.map((p) => {
+    const a = hourToDialRad(p.hour);
+    const cx = DIAL_CX + Math.cos(a) * DIAL_RING_R;
+    const cy = DIAL_CY + Math.sin(a) * DIAL_RING_R;
+    const dot = el('circle', {
+      cx: cx.toFixed(2),
+      cy: cy.toFixed(2),
+      r: 4.6,
+      fill: '#89949c',
+      class: 'dial-preset-dot',
+      'data-hour': p.hour,
+    });
+    const title = el('title');
+    title.textContent = `${p.zh} · ${formatHour(p.hour)}`;
+    dot.appendChild(title);
+    timeDialSvg.appendChild(dot);
+    return { el: dot, hour: p.hour };
+  });
+
+  // Center digital readout
+  dialCenterTimeEl = el('text', { x: DIAL_CX, y: DIAL_CY - 8, class: 'dial-center-time' });
+  dialCenterTimeEl.textContent = '22:30';
+  timeDialSvg.appendChild(dialCenterTimeEl);
+
+  dialCenterPhaseEl = el('text', { x: DIAL_CX, y: DIAL_CY + 16, class: 'dial-center-phase' });
+  dialCenterPhaseEl.textContent = '夜晚';
+  timeDialSvg.appendChild(dialCenterPhaseEl);
+
+  // Tapered acid-lime hand rotating around center (pointing up at 00:00)
+  dialHandGroup = el('g', { transform: `rotate(0 ${DIAL_CX} ${DIAL_CY})` });
+  dialHandGroup.appendChild(el('polygon', {
+    points: `${DIAL_CX - 3},${DIAL_CY} ${DIAL_CX + 3},${DIAL_CY} ${DIAL_CX},${DIAL_CY - 88}`,
+    fill: '#c8f36b',
+    opacity: '0.94',
+  }));
+  dialHandGroup.appendChild(el('circle', {
+    cx: DIAL_CX, cy: DIAL_CY, r: 5.5,
+    fill: '#c8f36b',
+  }));
+  timeDialSvg.appendChild(dialHandGroup);
+
+  // Active handle dot riding on the colored ring
+  dialKnobEl = el('circle', {
+    cx: DIAL_CX, cy: DIAL_CY - DIAL_RING_R, r: 5.2,
+    fill: '#c8f36b',
+    stroke: '#10140f',
+    'stroke-width': 1.5,
+    style: 'pointer-events:none',
+  });
+  timeDialSvg.appendChild(dialKnobEl);
+}
+
+function updateTimeDial(hour) {
+  const h = ((hour % 24) + 24) % 24;
+  const deg = (h / 24) * 360;
+  const rad = hourToDialRad(h);
+  const timeStr = formatHour(h);
+  const zh = shortPhaseZh(h);
+
+  timePhase.textContent = `${timeStr} · ${zh}`;
+  timeDialWrap.setAttribute('aria-valuenow', h.toFixed(2));
+  if (dialCenterTimeEl) dialCenterTimeEl.textContent = timeStr;
+  if (dialCenterPhaseEl) dialCenterPhaseEl.textContent = zh;
+  if (dialHandGroup) {
+    dialHandGroup.setAttribute('transform', `rotate(${deg.toFixed(2)} ${DIAL_CX} ${DIAL_CY})`);
+  }
+  if (dialKnobEl) {
+    dialKnobEl.setAttribute('cx', (DIAL_CX + Math.cos(rad) * DIAL_RING_R).toFixed(2));
+    dialKnobEl.setAttribute('cy', (DIAL_CY + Math.sin(rad) * DIAL_RING_R).toFixed(2));
+  }
+  for (const item of dialPresetDots) {
+    const diff = Math.min(Math.abs(h - item.hour), 24 - Math.abs(h - item.hour));
+    const active = diff < 0.35;
+    item.el.setAttribute('fill', active ? '#c8f36b' : '#89949c');
+  }
+}
+
+function pointerToDialHour(event) {
+  const rect = timeDialWrap.getBoundingClientRect();
+  const dx = event.clientX - (rect.left + rect.width * 0.5);
+  const dy = event.clientY - (rect.top + rect.height * 0.5);
+  let angle = Math.atan2(dy, dx) + Math.PI / 2;
+  if (angle < 0) angle += Math.PI * 2;
+  const rawHour = (angle / (Math.PI * 2)) * 24;
+  return Math.round(rawHour * 12) / 12; // 5-minute smooth increments
+}
 
 function renderEnvControls() {
-  timePresetsEl.innerHTML = TIME_PRESETS.map((p) => `
-    <button class="preset-btn" data-hour="${p.hour}" data-preset="${p.id}">
-      <span>${p.zh}</span>
-      <small>${formatHour(p.hour)}</small>
-    </button>
-  `).join('');
-
-  weatherButtonsEl.innerHTML = WEATHER_MODES.map((w) => `
-    <button class="weather-btn" data-weather="${w.id}">
-      <span>${w.zh}</span>
-      <small>${w.label}</small>
-    </button>
-  `).join('');
+  initTimeDial();
 }
 
 function syncEnvUI() {
   const { hour, weather, intensity, playing } = atmosphere.state;
-  timeClock.textContent = formatHour(hour);
-  timePhase.textContent = phaseLabel(hour);
-  timeSlider.value = hour.toFixed(2);
+  updateTimeDial(hour);
   timePlayBtn.textContent = playing ? '⏸' : '▶';
   timePlayBtn.classList.toggle('is-active', playing);
 
-  timePresetsEl.querySelectorAll('[data-hour]').forEach((btn) => {
-    const target = Number(btn.dataset.hour);
-    btn.classList.toggle('is-active', Math.abs(hour - target) < 0.35);
-  });
-
-  const wObj = WEATHER_MODES.find((w) => w.id === weather);
-  weatherLabel.textContent = wObj ? `${wObj.label} · ${wObj.zh}` : weather;
-  weatherButtonsEl.querySelectorAll('[data-weather]').forEach((btn) => {
-    btn.classList.toggle('is-active', btn.dataset.weather === weather);
-  });
-
   weatherIntensityEl.value = String(intensity);
+  const pct = ((intensity - 0.15) / (1 - 0.15)) * 100;
+  weatherIntensityEl.style.setProperty('--pct', `${Math.max(0, Math.min(100, pct)).toFixed(1)}%`);
   weatherIntensityVal.textContent = `${Math.round(intensity * 100)}%`;
   intensityRow.classList.toggle('is-disabled', weather === 'clear');
+
+  if (toggleBloomEl) toggleBloomEl.checked = bloomEnabled;
+  if (toggleFogEl) toggleFogEl.checked = fogEnabled;
+  if (toggleRainEl) toggleRainEl.checked = weather === 'rain';
 }
 
 function togglePlay() {
@@ -737,31 +928,98 @@ function togglePlay() {
   syncEnvUI();
 }
 
-timeSlider.addEventListener('input', () => {
-  atmosphere.setTime(Number(timeSlider.value), { forceEnv: false });
-  syncEnvUI();
-});
-timeSlider.addEventListener('change', () => {
-  atmosphere.setTime(Number(timeSlider.value), { forceEnv: true });
-  syncEnvUI();
-});
-timePresetsEl.addEventListener('click', (event) => {
-  const btn = event.target.closest('[data-hour]');
-  if (!btn) return;
+// Coalesce rapid pointer/slider UI events to at most one 3D atmosphere apply per
+// animation frame so the SVG clock dial and sliders always respond at full refresh rate.
+let pendingAtmosInteractive = false;
+let pendingAtmosFinal = false;
+function scheduleAtmosUpdate({ final = false } = {}) {
+  if (final) pendingAtmosFinal = true;
+  else pendingAtmosInteractive = true;
+  markDirty(2);
+}
+
+let dialDragging = false;
+timeDialWrap.addEventListener('pointerdown', (event) => {
+  const presetDot = event.target.closest?.('.dial-preset-dot');
+  if (presetDot) {
+    atmosphere.setPlaying(false);
+    atmosphere.state.hour = Number(presetDot.getAttribute('data-hour'));
+    syncEnvUI();
+    scheduleAtmosUpdate({ final: true });
+    return;
+  }
+  dialDragging = true;
+  timeDialWrap.classList.add('is-dragging');
+  timeDialWrap.setPointerCapture(event.pointerId);
   atmosphere.setPlaying(false);
-  atmosphere.setTime(Number(btn.dataset.hour), { forceEnv: true });
-  syncEnvUI();
+  atmosphere.state.hour = pointerToDialHour(event);
+  updateTimeDial(atmosphere.state.hour);
+  scheduleAtmosUpdate({ final: false });
 });
-weatherButtonsEl.addEventListener('click', (event) => {
-  const btn = event.target.closest('[data-weather]');
-  if (!btn) return;
-  atmosphere.setWeather(btn.dataset.weather, { forceEnv: true });
-  syncEnvUI();
+timeDialWrap.addEventListener('pointermove', (event) => {
+  if (!dialDragging) return;
+  const nextHour = pointerToDialHour(event);
+  if (Math.abs(nextHour - atmosphere.state.hour) < 1e-4) return;
+  atmosphere.state.hour = nextHour;
+  updateTimeDial(nextHour);
+  scheduleAtmosUpdate({ final: false });
 });
+const endDialDrag = (event) => {
+  if (!dialDragging) return;
+  dialDragging = false;
+  timeDialWrap.classList.remove('is-dragging');
+  if (timeDialWrap.hasPointerCapture?.(event.pointerId)) {
+    timeDialWrap.releasePointerCapture(event.pointerId);
+  }
+  scheduleAtmosUpdate({ final: true });
+};
+timeDialWrap.addEventListener('pointerup', endDialDrag);
+timeDialWrap.addEventListener('pointercancel', endDialDrag);
+timeDialWrap.addEventListener('keydown', (event) => {
+  if (event.key === 'ArrowRight' || event.key === 'ArrowUp') {
+    event.preventDefault();
+    atmosphere.setPlaying(false);
+    atmosphere.state.hour = (atmosphere.state.hour + 0.25) % 24;
+    syncEnvUI();
+    scheduleAtmosUpdate({ final: true });
+  } else if (event.key === 'ArrowLeft' || event.key === 'ArrowDown') {
+    event.preventDefault();
+    atmosphere.setPlaying(false);
+    atmosphere.state.hour = (atmosphere.state.hour - 0.25 + 24) % 24;
+    syncEnvUI();
+    scheduleAtmosUpdate({ final: true });
+  }
+});
+
 weatherIntensityEl.addEventListener('input', () => {
-  atmosphere.setIntensity(Number(weatherIntensityEl.value));
+  atmosphere.state.intensity = Number(weatherIntensityEl.value);
   syncEnvUI();
+  scheduleAtmosUpdate({ final: false });
 });
+weatherIntensityEl.addEventListener('change', () => {
+  atmosphere.state.intensity = Number(weatherIntensityEl.value);
+  syncEnvUI();
+  scheduleAtmosUpdate({ final: true });
+});
+if (toggleBloomEl) {
+  toggleBloomEl.addEventListener('change', () => {
+    bloomEnabled = toggleBloomEl.checked;
+    markDirty(2);
+  });
+}
+if (toggleFogEl) {
+  toggleFogEl.addEventListener('change', () => {
+    fogEnabled = toggleFogEl.checked;
+    scheduleAtmosUpdate({ final: false });
+  });
+}
+if (toggleRainEl) {
+  toggleRainEl.addEventListener('change', () => {
+    atmosphere.state.weather = toggleRainEl.checked ? 'rain' : 'clear';
+    syncEnvUI();
+    scheduleAtmosUpdate({ final: true });
+  });
+}
 timePlayBtn.addEventListener('click', togglePlay);
 timeSpeedBtn.addEventListener('click', () => {
   speedIdx = (speedIdx + 1) % SPEEDS.length;
@@ -1090,13 +1348,24 @@ function animateFrame(now) {
     }
   }
 
-  if (!needsRender) return;
+  if (!needsRender && !pendingAtmosInteractive && !pendingAtmosFinal) return;
+
+  if (pendingAtmosFinal) {
+    pendingAtmosFinal = false;
+    pendingAtmosInteractive = false;
+    atmosphere.applyAtmosphere({ forceEnv: true, interactive: false });
+  } else if (pendingAtmosInteractive) {
+    pendingAtmosInteractive = false;
+    atmosphere.applyAtmosphere({ forceEnv: false, interactive: true });
+  }
 
   atmosphere.update(now);
   if (atmosphere.state.playing) {
-    timeClock.textContent = formatHour(atmosphere.state.hour);
-    timePhase.textContent = phaseLabel(atmosphere.state.hour);
-    timeSlider.value = atmosphere.state.hour.toFixed(2);
+    updateTimeDial(atmosphere.state.hour);
+  }
+  if (!fogEnabled && scene.fog) {
+    scene.fog.near = 1e8;
+    scene.fog.far = 1e9;
   }
   updateCameraHud();
   const bakingShadows = shadowPending;
@@ -1104,7 +1373,7 @@ function animateFrame(now) {
     shadowBakeTier0: bakingShadows,
     occluderBoxes: getHeroOccluderBoxes(),
   });
-  bloomPass.strength.value = 0.15 * atmosphere.getGlowFactor();
+  bloomPass.strength.value = bloomEnabled ? 0.15 * atmosphere.getGlowFactor() : 0.0;
   postProcessing.render();
   if (bakingShadows) {
     dirtyFrames = Math.max(dirtyFrames, 1);

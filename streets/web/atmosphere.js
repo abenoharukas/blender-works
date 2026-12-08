@@ -82,16 +82,16 @@ const TIME_KEYFRAMES = [
     tyndall: 0.18,
   },
   {
-    hour: 6.15, // Asayake / Morning Glow (朝霞 — raking rose-gold sunrise & strong Tyndall rays)
-    zenith: '#162c72',
-    midSky: '#9c4b7a',
-    horizon: '#ff9254',
-    glowColor: '#ffb56b',
-    sunColor: '#ff9d52',
-    hemiSky: '#e89d8c',
-    hemiGround: '#3b2e2c',
-    hemiIntensity: 0.44,
-    fogColor: '#df9472',
+    hour: 6.15, // Asayake / Morning Glow (朝霞 — crisp morning blue aloft + rose-gold dawn clouds)
+    zenith: '#143682',
+    midSky: '#3d74c4',
+    horizon: '#c4d2e8',
+    glowColor: '#ff9e5e',
+    sunColor: '#ffb464',
+    hemiSky: '#7ea8e6',
+    hemiGround: '#63412c',
+    hemiIntensity: 0.54,
+    fogColor: '#a2b2cc',
     exposure: 0.78,
     envIntensity: 0.52,
     tyndall: 1.0,
@@ -157,33 +157,33 @@ const TIME_KEYFRAMES = [
     tyndall: 0.74,
   },
   {
-    hour: 17.5, // Pre-Sunset Golden Dusk (傍晚 — low raking orange shadows & blazing Tyndall shafts)
-    zenith: '#162566',
-    midSky: '#c8443c',
-    horizon: '#ff9636',
-    glowColor: '#ffb84d',
-    sunColor: '#ff782e',
-    hemiSky: '#d97e6a',
-    hemiGround: '#332420',
-    hemiIntensity: 0.40,
-    fogColor: '#d97d54',
-    exposure: 0.78,
-    envIntensity: 0.50,
-    tyndall: 1.08,
+    hour: 17.5, // Golden Sunset (傍晚 — deep blue sky + blazing fire clouds + golden sunlight bathing the city)
+    zenith: '#103b94',
+    midSky: '#2f6fc9',
+    horizon: '#c8d4e6',
+    glowColor: '#ff8a2e',
+    sunColor: '#ff9e36',
+    hemiSky: '#70a0e8',
+    hemiGround: '#965a26',
+    hemiIntensity: 0.62,
+    fogColor: '#b8b8c8',
+    exposure: 0.88,
+    envIntensity: 0.58,
+    tyndall: 1.15,
   },
   {
-    hour: 18.75, // Deep Royal Blue Hour (蓝调 — electric cobalt sky + rose-amber horizon afterglow)
-    zenith: '#071b56',
-    midSky: '#1444a6',
-    horizon: '#3c76cf',
-    glowColor: '#f27248',
-    sunColor: '#ff8252',
-    hemiSky: '#588cf0',
-    hemiGround: '#252c44',
-    hemiIntensity: 0.76,
-    fogColor: '#294d8f',
-    exposure: 0.88,
-    envIntensity: 0.72,
+    hour: 18.75, // Deep Blue Hour (蓝调 — deep dusk cobalt sky + glowing rose-orange horizon & twilight clouds)
+    zenith: '#051133',
+    midSky: '#0d2663',
+    horizon: '#1f4182',
+    glowColor: '#f06e3c',
+    sunColor: '#ff8a4e',
+    hemiSky: '#4068b4',
+    hemiGround: '#242538',
+    hemiIntensity: 0.72,
+    fogColor: '#19305e',
+    exposure: 0.90,
+    envIntensity: 0.62,
     tyndall: 0.22,
   },
   {
@@ -400,6 +400,12 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
     uMidSky: uniform(new THREE.Color('#1562d6')),
     uHorizon: uniform(new THREE.Color('#74bcf7')),
     uGlowColor: uniform(new THREE.Color('#ffb56b')),
+    uRoseColor: uniform(new THREE.Color('#e07898')),
+    uFireCloudColor: uniform(new THREE.Color('#ff5e36')),
+    uFireCloudGold: uniform(new THREE.Color('#ffd470')),
+    uCloudShadowColor: uniform(new THREE.Color('#3a2d5c')),
+    uFireCloudStrength: uniform(0.0),
+    uTyndall: uniform(0.0),
     uSunColor: uniform(new THREE.Color('#fff0d4')),
     uSunDirection: uniform(new THREE.Vector3(0.6, 0.55, -0.5)),
     uMoonDirection: uniform(new THREE.Vector3(-0.3, 0.55, -0.4)),
@@ -453,15 +459,19 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
     const dirXZ = dirLen.greaterThan(1e-4).select(direction.xz.div(dirLen), vec2(0.0, -1.0));
     const sunLen = length(sunNorm.xz);
     const sunXZ = sunLen.greaterThan(1e-4).select(sunNorm.xz.div(sunLen), vec2(-0.8, -0.6));
-    const azimGlow = pow(max(dot(dirXZ, sunXZ), 0.0), 2.2);
-    const horizonBelt = exp(up.mul(-6.8)).mul(azimGlow.mul(0.65).add(0.35));
-    color.assign(mix(color, skyUniforms.uGlowColor, clamp(horizonBelt.mul(skyUniforms.uAfterglowStrength), 0.0, 0.88)));
+    const azimRaw = max(dot(dirXZ, sunXZ), 0.0);
+    const azimGlow = pow(azimRaw, 1.4);
+    // Two-stage sunset afterglow (晚霞): rose-coral twilight arch + luminous golden-orange horizon
+    const roseBelt = exp(up.mul(-4.4)).mul(azimRaw.mul(0.65).add(0.35));
+    color.assign(mix(color, skyUniforms.uRoseColor, clamp(roseBelt.mul(skyUniforms.uAfterglowStrength).mul(0.55), 0.0, 0.56)));
+    const horizonBelt = exp(up.mul(-8.8)).mul(azimGlow.mul(0.72).add(0.28));
+    color.assign(mix(color, skyUniforms.uGlowColor, clamp(horizonBelt.mul(skyUniforms.uAfterglowStrength), 0.0, 0.90)));
 
     const sunElev = clamp(sunNorm.y.mul(4.5).add(0.38), 0.0, 1.0);
-    const sunClear = float(1.0).sub(smoothstep(0.48, 0.95, skyUniforms.uCloudCover));
-    const sunTerm = pow(sunDot, 2200.0).mul(11.0).mul(sunClear)
-      .add(pow(sunDot, 12.0).mul(0.34))
-      .add(pow(sunDot, 3.5).mul(0.14));
+    const sunClear = float(1.0).sub(smoothstep(0.72, 0.98, skyUniforms.uCloudCover));
+    const sunTerm = pow(sunDot, 1600.0).mul(14.0).mul(sunClear)
+      .add(pow(sunDot, 14.0).mul(0.45))
+      .add(pow(sunDot, 3.8).mul(0.14));
     color.addAssign(skyUniforms.uSunColor.mul(sunTerm).mul(sunElev));
 
     If(skyUniforms.uStarIntensity.greaterThan(0.01).and(up.greaterThan(0.03)), () => {
@@ -483,17 +493,47 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
       color.addAssign(vec3(0.84, 0.91, 1.0).mul(moonDisc.mul(2.4).add(moonHalo)).mul(moonClear).mul(skyUniforms.uMoonVisibility));
     });
 
+    const cloudCoverage = float(0.0).toVar();
     If(up.greaterThan(0.012).and(skyUniforms.uCloudCover.greaterThan(0.02)), () => {
       const windDrift = vec2(skyUniforms.uTime.mul(0.007), skyUniforms.uTime.mul(0.0028));
-      const uv = direction.xz.div(up.add(0.15)).mul(0.52).add(vec2(7.3, 2.1)).add(windDrift);
-      const pattern = tslFbm(uv.mul(1.35));
-      const threshold = mix(0.72, 0.26, skyUniforms.uCloudCover);
-      const coverage = smoothstep(threshold, threshold.add(0.24), pattern).mul(smoothstep(0.015, 0.20, up));
-      const rim = pow(sunDot, 5.0).mul(float(1.0).sub(coverage.mul(0.55))).mul(sunElev);
-      const litCloud = skyUniforms.uCloudTint.mul(pattern.mul(0.20).add(0.84)).add(skyUniforms.uGlowColor.mul(rim).mul(0.55));
-      const darkCloud = mix(skyUniforms.uMidSky.mul(0.65), vec3(0.16, 0.20, 0.28), 0.62);
+      const uv = direction.xz.div(up.add(0.18)).mul(0.50).add(vec2(7.3, 2.1)).add(windDrift);
+      // High-contrast sculpted altocumulus + wind-streaked cirrus (never a flat gray blanket!)
+      const broad = tslFbm(uv.mul(vec2(0.85, 1.9)));
+      const wisps = tslFbm(uv.mul(vec2(2.2, 3.8)).add(vec2(3.1, -1.7)));
+      const pattern = broad.mul(0.65).add(wisps.mul(0.35));
+      // tslFbm concentrates in [0.36..0.66]; map threshold inside that band so sky gaps stay visible!
+      const threshold = mix(0.61, 0.43, skyUniforms.uCloudCover);
+      const coverage = smoothstep(threshold, threshold.add(0.15), pattern).mul(smoothstep(0.015, 0.14, up));
+      cloudCoverage.assign(coverage);
+      const density = clamp(pattern.sub(threshold).div(0.22), 0.0, 1.0);
+      const rim = pow(sunDot, 3.5).mul(float(1.0).sub(density.mul(0.55))).mul(sunElev);
+      const dayCloud = skyUniforms.uCloudTint.mul(density.mul(0.16).add(0.86)).add(skyUniforms.uGlowColor.mul(rim).mul(0.55));
+      // Vivid sunset fire clouds (火烧云): glowing molten gold rims & crimson-tangerine bellies vs plum-indigo ridges
+      const fireEdge = float(1.0).sub(smoothstep(0.15, 0.85, density));
+      const fireAzim = azimRaw.mul(0.55).add(0.45);
+      const fireUnder = mix(skyUniforms.uFireCloudColor, skyUniforms.uFireCloudGold, clamp(fireEdge.mul(0.78).add(pow(sunDot, 2.6).mul(0.6)), 0.0, 1.0));
+      const fireCloud = mix(skyUniforms.uCloudShadowColor, fireUnder, clamp(fireAzim.mul(fireEdge.mul(0.80).add(0.32)), 0.0, 1.0))
+        .add(skyUniforms.uFireCloudGold.mul(rim).mul(1.15));
+      const litCloud = mix(dayCloud, fireCloud, skyUniforms.uFireCloudStrength);
+      const darkCloud = mix(skyUniforms.uMidSky.mul(0.58), vec3(0.16, 0.20, 0.28), 0.58);
       const cloud = mix(litCloud, darkCloud, skyUniforms.uCloudDarkness);
-      color.assign(mix(color, cloud, coverage.mul(mix(0.84, 0.95, skyUniforms.uCloudCover))));
+      color.assign(mix(color, cloud, coverage.mul(mix(0.82, 0.94, skyUniforms.uCloudCover))));
+    });
+
+    // Radial Tyndall crepuscular sunbeams (丁达尔光束) streaming from the sun through cloud breaks
+    If(skyUniforms.uTyndall.greaterThan(0.02).and(sunDot.greaterThan(0.12)), () => {
+      const sunRight = vec3(sunXZ.y.negate(), 0.0, sunXZ.x);
+      const sunUp = vec3(sunXZ.x.negate().mul(sunNorm.y), sunLen, sunXZ.y.negate().mul(sunNorm.y));
+      const rel = direction.sub(sunNorm.mul(sunDot));
+      const rel2 = vec2(dot(rel, sunRight), dot(rel, sunUp));
+      const rayUnit = rel2.div(length(rel2).add(0.001));
+      const rayN = tslNoise(rayUnit.mul(4.8).add(vec2(1.3, 2.7))).mul(0.55)
+        .add(tslNoise(rayUnit.mul(11.5).add(vec2(5.1, -3.2))).mul(0.45));
+      const shafts = pow(clamp(rayN, 0.0, 1.0), 2.1)
+        .mul(pow(sunDot, 2.6))
+        .mul(float(1.0).sub(cloudCoverage.mul(0.42)))
+        .mul(smoothstep(0.0, 0.16, up.add(0.04)));
+      color.addAssign(skyUniforms.uSunColor.mul(shafts).mul(skyUniforms.uTyndall).mul(0.58));
     });
 
     return vec4(color, 1.0);
@@ -503,6 +543,7 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
     side: THREE.BackSide,
     depthWrite: false,
     toneMapped: false,
+    fog: false,
   });
   skyMaterial.colorNode = skyColorNode();
   skyMaterial.uniforms = skyUniforms;
@@ -740,6 +781,21 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
 
   function bakeStackLightVolume(entry) {
     const vol = ensureStackLightVolume(entry);
+    // Skip CPU BFS flood-fill & 1.5 MB 3D texture upload when circuit intensities haven't changed.
+    if (entry.lampMaterials && vol.lastSig !== undefined) {
+      let sig = '';
+      for (let i = 0; i < entry.lampMaterials.length; i++) {
+        sig += `${Math.round((entry.lampMaterials[i].emissiveIntensity ?? 0) * 10)},`;
+      }
+      if (sig === vol.lastSig) return;
+      vol.lastSig = sig;
+    } else if (entry.lampMaterials) {
+      let sig = '';
+      for (let i = 0; i < entry.lampMaterials.length; i++) {
+        sig += `${Math.round((entry.lampMaterials[i].emissiveIntensity ?? 0) * 10)},`;
+      }
+      vol.lastSig = sig;
+    }
     entry.group.updateMatrixWorld(true);
     vol.uInvMat.value.copy(entry.group.matrixWorld).invert();
 
@@ -1010,31 +1066,28 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
     if (groundMesh?.material) record(groundMesh.material);
   }
 
-  // ------------------------------------------------------------------ PMREM dynamic environment
+  // ------------------------------------------------------------------ Static PMREM environment (zero runtime stutter)
+  // Bake a clean neutral sky reflection map ONCE at startup and never replace
+  // scene.environment at runtime. In WebGPU, replacing scene.environment invalidates
+  // PBR bind groups across hundreds of materials; scaling scene.environmentIntensity
+  // + dynamic directional/hemisphere lights keeps time/weather scrubbing silky-smooth.
   const pmrem = new THREE.PMREMGenerator(renderer);
-  const envScene = new THREE.Scene();
-  const envSky = sky.clone();
-  envScene.add(envSky);
   let currentEnvTarget = null;
-  let lastBakedHour = -99;
-  let lastBakedWeather = '';
-  let lastBakedTimeMs = 0;
 
-  function bakeEnvironment(force = false) {
-    const now = performance.now();
-    const hourDelta = Math.abs(state.hour - lastBakedHour);
-    const weatherChanged = state.weather !== lastBakedWeather;
-    if (!force && !weatherChanged && hourDelta < 0.35) return;
-    if (!force && now - lastBakedTimeMs < 140) return;
-
-    envSky.material = skyMaterial;
-    const nextTarget = pmrem.fromScene(envScene, 0, 1, 20000);
-    if (currentEnvTarget) currentEnvTarget.dispose();
-    currentEnvTarget = nextTarget;
-    scene.environment = nextTarget.texture;
-    lastBakedHour = state.hour;
-    lastBakedWeather = state.weather;
-    lastBakedTimeMs = now;
+  function ensureStaticEnvironment() {
+    if (currentEnvTarget) return;
+    const envScene = new THREE.Scene();
+    const envMat = new THREE.MeshBasicNodeMaterial({ side: THREE.BackSide, depthWrite: false, toneMapped: false });
+    const envDir = normalize(positionWorld);
+    const envUp = clamp(envDir.y, 0.0, 1.0);
+    const envCol = mix(vec3(0.42, 0.48, 0.58), mix(vec3(0.24, 0.42, 0.68), vec3(0.09, 0.19, 0.42), smoothstep(0.22, 0.9, envUp)), smoothstep(0.0, 0.35, envUp));
+    envMat.colorNode = vec4(envCol, 1.0);
+    const envSphere = new THREE.Mesh(new THREE.SphereGeometry(500, 24, 16), envMat);
+    envScene.add(envSphere);
+    currentEnvTarget = pmrem.fromScene(envScene, 0, 1, 1000);
+    scene.environment = currentEnvTarget.texture;
+    envSphere.geometry.dispose();
+    envMat.dispose();
   }
 
   // ------------------------------------------------------------------ state
@@ -1049,7 +1102,7 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
   let lastShadowHour = -99;
 
 
-  function applyAtmosphere({ forceEnv = false } = {}) {
+  function applyAtmosphere({ forceEnv = false, interactive = false } = {}) {
     const h = ((state.hour % 24) + 24) % 24;
     const kf = sampleTimeKeyframes(h);
 
@@ -1063,16 +1116,16 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
       ? Math.pow(rawSin, 0.66) * 39.0
       : -Math.pow(-rawSin, 0.85) * 48.0;
 
-    // Keep azimuth strongly cross-street throughout daytime so facades & plinths always cast bold diagonal shadows:
-    // Sweeps +118 deg (ENE morning) -> +64 deg (late morning) -> -62 deg (13:30 Day) -> -116 deg (17:30 WNW Sunset)
+    // Sweeps +116 deg (ENE morning) -> +64 deg (late morning) -> -62 deg (13:30 Day) -> -98 deg (17:30-18:15 West Sunset)
+    // Keeping Sunset around -88..-98 deg puts the sun visibly in the western sky while raking golden light across the street & Stack facades!
     let sunAzimDeg;
     if (dayProgress <= 0.46) {
-      sunAzimDeg = THREE.MathUtils.lerp(122, 58, THREE.MathUtils.clamp(dayProgress / 0.46, 0, 1));
+      sunAzimDeg = THREE.MathUtils.lerp(116, 58, THREE.MathUtils.clamp(dayProgress / 0.46, 0, 1));
     } else if (dayProgress <= 0.60) {
       const tMid = (dayProgress - 0.46) / 0.14;
       sunAzimDeg = THREE.MathUtils.lerp(58, -58, tMid * tMid * (3 - 2 * tMid));
     } else {
-      sunAzimDeg = THREE.MathUtils.lerp(-58, -118, THREE.MathUtils.clamp((dayProgress - 0.60) / 0.40, 0, 1));
+      sunAzimDeg = THREE.MathUtils.lerp(-58, -98, THREE.MathUtils.clamp((dayProgress - 0.60) / 0.40, 0, 1));
     }
 
     const sunDir = new THREE.Vector3().setFromSphericalCoords(
@@ -1099,10 +1152,20 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
       (h < 5.2 ? 1.0 - THREE.MathUtils.smoothstep(h, 4.2, 5.1) : 0.0) +
       (h > 19.2 ? THREE.MathUtils.smoothstep(h, 19.3, 20.3) : 0.0);
 
-    // Weather modifiers
+    // Golden hour & dramatic sunset fire-cloud (火烧云) envelopes
+    const goldenHourFactor =
+      THREE.MathUtils.smoothstep(h, 5.5, 6.15) * (1.0 - THREE.MathUtils.smoothstep(h, 6.45, 7.6)) +
+      THREE.MathUtils.smoothstep(h, 16.5, 17.35) * (1.0 - THREE.MathUtils.smoothstep(h, 17.85, 18.55));
+    const fireCloudFactor = THREE.MathUtils.clamp(
+      goldenHourFactor * 1.0 + blueHourFactor * 0.58,
+      0,
+      1,
+    );
+
+    // Weather modifiers — lift clear-sky cloud bands at dawn/sunset so fire clouds sweep across the sky
     const w = state.weather;
     const inten = state.intensity;
-    let cloudCover = 0.24;
+    let cloudCover = 0.24 + fireCloudFactor * 0.26;
     let cloudDarkness = 0.0;
     let sunDamp = 1.0;
     let fogNear = 1150;
@@ -1112,11 +1175,12 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
     let exposureBoost = 1.0;
 
     if (w === 'cloudy') {
-      cloudCover = 0.65 + 0.25 * inten;
-      cloudDarkness = 0.25 + 0.2 * inten;
-      sunDamp = 1.0 - 0.48 * inten;
-      fogNear = 560;
-      fogFar = 2900;
+      // Dramatic broken clouds with clear blue sky gaps — peak fire-cloud sky at Sunset!
+      cloudCover = 0.46 + 0.18 * inten;
+      cloudDarkness = 0.04 + 0.08 * inten;
+      sunDamp = 1.0 - 0.16 * inten;
+      fogNear = 760;
+      fogFar = 3400;
     } else if (w === 'rain') {
       cloudCover = 0.88 + 0.1 * inten;
       cloudDarkness = 0.56 + 0.24 * inten;
@@ -1146,6 +1210,18 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
     skyMaterial.uniforms.uMidSky.value.copy(kf.midSky);
     skyMaterial.uniforms.uHorizon.value.copy(kf.horizon);
     skyMaterial.uniforms.uGlowColor.value.copy(kf.glowColor);
+    const clearWeatherWeight = (w === 'clear' || w === 'cloudy') ? 1.0 : 0.15;
+    skyMaterial.uniforms.uFireCloudStrength.value = fireCloudFactor * clearWeatherWeight;
+    skyMaterial.uniforms.uTyndall.value = kf.tyndall * clearWeatherWeight * sunDamp;
+    skyMaterial.uniforms.uFireCloudColor.value
+      .set('#ff4f28')
+      .lerp(new THREE.Color('#e04868'), blueHourFactor * 0.65);
+    skyMaterial.uniforms.uFireCloudGold.value
+      .set('#ffe07d')
+      .lerp(new THREE.Color('#ff8e52'), blueHourFactor * 0.72);
+    skyMaterial.uniforms.uCloudShadowColor.value
+      .set('#4c346b')
+      .lerp(new THREE.Color('#1a234a'), blueHourFactor * 0.75);
     if (w === 'rain') {
       skyMaterial.uniforms.uZenith.value.lerp(new THREE.Color('#1f2836'), 0.55 * inten);
       skyMaterial.uniforms.uMidSky.value.lerp(new THREE.Color('#344050'), 0.55 * inten);
@@ -1161,10 +1237,10 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
       skyMaterial.uniforms.uHorizon.value.lerp(overcastGray, 0.62 * inten);
     }
     skyMaterial.uniforms.uSunColor.value.copy(kf.sunColor);
-    // Keep Blue-Hour afterglow anchored to the western sunset azimuth (-120 deg)
+    // Keep Blue-Hour afterglow anchored to the western sunset azimuth (-102 deg)
     const skySunDir = sunElevDeg > -2.0
       ? sunDir
-      : new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(92), THREE.MathUtils.degToRad(-120));
+      : new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(92), THREE.MathUtils.degToRad(-102));
     skyMaterial.uniforms.uSunDirection.value.copy(skySunDir);
     skyMaterial.uniforms.uMoonDirection.value.copy(moonDir);
     skyMaterial.uniforms.uStarIntensity.value =
@@ -1172,21 +1248,22 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
     skyMaterial.uniforms.uMoonVisibility.value = moonUpFactor * (1.0 - blueHourFactor * 0.55);
     skyMaterial.uniforms.uCloudCover.value = cloudCover;
     skyMaterial.uniforms.uCloudDarkness.value = cloudDarkness;
-    skyMaterial.uniforms.uAfterglowStrength.value = THREE.MathUtils.clamp(dawnDuskGlow * 0.92 + blueHourFactor * 0.68, 0, 1);
+    skyMaterial.uniforms.uAfterglowStrength.value = THREE.MathUtils.clamp(dawnDuskGlow * 0.92 + blueHourFactor * 0.62, 0, 0.94);
 
-    // Cloud tint picks up rose-gold dawn/sunset fire, electric periwinkle in blue hour, and moonlit slate at night
+    // Cloud tint stays crisp white-gold in sunset, muted slate-blue in blue hour, and dark slate at night
     const warmFactor = THREE.MathUtils.clamp(1.0 - Math.abs(sunElevDeg - 8) / 18, 0, 1) * (1 - nightFactor * 0.7);
     skyMaterial.uniforms.uCloudTint.value
       .set('#f8fbff')
-      .lerp(kf.glowColor, warmFactor * 0.65)
+      .lerp(kf.glowColor, warmFactor * 0.45)
       .lerp(new THREE.Color('#344870'), Math.min(1, deepNightFactor) * 0.72)
-      .lerp(new THREE.Color('#8ba8e8'), blueHourFactor * 0.78);
+      .lerp(new THREE.Color('#5a76ad'), blueHourFactor * 0.78);
 
-    // Directional Sun / Blue-Hour Sky Key / Crisp Moonlight (strong chiaroscuro shadows!)
+    // Directional Sun / Blue-Hour Sky Key / Crisp Moonlight — punchy golden-hour bath at Sunset/Dawn
     if (sunElevDeg > -1.5) {
       sunLight.position.copy(sunDir).multiplyScalar(1800);
       sunLight.color.copy(kf.sunColor);
-      sunLight.intensity = (1.15 + 3.75 * sunUpFactor) * sunDamp;
+      const goldenBoost = 1.0 + goldenHourFactor * 0.65;
+      sunLight.intensity = (1.25 + 3.85 * sunUpFactor) * goldenBoost * sunDamp;
     } else if (blueHourFactor > 0.05) {
       const twilightDir = new THREE.Vector3().setFromSphericalCoords(
         1,
@@ -1375,13 +1452,14 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
     snowMesh.visible = w === 'snow';
     snowMat.opacity = 0.45 + 0.45 * inten;
 
-    // Update shadow map when sun/moon moves > 0.12h
-    if (Math.abs(h - lastShadowHour) >= 0.12 || forceEnv) {
+    // Throttle shadow-map re-bakes during fast interactive dragging
+    const shadowStep = interactive ? 0.55 : 0.12;
+    if (Math.abs(h - lastShadowHour) >= shadowStep || forceEnv) {
       sunLight.shadow.needsUpdate = true;
       lastShadowHour = h;
     }
 
-    bakeEnvironment(forceEnv);
+    ensureStaticEnvironment();
   }
 
   // ------------------------------------------------------------------ per-frame tick
@@ -1458,17 +1536,17 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
     getGlowFactor() {
       return currentGlowFactor;
     },
-    setTime(hour, { forceEnv = true } = {}) {
+    setTime(hour, { forceEnv = true, interactive = false } = {}) {
       state.hour = ((hour % 24) + 24) % 24;
-      applyAtmosphere({ forceEnv });
+      applyAtmosphere({ forceEnv, interactive });
     },
-    setWeather(weather, { forceEnv = true } = {}) {
+    setWeather(weather, { forceEnv = true, interactive = false } = {}) {
       state.weather = weather;
-      applyAtmosphere({ forceEnv });
+      applyAtmosphere({ forceEnv, interactive });
     },
-    setIntensity(intensity) {
+    setIntensity(intensity, { forceEnv = false, interactive = false } = {}) {
       state.intensity = THREE.MathUtils.clamp(intensity, 0.15, 1.0);
-      applyAtmosphere({ forceEnv: true });
+      applyAtmosphere({ forceEnv, interactive });
     },
     setPlaying(playing) {
       state.playing = Boolean(playing);

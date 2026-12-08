@@ -82,35 +82,50 @@
       <aside id="env-panel" class="env-panel" aria-label="Time of day and weather controls">
         <div class="panel-bar">
           <span class="panel-bar-title">Environment</span>
-          <button id="env-toggle" class="panel-toggle" type="button" aria-expanded="true" aria-controls="env-panel" title="Collapse environment panel">−</button>
+          <div class="panel-bar-actions">
+            <button id="time-play" class="mini-btn" type="button" title="Play / Pause cycle (P)">▶</button>
+            <button id="time-speed" class="mini-btn" type="button" title="Cycle speed">1×</button>
+            <button id="env-toggle" class="panel-toggle" type="button" aria-expanded="true" aria-controls="env-panel" title="Collapse environment panel">−</button>
+          </div>
         </div>
-        <section class="block">
+
+        <section class="block dial-block">
           <div class="section-head">
-            <span>Time · 24H</span>
-            <span id="time-phase" class="hint">Night · 黑夜</span>
+            <span>Time of Day</span>
+            <span id="time-phase" class="dial-head-val">22:30 · 夜晚</span>
           </div>
-          <div class="time-readout-row">
-            <span id="time-clock" class="time-clock">22:30</span>
-            <div class="time-transport">
-              <button id="time-play" class="mini-btn" title="Play / Pause cycle (P)">▶</button>
-              <button id="time-speed" class="mini-btn" title="Cycle speed">1×</button>
-            </div>
+          <div id="time-dial-wrap" class="time-dial-wrap" role="slider" aria-label="Time of day 24-hour clock" aria-valuemin="0" aria-valuemax="24" aria-valuenow="22.5" tabindex="0">
+            <svg id="time-dial-svg" class="time-dial-svg" viewBox="0 0 240 240" aria-hidden="true"></svg>
           </div>
-          <input id="time-slider" class="time-slider" type="range" min="0" max="24" step="0.05" value="22.5" aria-label="Hour of day" />
-          <div id="time-presets" class="preset-grid"></div>
         </section>
 
         <section class="block">
-          <div class="section-head">
-            <span>Weather · 天气</span>
-            <span id="weather-label" class="hint">Clear · 晴朗</span>
-          </div>
-          <div id="weather-buttons" class="weather-grid"></div>
           <div class="intensity-row">
-            <label for="weather-intensity" class="hint">Intensity</label>
-            <input id="weather-intensity" class="intensity-slider" type="range" min="0.15" max="1" step="0.05" value="0.75" />
-            <span id="weather-intensity-val" class="hint">75%</span>
+            <div class="slider-head">
+              <label for="weather-intensity" class="slider-label">Rain Intensity</label>
+              <span id="weather-intensity-val" class="slider-val">75%</span>
+            </div>
+            <input id="weather-intensity" class="ns-slider" type="range" min="0.15" max="1" step="0.05" value="0.75" />
+            <div class="slider-ticks" aria-hidden="true"></div>
           </div>
+        </section>
+
+        <section class="block toggle-list">
+          <label class="toggle-row">
+            <span>Light Bloom / 灯光光晕</span>
+            <input id="toggle-bloom" class="toggle-input" type="checkbox" checked />
+            <span class="toggle-pill"></span>
+          </label>
+          <label class="toggle-row">
+            <span>Distance Fog / 远景雾</span>
+            <input id="toggle-fog" class="toggle-input" type="checkbox" checked />
+            <span class="toggle-pill"></span>
+          </label>
+          <label class="toggle-row">
+            <span>Rain / 下雨天</span>
+            <input id="toggle-rain" class="toggle-input" type="checkbox" />
+            <span class="toggle-pill"></span>
+          </label>
         </section>
       </aside>
 
