@@ -17,6 +17,7 @@ import {
   materialEmissive,
   max,
   mix,
+  normalWorld,
   normalize,
   positionWorld,
   pow,
@@ -547,17 +548,22 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
     nightLights.push(pt);
   }
 
-  // Full-building 3D interior irradiance volume (Data3DTexture) for The Stack:
+  // Full-building wall-occluded 3D interior irradiance volume (Data3DTexture) for The Stack:
   // Illuminates EVERY lit room across all 64 storeys simultaneously and completely
-  // independently of camera distance or viewing angle (zero camera-sorted popping,
-  // zero exterior glass glare, 1 hardware trilinear lookup per interior fragment).
+  // independently of camera distance or angle, while respecting Stack_Interior_Wall,
+  // Stack_Core, and floor slabs so light NEVER bleeds through partition walls into
+  // unlit neighbouring rooms.
   const STACK_INTERIOR_SURFACE_RE =
     /^Stack_(Interior_Wall|Ceiling_Slab|Slabs|Core|Core_Steel|Desk_Wood|Desk_Metal|Desk_Partition)$/;
+  const STACK_WALL_OCCLUDER_RE = /^Stack_(Interior_Wall|Core)$/;
+  const STACK_SLAB_OCCLUDER_RE = /^Stack_(Slabs|Ceiling_Slab)$/;
   const STACK_EMITTER_RE =
     /^Stack_(Light_(Daylight|Warm)_G\d+|Mall_Glow|Light_Warm)/;
-  const STACK_VOL_W = 32;
-  const STACK_VOL_H = 96;
-  const STACK_VOL_D = 16;
+  // Exact 2.0 m X/Y voxel pitch aligned to The Stack's 4 m apartment walls (x = 4k)
+  // and 4 m apartment slabs (y = 175 + 4f), and 1.3 m Z pitch aligned to |z| = 11.8 m.
+  const STACK_VOL_W = 58;
+  const STACK_VOL_H = 152;
+  const STACK_VOL_D = 32;
   const _stackWarmWhite = new THREE.Color(0xfff5e6);
   const _stackTmpColor = new THREE.Color();
 
@@ -565,28 +571,97 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
     if (entry.stackLightVol) return entry.stackLightVol;
     entry.group.updateMatrixWorld(true);
     const invMat = new THREE.Matrix4().copy(entry.group.matrixWorld).invert();
-    const box = new THREE.Box3();
-    const _v = new THREE.Vector3();
+    const boxMin = new THREE.Vector3(-58.0, -1.0, -20.8);
+    const boxSize = new THREE.Vector3(116.0, 304.0, 41.6);
+    const W = STACK_VOL_W;
+    const H = STACK_VOL_H;
+    const D = STACK_VOL_D;
+    const W1 = W + 1;
+    const H1 = H + 1;
     const _toLocal = new THREE.Matrix4();
+    const _v0 = new THREE.Vector3();
+    const _v1 = new THREE.Vector3();
+    const _v2 = new THREE.Vector3();
+    const _e1 = new THREE.Vector3();
+    const _e2 = new THREE.Vector3();
+    const _n = new THREE.Vector3();
 
-    // Measure The Stack's local-space bounding box from interior/emitter meshes
+    // 1. Rasterize opaque partition walls, cores, and floor slabs into face-barrier grids
+    const wallX = new Uint8Array(W1 * H * D);
+    const wallY = new Uint8Array(W * H1 * D);
+    const wallZ = new Uint8Array(W * H * (D + 1));
+
     entry.group.traverse((obj) => {
       if (!obj.isMesh || !obj.geometry?.attributes?.position) return;
       const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-      if (!mats.some((m) => m && (STACK_INTERIOR_SURFACE_RE.test(m.name || '') || STACK_EMITTER_RE.test(m.name || '')))) {
-        return;
-      }
-      if (!obj.geometry.boundingBox) obj.geometry.computeBoundingBox();
-      if (!obj.geometry.boundingBox) return;
+      const isWall = mats.some((m) => m && STACK_WALL_OCCLUDER_RE.test(m.name || ''));
+      const isSlab = mats.some((m) => m && STACK_SLAB_OCCLUDER_RE.test(m.name || ''));
+      if (!isWall && !isSlab) return;
+      const pos = obj.geometry.attributes.position;
+      const idx = obj.geometry.index;
+      const triCount = idx ? Math.floor(idx.count / 3) : Math.floor(pos.count / 3);
       _toLocal.multiplyMatrices(invMat, obj.matrixWorld);
-      box.union(obj.geometry.boundingBox.clone().applyMatrix4(_toLocal));
-    });
-    if (box.isEmpty()) box.set(new THREE.Vector3(-60, 0, -22), new THREE.Vector3(60, 305, 22));
-    box.expandByScalar(0.5);
-    const boxMin = box.min.clone();
-    const boxSize = box.getSize(new THREE.Vector3()).max(new THREE.Vector3(1, 1, 1));
 
-    // Collect unique (vx, vy, vz, mat) emitter cells across all 64 storeys
+      for (let t = 0; t < triCount; t++) {
+        const i0 = idx ? idx.getX(t * 3) : t * 3;
+        const i1 = idx ? idx.getX(t * 3 + 1) : t * 3 + 1;
+        const i2 = idx ? idx.getX(t * 3 + 2) : t * 3 + 2;
+        _v0.fromBufferAttribute(pos, i0).applyMatrix4(_toLocal);
+        _v1.fromBufferAttribute(pos, i1).applyMatrix4(_toLocal);
+        _v2.fromBufferAttribute(pos, i2).applyMatrix4(_toLocal);
+        _e1.subVectors(_v1, _v0);
+        _e2.subVectors(_v2, _v0);
+        _n.crossVectors(_e1, _e2);
+        const nLen = _n.length();
+        if (nLen < 1e-5) continue;
+        _n.divideScalar(nLen);
+
+        const minX = Math.min(_v0.x, _v1.x, _v2.x);
+        const maxX = Math.max(_v0.x, _v1.x, _v2.x);
+        const minY = Math.min(_v0.y, _v1.y, _v2.y);
+        const maxY = Math.max(_v0.y, _v1.y, _v2.y);
+        const minZ = Math.min(_v0.z, _v1.z, _v2.z);
+        const maxZ = Math.max(_v0.z, _v1.z, _v2.z);
+
+        if (isWall && Math.abs(_n.x) > 0.7) {
+          const xPlane = (_v0.x + _v1.x + _v2.x) / 3;
+          const ix = Math.max(0, Math.min(W, Math.round(((xPlane - boxMin.x) / boxSize.x) * W)));
+          const y0 = Math.max(0, Math.min(H - 1, Math.floor(((minY + 0.08 - boxMin.y) / boxSize.y) * H)));
+          const y1 = Math.max(0, Math.min(H - 1, Math.floor(((maxY - 0.08 - boxMin.y) / boxSize.y) * H)));
+          const z0 = Math.max(0, Math.min(D - 1, Math.floor(((minZ + 0.08 - boxMin.z) / boxSize.z) * D)));
+          const z1 = Math.max(0, Math.min(D - 1, Math.floor(((maxZ - 0.08 - boxMin.z) / boxSize.z) * D)));
+          for (let z = z0; z <= z1; z++) {
+            const zOff = z * H * W1;
+            for (let y = y0; y <= y1; y++) wallX[zOff + y * W1 + ix] = 1;
+          }
+        } else if (isWall && Math.abs(_n.z) > 0.7) {
+          const zPlane = (_v0.z + _v1.z + _v2.z) / 3;
+          const iz = Math.max(0, Math.min(D, Math.round(((zPlane - boxMin.z) / boxSize.z) * D)));
+          const x0 = Math.max(0, Math.min(W - 1, Math.floor(((minX + 0.08 - boxMin.x) / boxSize.x) * W)));
+          const x1 = Math.max(0, Math.min(W - 1, Math.floor(((maxX - 0.08 - boxMin.x) / boxSize.x) * W)));
+          const y0 = Math.max(0, Math.min(H - 1, Math.floor(((minY + 0.08 - boxMin.y) / boxSize.y) * H)));
+          const y1 = Math.max(0, Math.min(H - 1, Math.floor(((maxY - 0.08 - boxMin.y) / boxSize.y) * H)));
+          const zOff = iz * H * W;
+          for (let y = y0; y <= y1; y++) {
+            const yOff = zOff + y * W;
+            for (let x = x0; x <= x1; x++) wallZ[yOff + x] = 1;
+          }
+        } else if (isSlab && Math.abs(_n.y) > 0.7) {
+          const yPlane = (_v0.y + _v1.y + _v2.y) / 3;
+          const iy = Math.max(0, Math.min(H, Math.round(((yPlane - boxMin.y) / boxSize.y) * H)));
+          const x0 = Math.max(0, Math.min(W - 1, Math.floor(((minX + 0.08 - boxMin.x) / boxSize.x) * W)));
+          const x1 = Math.max(0, Math.min(W - 1, Math.floor(((maxX - 0.08 - boxMin.x) / boxSize.x) * W)));
+          const z0 = Math.max(0, Math.min(D - 1, Math.floor(((minZ + 0.08 - boxMin.z) / boxSize.z) * D)));
+          const z1 = Math.max(0, Math.min(D - 1, Math.floor(((maxZ - 0.08 - boxMin.z) / boxSize.z) * D)));
+          for (let z = z0; z <= z1; z++) {
+            const yOff = z * H1 * W + iy * W;
+            for (let x = x0; x <= x1; x++) wallY[yOff + x] = 1;
+          }
+        }
+      }
+    });
+
+    // 2. Collect unique (vx, vy, vz, mat) emitter cells across all 64 storeys
     const cellSet = new Map();
     entry.group.traverse((obj) => {
       if (!obj.isMesh || !obj.geometry?.attributes?.position) return;
@@ -595,24 +670,25 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
       _toLocal.multiplyMatrices(invMat, obj.matrixWorld);
       for (const mat of mats) {
         if (!mat || !STACK_EMITTER_RE.test(mat.name || '')) continue;
-        const step = Math.max(1, Math.floor(pos.count / 1600));
+        const step = Math.max(1, Math.floor(pos.count / 2400));
         for (let vi = 0; vi < pos.count; vi += step) {
-          _v.fromBufferAttribute(pos, vi).applyMatrix4(_toLocal);
-          const vx = Math.max(0, Math.min(STACK_VOL_W - 1, Math.floor(((_v.x - boxMin.x) / boxSize.x) * STACK_VOL_W)));
-          const vy = Math.max(0, Math.min(STACK_VOL_H - 1, Math.floor(((_v.y - boxMin.y) / boxSize.y) * STACK_VOL_H)));
-          const vz = Math.max(0, Math.min(STACK_VOL_D - 1, Math.floor(((_v.z - boxMin.z) / boxSize.z) * STACK_VOL_D)));
+          _v0.fromBufferAttribute(pos, vi).applyMatrix4(_toLocal);
+          const vx = Math.max(0, Math.min(W - 1, Math.floor(((_v0.x - boxMin.x) / boxSize.x) * W)));
+          const vy = Math.max(0, Math.min(H - 1, Math.floor(((_v0.y - boxMin.y) / boxSize.y) * H)));
+          const vz = Math.max(0, Math.min(D - 1, Math.floor(((_v0.z - boxMin.z) / boxSize.z) * D)));
           const key = `${mat.uuid}|${vx}|${vy}|${vz}`;
           if (!cellSet.has(key)) cellSet.set(key, { mat, vx, vy, vz });
         }
       }
     });
 
-    const data = new Uint8Array(STACK_VOL_W * STACK_VOL_H * STACK_VOL_D * 4);
-    const tex = new THREE.Data3DTexture(data, STACK_VOL_W, STACK_VOL_H, STACK_VOL_D);
+    const data = new Uint8Array(W * H * D * 4);
+    const tex = new THREE.Data3DTexture(data, W, H, D);
     tex.format = THREE.RGBAFormat;
     tex.type = THREE.UnsignedByteType;
-    tex.minFilter = THREE.LinearFilter;
-    tex.magFilter = THREE.LinearFilter;
+    // NearestFilter prevents trilinear bleeding across partition wall boundaries
+    tex.minFilter = THREE.NearestFilter;
+    tex.magFilter = THREE.NearestFilter;
     tex.wrapS = THREE.ClampToEdgeWrapping;
     tex.wrapT = THREE.ClampToEdgeWrapping;
     tex.wrapR = THREE.ClampToEdgeWrapping;
@@ -622,9 +698,12 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
     const uInvMat = uniform(invMat);
     const uBoxMin = uniform(boxMin);
     const uBoxSize = uniform(boxSize);
-    const uStrength = uniform(0.58);
+    const uStrength = uniform(0.62);
 
-    const localPos = uInvMat.mul(vec4(positionWorld, 1.0)).xyz;
+    // Bias lookup 0.35 m inward along surface normal so each face of a shared
+    // partition wall samples strictly inside its own room (lit side vs dark side).
+    const sampleWorld = positionWorld.add(normalWorld.mul(0.35));
+    const localPos = uInvMat.mul(vec4(sampleWorld, 1.0)).xyz;
     const uvw = clamp(localPos.sub(uBoxMin).div(uBoxSize), 0.0, 1.0);
     const roomLight = texture3D(tex, uvw).rgb.mul(uStrength);
     const roomEmissiveNode = materialColor.rgb.mul(roomLight).add(materialEmissive);
@@ -639,20 +718,38 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
       }
     });
 
-    entry.stackLightVol = { data, tex, uInvMat, cells: [...cellSet.values()] };
+    entry.stackLightVol = {
+      data,
+      tex,
+      uInvMat,
+      wallX,
+      wallY,
+      wallZ,
+      cells: [...cellSet.values()],
+      visited: new Int32Array(W * H * D),
+      visitStamp: 0,
+      queueX: new Int16Array(128),
+      queueY: new Int16Array(128),
+      queueZ: new Int16Array(128),
+      queueD: new Uint8Array(128),
+    };
     return entry.stackLightVol;
   }
+
+  const STACK_FLOOD_WEIGHTS = [1.0, 0.94, 0.86, 0.76, 0.64];
 
   function bakeStackLightVolume(entry) {
     const vol = ensureStackLightVolume(entry);
     entry.group.updateMatrixWorld(true);
     vol.uInvMat.value.copy(entry.group.matrixWorld).invert();
 
-    const { data, tex, cells } = vol;
+    const { data, tex, wallX, wallY, wallZ, cells, visited, queueX, queueY, queueZ, queueD } = vol;
     data.fill(0);
     const W = STACK_VOL_W;
     const H = STACK_VOL_H;
     const D = STACK_VOL_D;
+    const W1 = W + 1;
+    const H1 = H + 1;
     const WH = W * H;
 
     for (let i = 0; i < cells.length; i++) {
@@ -669,30 +766,79 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
       const baseG = _stackTmpColor.g * scale * 255;
       const baseB = _stackTmpColor.b * scale * 255;
 
-      // Fill the entire room below the ceiling fixture (dy = 0 and dy = -1),
-      // never bleeding upward through the opaque floor slab into the storey above.
-      for (let dy = -1; dy <= 0; dy++) {
-        const y = c.vy + dy;
-        if (y < 0 || y >= H) continue;
-        const wy = dy === 0 ? 1.0 : 0.92;
-        for (let dz = -1; dz <= 1; dz++) {
-          const z = c.vz + dz;
-          if (z < 0 || z >= D) continue;
-          const zOff = z * WH + y * W;
-          for (let dx = -1; dx <= 1; dx++) {
-            const x = c.vx + dx;
-            if (x < 0 || x >= W) continue;
-            const manhattan = Math.abs(dx) + Math.abs(dz);
-            const wxz = manhattan === 0 ? 1.0 : manhattan === 1 ? 0.55 : 0.28;
-            const w = wy * wxz;
-            const idx = (zOff + x) * 4;
-            const r = Math.min(255, Math.round(baseR * w));
-            const g = Math.min(255, Math.round(baseG * w));
-            const b = Math.min(255, Math.round(baseB * w));
-            if (r > data[idx]) data[idx] = r;
-            if (g > data[idx + 1]) data[idx + 1] = g;
-            if (b > data[idx + 2]) data[idx + 2] = b;
-            data[idx + 3] = 255;
+      // Wall-occluded local flood-fill: fills the entire room down to its floor
+      // slab and out to its partition/corridor walls, stopping dead at every wall.
+      vol.visitStamp += 1;
+      const stamp = vol.visitStamp;
+      let head = 0;
+      let tail = 0;
+      const startIdx = c.vz * WH + c.vy * W + c.vx;
+      visited[startIdx] = stamp;
+      queueX[tail] = c.vx;
+      queueY[tail] = c.vy;
+      queueZ[tail] = c.vz;
+      queueD[tail] = 0;
+      tail += 1;
+      const minY = Math.max(0, c.vy - 2);
+
+      while (head < tail) {
+        const x = queueX[head];
+        const y = queueY[head];
+        const z = queueZ[head];
+        const dist = queueD[head];
+        head += 1;
+
+        const w = STACK_FLOOD_WEIGHTS[dist] ?? 0.55;
+        const pIdx = (z * WH + y * W + x) * 4;
+        const r = Math.min(255, Math.round(baseR * w));
+        const g = Math.min(255, Math.round(baseG * w));
+        const b = Math.min(255, Math.round(baseB * w));
+        if (r > data[pIdx]) data[pIdx] = r;
+        if (g > data[pIdx + 1]) data[pIdx + 1] = g;
+        if (b > data[pIdx + 2]) data[pIdx + 2] = b;
+        data[pIdx + 3] = 255;
+
+        if (dist >= 4 || tail >= 120) continue;
+        const nextD = dist + 1;
+
+        // +X (blocked by wallX at x + 1)
+        if (x + 1 < W && wallX[z * H * W1 + y * W1 + (x + 1)] === 0) {
+          const nIdx = z * WH + y * W + (x + 1);
+          if (visited[nIdx] !== stamp) {
+            visited[nIdx] = stamp;
+            queueX[tail] = x + 1; queueY[tail] = y; queueZ[tail] = z; queueD[tail] = nextD; tail += 1;
+          }
+        }
+        // -X (blocked by wallX at x)
+        if (x - 1 >= 0 && wallX[z * H * W1 + y * W1 + x] === 0) {
+          const nIdx = z * WH + y * W + (x - 1);
+          if (visited[nIdx] !== stamp) {
+            visited[nIdx] = stamp;
+            queueX[tail] = x - 1; queueY[tail] = y; queueZ[tail] = z; queueD[tail] = nextD; tail += 1;
+          }
+        }
+        // +Z (blocked by wallZ at z + 1)
+        if (z + 1 < D && wallZ[(z + 1) * WH + y * W + x] === 0) {
+          const nIdx = (z + 1) * WH + y * W + x;
+          if (visited[nIdx] !== stamp) {
+            visited[nIdx] = stamp;
+            queueX[tail] = x; queueY[tail] = y; queueZ[tail] = z + 1; queueD[tail] = nextD; tail += 1;
+          }
+        }
+        // -Z (blocked by wallZ at z)
+        if (z - 1 >= 0 && wallZ[z * WH + y * W + x] === 0) {
+          const nIdx = (z - 1) * WH + y * W + x;
+          if (visited[nIdx] !== stamp) {
+            visited[nIdx] = stamp;
+            queueX[tail] = x; queueY[tail] = y; queueZ[tail] = z - 1; queueD[tail] = nextD; tail += 1;
+          }
+        }
+        // -Y downward to floor slab (blocked by wallY at y; never bleed upward)
+        if (y - 1 >= minY && wallY[z * H1 * W + y * W + x] === 0) {
+          const nIdx = z * WH + (y - 1) * W + x;
+          if (visited[nIdx] !== stamp) {
+            visited[nIdx] = stamp;
+            queueX[tail] = x; queueY[tail] = y - 1; queueZ[tail] = z; queueD[tail] = nextD; tail += 1;
           }
         }
       }
