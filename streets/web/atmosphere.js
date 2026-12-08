@@ -52,168 +52,183 @@ export const TIME_PRESETS = [
 // Keyframes across a 24-hour cycle (hours 0..24)
 const TIME_KEYFRAMES = [
   {
-    hour: 0.0, // Luminous moonlit night (never pitch-black)
-    zenith: '#0a1836',
-    midSky: '#152b56',
-    horizon: '#243f70',
-    glowColor: '#365894',
-    sunColor: '#a8c6f8',
-    hemiSky: '#4668a6',
-    hemiGround: '#222838',
-    hemiIntensity: 0.72,
-    fogColor: '#1b2f54',
+    hour: 0.0, // Realistic urban night sky (deep charcoal-navy with soft horizon skyglow)
+    zenith: '#08101f',
+    midSky: '#121f36',
+    horizon: '#24334d',
+    glowColor: '#33486b',
+    sunColor: '#b2c4e0',
+    hemiSky: '#485b7a',
+    hemiGround: '#24262e',
+    hemiIntensity: 0.70,
+    fogColor: '#182336',
     exposure: 0.98,
-    envIntensity: 0.62,
+    envIntensity: 0.56,
     tyndall: 0.04,
   },
   {
     hour: 4.75,
-    zenith: '#0e1d44',
-    midSky: '#243568',
-    horizon: '#4e4872',
-    glowColor: '#c9686b',
-    sunColor: '#ff9668',
-    hemiSky: '#485888',
-    hemiGround: '#242634',
-    hemiIntensity: 0.66,
-    fogColor: '#2c3658',
+    zenith: '#0f1b36',
+    midSky: '#243354',
+    horizon: '#4f516b',
+    glowColor: '#bf7974',
+    sunColor: '#f2a982',
+    hemiSky: '#526282',
+    hemiGround: '#282930',
+    hemiIntensity: 0.64,
+    fogColor: '#30394f',
     exposure: 0.92,
-    envIntensity: 0.58,
+    envIntensity: 0.54,
     tyndall: 0.18,
   },
   {
-    hour: 6.15, // Asayake / Morning Glow (朝霞 — crisp morning blue aloft + rose-gold dawn clouds)
-    zenith: '#143682',
-    midSky: '#3d74c4',
-    horizon: '#c4d2e8',
-    glowColor: '#ff9e5e',
-    sunColor: '#ffb464',
-    hemiSky: '#7ea8e6',
-    hemiGround: '#63412c',
-    hemiIntensity: 0.54,
-    fogColor: '#a2b2cc',
+    hour: 6.15, // Natural Dawn (朝霞 — crisp clear morning blue + glowing salmon-gold horizon)
+    zenith: '#224b88',
+    midSky: '#5280ba',
+    horizon: '#dbe0e6',
+    glowColor: '#ff8447',
+    sunColor: '#ffba6e',
+    hemiSky: '#88b0e0',
+    hemiGround: '#4a3628',
+    hemiIntensity: 0.44,
+    fogColor: '#bec8d6',
     exposure: 0.78,
-    envIntensity: 0.52,
-    tyndall: 1.0,
+    envIntensity: 0.50,
+    tyndall: 0.95,
   },
   {
-    hour: 8.25, // Crisp morning azure
-    zenith: '#093e9c',
-    midSky: '#1e6fe0',
-    horizon: '#85c6f8',
-    glowColor: '#ffe8bd',
-    sunColor: '#ffe7bf',
-    hemiSky: '#7ab8ff',
-    hemiGround: '#33302c',
-    hemiIntensity: 0.40,
-    fogColor: '#8ec4f2',
-    exposure: 0.73,
-    envIntensity: 0.46,
-    tyndall: 0.62,
+    hour: 8.25, // Crisp clear morning daylight (high key-to-fill contrast)
+    zenith: '#2462ad',
+    midSky: '#5d9ed8',
+    horizon: '#cce4f4',
+    glowColor: '#ffedd0',
+    sunColor: '#ffeec9',
+    hemiSky: '#84b8ed',
+    hemiGround: '#322f2b',
+    hemiIntensity: 0.38,
+    fogColor: '#bed8eb',
+    exposure: 0.74,
+    envIntensity: 0.45,
+    tyndall: 0.56,
   },
   {
     hour: 11.5,
-    zenith: '#06358f',
-    midSky: '#1664d9',
-    horizon: '#72baf7',
-    glowColor: '#fff2d6',
-    sunColor: '#fff2da',
-    hemiSky: '#72b3ff',
-    hemiGround: '#2f2c29',
-    hemiIntensity: 0.37,
-    fogColor: '#86bef0',
-    exposure: 0.72,
+    zenith: '#205ca6',
+    midSky: '#5698d4',
+    horizon: '#cbe3f4',
+    glowColor: '#fff4de',
+    sunColor: '#fff5e0',
+    hemiSky: '#7fb5ec',
+    hemiGround: '#2f2d2a',
+    hemiIntensity: 0.36,
+    fogColor: '#bdd7ea',
+    exposure: 0.73,
+    envIntensity: 0.44,
+    tyndall: 0.44,
+  },
+  {
+    hour: 13.5, // Clear Photographic Daylight (白天 — translucent cyan-azure sky + crisp deep shadows)
+    zenith: '#215ea8',
+    midSky: '#589ad6',
+    horizon: '#cde5f5',
+    glowColor: '#fff2d8',
+    sunColor: '#fff4e0',
+    hemiSky: '#80b6ed',
+    hemiGround: '#2f2d2a',
+    hemiIntensity: 0.36,
+    fogColor: '#bfd9ec',
+    exposure: 0.73,
     envIntensity: 0.44,
     tyndall: 0.48,
   },
   {
-    hour: 13.5, // Clear Cobalt Day (白天 — deep saturated blue sky + crisp diagonal shadows)
-    zenith: '#06348c',
-    midSky: '#1562d6',
-    horizon: '#74bcf7',
-    glowColor: '#fff0d2',
-    sunColor: '#fff0d4',
-    hemiSky: '#70b2ff',
-    hemiGround: '#2e2b28',
-    hemiIntensity: 0.36,
-    fogColor: '#84bcf0',
-    exposure: 0.72,
-    envIntensity: 0.44,
-    tyndall: 0.54,
-  },
-  {
-    hour: 16.0, // Slanting golden-afternoon
-    zenith: '#0d3c94',
-    midSky: '#2c6ec9',
-    horizon: '#aac9e8',
-    glowColor: '#ffd18c',
-    sunColor: '#ffd99e',
-    hemiSky: '#8bb8f0',
-    hemiGround: '#36302b',
-    hemiIntensity: 0.40,
-    fogColor: '#a8bfd9',
-    exposure: 0.74,
+    hour: 16.0, // Crisp Warm Afternoon (午后斜阳 — warm honey sunlight + cool deep shadows)
+    zenith: '#24589e',
+    midSky: '#5d93cc',
+    horizon: '#e4d8ca',
+    glowColor: '#ffd08f',
+    sunColor: '#ffd79a',
+    hemiSky: '#86b2e3',
+    hemiGround: '#3a3026',
+    hemiIntensity: 0.38,
+    fogColor: '#c9d4e0',
+    exposure: 0.75,
     envIntensity: 0.46,
-    tyndall: 0.74,
+    tyndall: 0.72,
   },
   {
-    hour: 17.5, // Golden Sunset (傍晚 — deep blue sky + blazing fire clouds + golden sunlight bathing the city)
-    zenith: '#103b94',
-    midSky: '#2f6fc9',
-    horizon: '#c8d4e6',
-    glowColor: '#ff8a2e',
-    sunColor: '#ff9e36',
-    hemiSky: '#70a0e8',
-    hemiGround: '#965a26',
-    hemiIntensity: 0.62,
-    fogColor: '#b8b8c8',
-    exposure: 0.88,
-    envIntensity: 0.58,
-    tyndall: 1.15,
+    hour: 16.85, // Golden Hour Afternoon (金色午后 — rich raking amber-gold sun across facades)
+    zenith: '#214e91',
+    midSky: '#5280bd',
+    horizon: '#ecc8a8',
+    glowColor: '#ff9645',
+    sunColor: '#ffb560',
+    hemiSky: '#7ea4db',
+    hemiGround: '#634125',
+    hemiIntensity: 0.42,
+    fogColor: '#cbbeb8',
+    exposure: 0.80,
+    envIntensity: 0.50,
+    tyndall: 0.96,
   },
   {
-    hour: 18.75, // Deep Blue Hour (蓝调 — deep dusk cobalt sky + glowing rose-orange horizon & twilight clouds)
-    zenith: '#051133',
-    midSky: '#0d2663',
-    horizon: '#1f4182',
-    glowColor: '#f06e3c',
-    sunColor: '#ff8a4e',
-    hemiSky: '#4068b4',
-    hemiGround: '#242538',
-    hemiIntensity: 0.72,
-    fogColor: '#19305e',
+    hour: 17.5, // Photographic Coastal Sunset (傍晚 — dusk steel-blue aloft + fiery coral-gold horizon & golden city light)
+    zenith: '#1e4480',
+    midSky: '#446fa8',
+    horizon: '#ebb99b',
+    glowColor: '#ff5d2e',
+    sunColor: '#ffa140',
+    hemiSky: '#7d9fd1',
+    hemiGround: '#874f24',
+    hemiIntensity: 0.48,
+    fogColor: '#bda9a6',
+    exposure: 0.85,
+    envIntensity: 0.54,
+    tyndall: 1.08,
+  },
+  {
+    hour: 18.75, // Natural Civil-Twilight Blue Hour (蓝调 — deep calm indigo-slate + glowing coral-amber horizon)
+    zenith: '#0d1b38',
+    midSky: '#1e3561',
+    horizon: '#455c82',
+    glowColor: '#e8683c',
+    sunColor: '#f59a69',
+    hemiSky: '#5d76a3',
+    hemiGround: '#2b2d38',
+    hemiIntensity: 0.70,
+    fogColor: '#2c3d61',
     exposure: 0.90,
-    envIntensity: 0.62,
-    tyndall: 0.22,
+    envIntensity: 0.58,
+    tyndall: 0.20,
   },
   {
-    hour: 20.1, // Moonlit Nightfall
-    zenith: '#0a1836',
-    midSky: '#152b56',
-    horizon: '#243f70',
-    glowColor: '#365894',
-    sunColor: '#a8c6f8',
-    hemiSky: '#4668a6',
-    hemiGround: '#222838',
-    hemiIntensity: 0.72,
-    fogColor: '#1b2f54',
+    hour: 20.1, // Calm urban nightfall
+    zenith: '#08101f',
+    midSky: '#121f36',
+    horizon: '#24334d',
+    glowColor: '#33486b',
+    sunColor: '#b2c4e0',
+    hemiSky: '#485b7a',
+    hemiGround: '#24262e',
+    hemiIntensity: 0.70,
+    fogColor: '#182336',
     exposure: 0.98,
-    envIntensity: 0.62,
+    envIntensity: 0.56,
     tyndall: 0.05,
   },
   {
     hour: 24.0,
-    zenith: '#0a1836',
-    midSky: '#152b56',
-    horizon: '#243f70',
-    glowColor: '#365894',
-    sunColor: '#a8c6f8',
-    hemiSky: '#4668a6',
-    hemiGround: '#222838',
-    hemiIntensity: 0.72,
-    fogColor: '#1b2f54',
+    zenith: '#08101f',
+    midSky: '#121f36',
+    horizon: '#24334d',
+    glowColor: '#33486b',
+    sunColor: '#b2c4e0',
+    hemiSky: '#485b7a',
+    hemiGround: '#24262e',
+    hemiIntensity: 0.70,
+    fogColor: '#182336',
     exposure: 0.98,
-    envIntensity: 0.62,
+    envIntensity: 0.56,
     tyndall: 0.04,
   },
 ];
@@ -400,10 +415,10 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
     uMidSky: uniform(new THREE.Color('#1562d6')),
     uHorizon: uniform(new THREE.Color('#74bcf7')),
     uGlowColor: uniform(new THREE.Color('#ffb56b')),
-    uRoseColor: uniform(new THREE.Color('#e07898')),
-    uFireCloudColor: uniform(new THREE.Color('#ff5e36')),
-    uFireCloudGold: uniform(new THREE.Color('#ffd470')),
-    uCloudShadowColor: uniform(new THREE.Color('#3a2d5c')),
+    uRoseColor: uniform(new THREE.Color('#e38578')),
+    uFireCloudColor: uniform(new THREE.Color('#ff5d30')),
+    uFireCloudGold: uniform(new THREE.Color('#ffd67a')),
+    uCloudShadowColor: uniform(new THREE.Color('#2c354c')),
     uFireCloudStrength: uniform(0.0),
     uTyndall: uniform(0.0),
     uSunColor: uniform(new THREE.Color('#fff0d4')),
@@ -449,7 +464,7 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
     const up = clamp(direction.y, 0.0, 1.0);
 
     const hCurve = pow(up, 0.44);
-    const lowMid = mix(skyUniforms.uHorizon, skyUniforms.uMidSky, smoothstep(0.0, 0.36, hCurve));
+    const lowMid = mix(skyUniforms.uHorizon, skyUniforms.uMidSky, smoothstep(0.0, 0.35, hCurve));
     const color = mix(lowMid, skyUniforms.uZenith, smoothstep(0.28, 0.94, hCurve)).toVar();
 
     const sunNorm = normalize(skyUniforms.uSunDirection);
@@ -460,18 +475,23 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
     const sunLen = length(sunNorm.xz);
     const sunXZ = sunLen.greaterThan(1e-4).select(sunNorm.xz.div(sunLen), vec2(-0.8, -0.6));
     const azimRaw = max(dot(dirXZ, sunXZ), 0.0);
-    const azimGlow = pow(azimRaw, 1.4);
-    // Two-stage sunset afterglow (晚霞): rose-coral twilight arch + luminous golden-orange horizon
-    const roseBelt = exp(up.mul(-4.4)).mul(azimRaw.mul(0.65).add(0.35));
-    color.assign(mix(color, skyUniforms.uRoseColor, clamp(roseBelt.mul(skyUniforms.uAfterglowStrength).mul(0.55), 0.0, 0.56)));
-    const horizonBelt = exp(up.mul(-8.8)).mul(azimGlow.mul(0.72).add(0.28));
-    color.assign(mix(color, skyUniforms.uGlowColor, clamp(horizonBelt.mul(skyUniforms.uAfterglowStrength), 0.0, 0.90)));
+    const azimGlow = pow(azimRaw, 1.35);
+    // Three-stage photographic sunset afterglow (晚霞):
+    // 1. Soft salmon-rose twilight arch fading cleanly into steel-blue upper sky
+    const roseBelt = exp(up.mul(-4.2)).mul(azimRaw.mul(0.55).add(0.45));
+    color.assign(mix(color, skyUniforms.uRoseColor, clamp(roseBelt.mul(skyUniforms.uAfterglowStrength).mul(0.62), 0.0, 0.65)));
+    // 2. Luminous fiery coral-vermilion horizon glow
+    const horizonBelt = exp(up.mul(-9.5)).mul(azimGlow.mul(0.68).add(0.32));
+    color.assign(mix(color, skyUniforms.uGlowColor, clamp(horizonBelt.mul(skyUniforms.uAfterglowStrength), 0.0, 0.92)));
+    // 3. Molten apricot-gold core right above the skyline toward the setting sun
+    const goldCore = exp(up.mul(-15.0)).mul(pow(azimRaw, 2.2));
+    color.assign(mix(color, skyUniforms.uFireCloudGold, clamp(goldCore.mul(skyUniforms.uAfterglowStrength).mul(0.75), 0.0, 0.72)));
 
     const sunElev = clamp(sunNorm.y.mul(4.5).add(0.38), 0.0, 1.0);
     const sunClear = float(1.0).sub(smoothstep(0.72, 0.98, skyUniforms.uCloudCover));
     const sunTerm = pow(sunDot, 1600.0).mul(14.0).mul(sunClear)
-      .add(pow(sunDot, 14.0).mul(0.45))
-      .add(pow(sunDot, 3.8).mul(0.14));
+      .add(pow(sunDot, 14.0).mul(0.42))
+      .add(pow(sunDot, 3.8).mul(0.12));
     color.addAssign(skyUniforms.uSunColor.mul(sunTerm).mul(sunElev));
 
     If(skyUniforms.uStarIntensity.greaterThan(0.01).and(up.greaterThan(0.03)), () => {
@@ -494,30 +514,38 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
     });
 
     const cloudCoverage = float(0.0).toVar();
-    If(up.greaterThan(0.012).and(skyUniforms.uCloudCover.greaterThan(0.02)), () => {
-      const windDrift = vec2(skyUniforms.uTime.mul(0.007), skyUniforms.uTime.mul(0.0028));
-      const uv = direction.xz.div(up.add(0.18)).mul(0.50).add(vec2(7.3, 2.1)).add(windDrift);
-      // High-contrast sculpted altocumulus + wind-streaked cirrus (never a flat gray blanket!)
-      const broad = tslFbm(uv.mul(vec2(0.85, 1.9)));
-      const wisps = tslFbm(uv.mul(vec2(2.2, 3.8)).add(vec2(3.1, -1.7)));
-      const pattern = broad.mul(0.65).add(wisps.mul(0.35));
-      // tslFbm concentrates in [0.36..0.66]; map threshold inside that band so sky gaps stay visible!
-      const threshold = mix(0.61, 0.43, skyUniforms.uCloudCover);
-      const coverage = smoothstep(threshold, threshold.add(0.15), pattern).mul(smoothstep(0.015, 0.14, up));
+    If(up.greaterThan(0.010).and(skyUniforms.uCloudCover.greaterThan(0.02)), () => {
+      const windDrift = vec2(skyUniforms.uTime.mul(0.006), skyUniforms.uTime.mul(0.0024));
+      const uv = direction.xz.div(up.add(0.18)).mul(0.46).add(vec2(7.3, 2.1)).add(windDrift);
+      // Layer 1: Wide wind-streaked high-altitude sunset glow ribbons (霞光云带)
+      const streak = tslFbm(uv.mul(vec2(0.55, 2.45)));
+      const wisps = tslFbm(uv.mul(vec2(1.4, 3.8)).add(vec2(3.1, -1.7)));
+      const pattern = streak.mul(0.68).add(wisps.mul(0.32));
+      const threshold = mix(0.60, 0.44, skyUniforms.uCloudCover);
+      const coverage = smoothstep(threshold, threshold.add(0.16), pattern).mul(smoothstep(0.012, 0.10, up));
       cloudCoverage.assign(coverage);
       const density = clamp(pattern.sub(threshold).div(0.22), 0.0, 1.0);
       const rim = pow(sunDot, 3.5).mul(float(1.0).sub(density.mul(0.55))).mul(sunElev);
-      const dayCloud = skyUniforms.uCloudTint.mul(density.mul(0.16).add(0.86)).add(skyUniforms.uGlowColor.mul(rim).mul(0.55));
-      // Vivid sunset fire clouds (火烧云): glowing molten gold rims & crimson-tangerine bellies vs plum-indigo ridges
-      const fireEdge = float(1.0).sub(smoothstep(0.15, 0.85, density));
-      const fireAzim = azimRaw.mul(0.55).add(0.45);
-      const fireUnder = mix(skyUniforms.uFireCloudColor, skyUniforms.uFireCloudGold, clamp(fireEdge.mul(0.78).add(pow(sunDot, 2.6).mul(0.6)), 0.0, 1.0));
-      const fireCloud = mix(skyUniforms.uCloudShadowColor, fireUnder, clamp(fireAzim.mul(fireEdge.mul(0.80).add(0.32)), 0.0, 1.0))
-        .add(skyUniforms.uFireCloudGold.mul(rim).mul(1.15));
-      const litCloud = mix(dayCloud, fireCloud, skyUniforms.uFireCloudStrength);
+      const dayCloud = skyUniforms.uCloudTint.mul(density.mul(0.14).add(0.88)).add(skyUniforms.uGlowColor.mul(rim).mul(0.45));
+      const fireRibbon = mix(skyUniforms.uFireCloudColor, skyUniforms.uFireCloudGold, clamp(float(1.0).sub(density.mul(0.65)).mul(0.75).add(pow(azimRaw, 1.8).mul(0.45)), 0.0, 1.0))
+        .add(skyUniforms.uFireCloudGold.mul(rim).mul(0.85));
+      const litCloud = mix(dayCloud, fireRibbon, skyUniforms.uFireCloudStrength);
       const darkCloud = mix(skyUniforms.uMidSky.mul(0.58), vec3(0.16, 0.20, 0.28), 0.58);
       const cloud = mix(litCloud, darkCloud, skyUniforms.uCloudDarkness);
-      color.assign(mix(color, cloud, coverage.mul(mix(0.82, 0.94, skyUniforms.uCloudCover))));
+      color.assign(mix(color, cloud, coverage.mul(mix(0.72, 0.90, skyUniforms.uCloudCover))));
+
+      // Layer 2: Dramatic dark cool slate-indigo foreground silhouette clouds (暗云剪影)
+      // silhouetted against the glowing coral-gold horizon during sunset/dawn!
+      If(skyUniforms.uFireCloudStrength.greaterThan(0.05), () => {
+        const fgUv = direction.xz.div(up.add(0.14)).mul(0.34).add(vec2(-4.2, 5.8)).add(windDrift.mul(1.35));
+        const fgNoise = tslFbm(fgUv.mul(vec2(0.75, 1.65)));
+        const fgMask = smoothstep(0.57, 0.69, fgNoise)
+          .mul(smoothstep(0.015, 0.08, up))
+          .mul(float(1.0).sub(smoothstep(0.32, 0.62, up)));
+        const fgRim = smoothstep(0.56, 0.62, fgNoise).mul(float(1.0).sub(smoothstep(0.62, 0.70, fgNoise)));
+        const fgCol = mix(skyUniforms.uCloudShadowColor, skyUniforms.uFireCloudColor, fgRim.mul(0.55));
+        color.assign(mix(color, fgCol, fgMask.mul(skyUniforms.uFireCloudStrength).mul(0.82)));
+      });
     });
 
     // Radial Tyndall crepuscular sunbeams (丁达尔光束) streaming from the sun through cloud breaks
@@ -1080,7 +1108,7 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
     const envMat = new THREE.MeshBasicNodeMaterial({ side: THREE.BackSide, depthWrite: false, toneMapped: false });
     const envDir = normalize(positionWorld);
     const envUp = clamp(envDir.y, 0.0, 1.0);
-    const envCol = mix(vec3(0.42, 0.48, 0.58), mix(vec3(0.24, 0.42, 0.68), vec3(0.09, 0.19, 0.42), smoothstep(0.22, 0.9, envUp)), smoothstep(0.0, 0.35, envUp));
+    const envCol = mix(vec3(0.56, 0.60, 0.66), mix(vec3(0.38, 0.52, 0.70), vec3(0.18, 0.30, 0.50), smoothstep(0.25, 0.92, envUp)), smoothstep(0.0, 0.38, envUp));
     envMat.colorNode = vec4(envCol, 1.0);
     const envSphere = new THREE.Mesh(new THREE.SphereGeometry(500, 24, 16), envMat);
     envScene.add(envSphere);
@@ -1214,14 +1242,14 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
     skyMaterial.uniforms.uFireCloudStrength.value = fireCloudFactor * clearWeatherWeight;
     skyMaterial.uniforms.uTyndall.value = kf.tyndall * clearWeatherWeight * sunDamp;
     skyMaterial.uniforms.uFireCloudColor.value
-      .set('#ff4f28')
-      .lerp(new THREE.Color('#e04868'), blueHourFactor * 0.65);
+      .set('#ff5d30')
+      .lerp(new THREE.Color('#d45a6e'), blueHourFactor * 0.65);
     skyMaterial.uniforms.uFireCloudGold.value
-      .set('#ffe07d')
-      .lerp(new THREE.Color('#ff8e52'), blueHourFactor * 0.72);
+      .set('#ffd67a')
+      .lerp(new THREE.Color('#f0925c'), blueHourFactor * 0.72);
     skyMaterial.uniforms.uCloudShadowColor.value
-      .set('#4c346b')
-      .lerp(new THREE.Color('#1a234a'), blueHourFactor * 0.75);
+      .set('#2c354c')
+      .lerp(new THREE.Color('#182138'), blueHourFactor * 0.75);
     if (w === 'rain') {
       skyMaterial.uniforms.uZenith.value.lerp(new THREE.Color('#1f2836'), 0.55 * inten);
       skyMaterial.uniforms.uMidSky.value.lerp(new THREE.Color('#344050'), 0.55 * inten);
