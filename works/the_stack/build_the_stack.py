@@ -191,13 +191,17 @@ LIGHT_DIFFUSER_BASE = (0.90, 0.90, 0.88)
 # value keeps the cool-white / warm-white difference readable while still lit.
 ROOM_LIGHT_STRENGTH = 8.0
 
-# Apartment hotel-style room layout: 4 m pitch long narrow rooms expanding
-# outward from the building middle (or void edges), with slightly wider end
-# rooms and a longitudinal corridor along Y = +/-11.8 m.
-APARTMENT_ROOM_PITCH = 4.0
+# Apartment hotel-style room layout: default 3 window bays (3 * 1.25 m = 3.75 m)
+# per room, with every partition wall and corridor wall snapped strictly to a
+# 1.25 m curtain-wall mullion (never cutting through a window pane). Spans not
+# divisible by 3 distribute extra bays symmetrically into 3- or 4-bay rooms.
+APARTMENT_ROOM_BAYS = 3
+APARTMENT_ROOM_PITCH = APARTMENT_ROOM_BAYS * APARTMENT_MULLION_SPACING  # 3.75 m
 APARTMENT_WALL_T = 0.20
-APARTMENT_CORRIDOR_Y = 11.8
-APARTMENT_END_CORRIDOR_X = 49.4
+APARTMENT_CORRIDOR_BAYS = 10                                            # +/-12.5 m (on E/W & void mullions)
+APARTMENT_CORRIDOR_Y = APARTMENT_CORRIDOR_BAYS * APARTMENT_MULLION_SPACING
+APARTMENT_END_CORRIDOR_BAYS = 40                                        # +/-50.0 m (aligned with N/S wall)
+APARTMENT_END_CORRIDOR_X = APARTMENT_END_CORRIDOR_BAYS * APARTMENT_MULLION_SPACING
 
 # The mall ceilings are continuous cool luminous rings that follow each ring
 # slab around the escalator atrium, all lit and bright rather than fragmented.
@@ -1364,15 +1368,17 @@ def room_ceiling_lights(mats):
             }
             end_y_spans = None
         else:
-            # Snap apartment suite boundaries to the 4 m partition wall grid
-            # (x = 4k on N/S, y = 4k on E/W) so lighting circuits align cleanly
-            # with individual enclosed apartment rooms.
+            # Snap apartment suite boundaries to the exact mullion-aligned
+            # partition walls so lighting circuits align cleanly with individual
+            # enclosed apartment rooms.
+            ns_bounds = [-WIDTH / 2.0] + _apartment_ns_wall_coords() + [WIDTH / 2.0]
+            ew_bounds = [-APARTMENT_CORRIDOR_Y] + _apartment_ew_wall_coords() + [APARTMENT_CORRIDOR_Y]
             side_spans = {
-                side: _floor_suite_spans(-56.0, 56.0, 8.0, 16.0, APARTMENT_ROOM_PITCH, rng)
+                side: _apartment_suite_spans(ns_bounds, 2, 4, rng)
                 for side in (0, 1)
             }
             end_y_spans = {
-                side: _floor_suite_spans(-12.0, 12.0, 4.0, 8.0, APARTMENT_ROOM_PITCH, rng)
+                side: _apartment_suite_spans(ew_bounds, 1, 2, rng)
                 for side in (2, 3)
             }
         # Collect active panels per (side, span_index) so only occupied suites
@@ -1919,16 +1925,82 @@ def add_interior(mats):
                          ceiling_mat=mats["ceiling_slab"])
 
 
+def _mullion_room_cuts(m0, m1, target_bays=APARTMENT_ROOM_BAYS):
+    """Partition an integer mullion-bay interval [m0, m1] into rooms of
+    `target_bays` bays (default 3) so every interior wall lands on an exact
+    mullion index. When (m1 - m0) is not divisible by `target_bays`, the
+    remainder is distributed symmetrically from the outside in (yielding 3- and
+    4-bay rooms, never narrower than `target_bays` unless total < target_bays)."""
+    total = m1 - m0
+    rooms = max(1, total // target_bays)
+    base, rem = divmod(total, rooms)
+    widths = [base] * rooms
+    for i in range(rem):
+        idx = (i // 2) if (i % 2 == 0) else (rooms - 1 - i // 2)
+        widths[idx] += 1
+    cuts = []
+    cur = m0
+    for w in widths[:-1]:
+        cur += w
+        cuts.append(cur)
+    return cuts
+
+
+def _apartment_ns_wall_coords():
+    """Global mullion-aligned X coordinates for all N/S apartment partition
+    walls, segmented by the building outer edges and both apartment void
+    boundaries so every wall aligns vertically from bottom to top and always
+    lands on a 1.25 m curtain-wall mullion."""
+    half_bays = round((WIDTH / 2.0) / APARTMENT_MULLION_SPACING)
+    landmarks = sorted(
+        {-half_bays, half_bays}
+        | {round(vx / APARTMENT_MULLION_SPACING)
+           for vx0, vx1, _, _ in VOIDS for vx in (vx0, vx1)}
+    )
+    wall_bays = set()
+    for a, b in zip(landmarks, landmarks[1:]):
+        wall_bays.update(_mullion_room_cuts(a, b, APARTMENT_ROOM_BAYS))
+    for lm in landmarks[1:-1]:
+        wall_bays.add(lm)
+    return [m * APARTMENT_MULLION_SPACING for m in sorted(wall_bays)]
+
+
+def _apartment_ew_wall_coords():
+    """Mullion-aligned Y coordinates for East/West end apartment partition
+    walls between -APARTMENT_CORRIDOR_Y and +APARTMENT_CORRIDOR_Y."""
+    cuts = _mullion_room_cuts(
+        -APARTMENT_CORRIDOR_BAYS, APARTMENT_CORRIDOR_BAYS, APARTMENT_ROOM_BAYS
+    )
+    return [m * APARTMENT_MULLION_SPACING for m in cuts]
+
+
+def _apartment_suite_spans(bound_coords, min_rooms, max_rooms, rng):
+    """Group consecutive apartment rooms (defined by exact partition-wall
+    boundary coordinates) into lighting-circuit suites so circuit switches
+    always fall on physical room walls."""
+    n_rooms = len(bound_coords) - 1
+    spans = []
+    i = 0
+    while i < n_rooms:
+        rem = n_rooms - i
+        if rem <= max_rooms:
+            step = rem
+        elif rem <= 2 * min_rooms:
+            step = rem // 2
+        else:
+            hi = min(max_rooms, rem - min_rooms)
+            step = rng.randint(min_rooms, hi)
+        spans.append((bound_coords[i], bound_coords[i + step]))
+        i += step
+    return spans
+
+
 def _void_split_spans_and_walls(x_min, x_max, void_holes_z):
     """Split [x_min, x_max] around any active apartment voids on this floor,
-    and filter a single global 4 m-pitched wall grid so every partition wall
-    aligns vertically from bottom to top across all apartment storeys."""
-    global_walls = [0.0]
-    x = APARTMENT_ROOM_PITCH
-    while x <= x_max - 2.0:
-        global_walls.extend((-x, x))
-        x += APARTMENT_ROOM_PITCH
-    global_walls.sort()
+    and filter the single global mullion-aligned wall grid so every partition
+    wall lands on a 1.25 m window mullion and aligns vertically across all
+    apartment storeys."""
+    global_walls = _apartment_ns_wall_coords()
 
     if not void_holes_z:
         return [(x_min, x_max, global_walls)]
@@ -1936,15 +2008,17 @@ def _void_split_spans_and_walls(x_min, x_max, void_holes_z):
     spans = u_intervals(x_min, x_max, sorted(void_holes_z))
     out = []
     for sx0, sx1 in spans:
-        walls = [wx for wx in global_walls if sx0 + 1.5 < wx < sx1 - 1.5]
+        walls = [wx for wx in global_walls if sx0 + 0.5 < wx < sx1 - 0.5]
         out.append((sx0, sx1, walls))
     return out
 
 
 def apartment_partitions(mats):
-    """Hotel-style 4 m-wide long narrow rooms across every enclosed apartment
-    storey, separated by longitudinal corridor walls at Y = +/-11.8 m and
-    split cleanly around the two offset apartment voids."""
+    """Hotel-style mullion-aligned rooms (default 3 window bays = 3.75 m,
+    with 4-bay = 5.0 m rooms where a span is not divisible by 3) across every
+    enclosed apartment storey, separated by longitudinal corridor walls at
+    Y = +/-12.5 m (on E/W & void mullions) and split cleanly around the two
+    offset apartment voids."""
     slab_half_x = WIDTH / 2 + FACADE - GLASS_BACK - GLASS_T
     slab_half_y = DEPTH / 2 + FACADE - GLASS_BACK - GLASS_T
     x_min, x_max = -slab_half_x + 0.05, slab_half_x - 0.05
@@ -1952,6 +2026,7 @@ def apartment_partitions(mats):
     y_outer = slab_half_y - 0.05
     room_depth = y_outer - y_inner
     y_room_c = (y_inner + y_outer) / 2.0
+    end_y_walls = _apartment_ew_wall_coords()
 
     boxes = []
     for zc in storey_levels():
@@ -1983,13 +2058,13 @@ def apartment_partitions(mats):
                         (wx, sy * y_room_c, z_mid),
                         (APARTMENT_WALL_T, room_depth, wall_h),
                     ))
-        # East & West end apartment rooms (|x| in [49.52, 57.62], |y| < 11.7),
-        # matching the 8.1 m depth and 4 m pitch of the North/South rooms.
+        # East & West end apartment rooms (|x| in [50.12, 57.62], |y| < 12.38),
+        # matching the 7.5 m depth of the North/South rooms and landing every
+        # partition wall strictly on a 1.25 m E/W window mullion.
         end_corr_span_y = 2.0 * (APARTMENT_CORRIDOR_Y - APARTMENT_WALL_T / 2 - 0.02)
         x_end_inner = APARTMENT_END_CORRIDOR_X + APARTMENT_WALL_T / 2 + 0.02
         end_room_depth = x_max - x_end_inner
         x_end_c = (x_end_inner + x_max) / 2.0
-        end_y_walls = (-8.0, -4.0, 0.0, 4.0, 8.0)
         for sx in (-1, 1):
             boxes.append((
                 (sx * APARTMENT_END_CORRIDOR_X, 0.0, z_mid),

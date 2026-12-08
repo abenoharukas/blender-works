@@ -628,11 +628,12 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
   const STACK_SLAB_OCCLUDER_RE = /^Stack_(Slabs|Ceiling_Slab)$/;
   const STACK_EMITTER_RE =
     /^Stack_(Light_(Daylight|Warm)_G\d+|Mall_Glow|Light_Warm)/;
-  // Exact 2.0 m X/Y and 1.0 m Z voxel pitch aligned to The Stack's 4 m apartment
-  // walls (x = 4k on N/S, z = 4k on E/W), 4 m slabs (y = 175 + 4f), and |z| = 11.8 m.
-  const STACK_VOL_W = 58;
+  // Exact 1.25 m X/Z and 2.0 m Y voxel pitch aligned to The Stack's 1.25 m
+  // curtain-wall mullions, mullion-aligned apartment walls (N/S & E/W), |z| = 12.5 m
+  // corridor walls, and 4 m apartment slabs (y = 175 + 4f).
+  const STACK_VOL_W = 94;
   const STACK_VOL_H = 152;
-  const STACK_VOL_D = 42;
+  const STACK_VOL_D = 34;
   const _stackWarmWhite = new THREE.Color(0xfff5e6);
   const _stackTmpColor = new THREE.Color();
 
@@ -640,8 +641,8 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
     if (entry.stackLightVol) return entry.stackLightVol;
     entry.group.updateMatrixWorld(true);
     const invMat = new THREE.Matrix4().copy(entry.group.matrixWorld).invert();
-    const boxMin = new THREE.Vector3(-58.0, -1.0, -21.0);
-    const boxSize = new THREE.Vector3(116.0, 304.0, 42.0);
+    const boxMin = new THREE.Vector3(-58.75, -1.0, -21.25);
+    const boxSize = new THREE.Vector3(117.5, 304.0, 42.5);
     const W = STACK_VOL_W;
     const H = STACK_VOL_H;
     const D = STACK_VOL_D;
@@ -797,15 +798,15 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
       cells: [...cellSet.values()],
       visited: new Int32Array(W * H * D),
       visitStamp: 0,
-      queueX: new Int16Array(128),
-      queueY: new Int16Array(128),
-      queueZ: new Int16Array(128),
-      queueD: new Uint8Array(128),
+      queueX: new Int16Array(256),
+      queueY: new Int16Array(256),
+      queueZ: new Int16Array(256),
+      queueD: new Uint8Array(256),
     };
     return entry.stackLightVol;
   }
 
-  const STACK_FLOOD_WEIGHTS = [1.0, 0.94, 0.86, 0.76, 0.64];
+  const STACK_FLOOD_WEIGHTS = [1.0, 0.95, 0.89, 0.82, 0.74, 0.65];
 
   function bakeStackLightVolume(entry) {
     const vol = ensureStackLightVolume(entry);
@@ -882,7 +883,7 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
         if (b > data[pIdx + 2]) data[pIdx + 2] = b;
         data[pIdx + 3] = 255;
 
-        if (dist >= 4 || tail >= 120) continue;
+        if (dist >= 5 || tail >= 240) continue;
         const nextD = dist + 1;
 
         // +X (blocked by wallX at x + 1)
