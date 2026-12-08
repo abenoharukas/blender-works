@@ -141,7 +141,7 @@ def argv():
         "sky": "day", "view": "street", "model": DEFAULT_MODEL, "samples": None, "width": 1920,
         "height": 1080, "tag": None, "pos": None, "target": None, "dir": None, "fov": None,
         "cinematic": True, "wetness": 0.65, "focus_dist": 32.0, "fstop": 5.6,
-        "mist": 0.36, "bloom": 0.24, "frames": 1, "fps": 24, "glide_dist": 14.0,
+        "mist": 0.36, "bloom": 0.15, "frames": 1, "fps": 24, "glide_dist": 14.0,
         "truck_dist": 0.0,
     }
     i = 0
@@ -319,6 +319,34 @@ def _house_circuit_factor(mat_name, sky):
     return 1.0
 
 
+def _set_stack_gi_emission(mat_name, bsdf_node, direct_strength, gi_strength):
+    """Drive direct camera/glass-transmission rays at `direct_strength` while
+    feeding indirect GI rays `gi_strength` so Cycles fills each enclosed room
+    wall-to-wall without blowing out the fixture or bleeding past partitions."""
+    mat = bpy.data.materials.get(mat_name)
+    if not mat or not mat.use_nodes:
+        bsdf_node.inputs["Emission Strength"].default_value = direct_strength
+        return
+    nt = mat.node_tree
+    em_in = bsdf_node.inputs["Emission Strength"]
+    for link in list(em_in.links):
+        nt.links.remove(link)
+    if direct_strength <= 0.0 and gi_strength <= 0.0:
+        em_in.default_value = 0.0
+        return
+    lp = nt.nodes.new("ShaderNodeLightPath")
+    is_direct = nt.nodes.new("ShaderNodeMath")
+    is_direct.operation = "MAXIMUM"
+    nt.links.new(lp.outputs["Is Camera Ray"], is_direct.inputs[0])
+    nt.links.new(lp.outputs["Is Transmission Ray"], is_direct.inputs[1])
+    mix_str = nt.nodes.new("ShaderNodeMix")
+    mix_str.data_type = "FLOAT"
+    mix_str.inputs[2].default_value = gi_strength
+    mix_str.inputs[3].default_value = direct_strength
+    nt.links.new(is_direct.outputs[0], mix_str.inputs[0])
+    nt.links.new(mix_str.outputs[0], em_in)
+
+
 def apply_emission(emissions, street_scale, tower_scale, sky="blue", tower_materials=None):
     tower_materials = tower_materials or set()
     for node, base, mat_name in emissions:
@@ -334,9 +362,17 @@ def apply_emission(emissions, street_scale, tower_scale, sky="blue", tower_mater
             elif "Mall_Glow" in mat_name:
                 factor = _stack_circuit_factor(mat_name, sky)
                 node.inputs["Emission Strength"].default_value = base * (1.35 if sky == "blue" else 1.45) * factor
+            elif mat_name.startswith(("Stack_Light_Warm_G", "Stack_Light_Daylight_G")):
+                factor = _stack_circuit_factor(mat_name, sky)
+                _set_stack_gi_emission(
+                    mat_name,
+                    node,
+                    direct_strength=base * 3.5 * factor,
+                    gi_strength=base * 18.0 * factor,
+                )
             else:
                 factor = _stack_circuit_factor(mat_name, sky)
-                node.inputs["Emission Strength"].default_value = base * (3.0 if sky == "blue" else 3.0) * factor
+                node.inputs["Emission Strength"].default_value = base * 3.0 * factor
         elif mat_name in tower_materials:
             if sky == "day":
                 node.inputs["Emission Strength"].default_value = 0.0

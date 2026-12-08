@@ -47,9 +47,9 @@ SKY_HOURS = {
 # Physical ThreeRT luminance (nits) for the unified Stack GLB emissive materials
 # (diffused LED ceiling panels & mall atrium seen through coated curtain-wall glass).
 STACK_EMISSIVE_NITS = {
-    "Stack_Light_Warm_Web": 1400.0,
-    "Stack_Light_Daylight_Web": 1200.0,
-    "Stack_Mall_Glow_Web": 220.0,
+    "Stack_Light_Warm_Web": 2400.0,
+    "Stack_Light_Daylight_Web": 2000.0,
+    "Stack_Mall_Glow_Web": 260.0,
     "Stack_Ceiling_Slab": 14.0,
 }
 

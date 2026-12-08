@@ -363,7 +363,7 @@ def configure_camera_optics(cam_obj, focus_dist=32.0, fstop=5.6):
     cam.dof.aperture_ratio = 1.0
 
 
-def setup_compositor(scene, sky="blue", mist_strength=0.34, bloom_strength=0.22):
+def setup_compositor(scene, sky="blue", mist_strength=0.34, bloom_strength=0.15):
     """Configure Blender 5.0 compositor: aerial perspective Mist, Fog Glow bloom, subtle lens optics."""
     view_layer = scene.view_layers[0]
     view_layer.use_pass_mist = True
@@ -401,17 +401,14 @@ def setup_compositor(scene, sky="blue", mist_strength=0.34, bloom_strength=0.22)
     ng.links.new(rl.outputs["Image"], mist_mix.inputs[6])
     mist_mix.inputs[7].default_value = haze_color
 
-    # 2. Optical Fog Glow / Bloom around streetlamps, neon signs & headlights
+    # 2. Subtle high-threshold HDR Bloom matching the web scene's WebGPU BloomNode
     glare = ng.nodes.new("CompositorNodeGlare")
-    try:
-        glare.inputs["Type"].default_value = "Fog Glow"
-    except Exception:
-        glare.inputs["Type"].default_value = "Bloom"
+    glare.inputs["Type"].default_value = "Bloom"
     glare.inputs["Quality"].default_value = "High"
-    glare.inputs["Threshold"].default_value = 4.0
-    glare.inputs["Strength"].default_value = min(bloom_strength, 0.10)
-    glare.inputs["Size"].default_value = 0.65
-    glare.inputs["Smoothness"].default_value = 0.35
+    glare.inputs["Threshold"].default_value = 1.25
+    glare.inputs["Strength"].default_value = max(0.0, bloom_strength)
+    glare.inputs["Size"].default_value = 0.55
+    glare.inputs["Smoothness"].default_value = 0.25
     ng.links.new(mist_mix.outputs[2], glare.inputs["Image"])
 
     # 3. Subtle photographic lens distortion & micro chromatic dispersion
