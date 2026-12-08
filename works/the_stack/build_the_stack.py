@@ -197,6 +197,7 @@ ROOM_LIGHT_STRENGTH = 8.0
 APARTMENT_ROOM_PITCH = 4.0
 APARTMENT_WALL_T = 0.20
 APARTMENT_CORRIDOR_Y = 11.8
+APARTMENT_END_CORRIDOR_X = 49.4
 
 # The mall ceilings are continuous cool luminous rings that follow each ring
 # slab around the escalator atrium, all lit and bright rather than fragmented.
@@ -1357,13 +1358,23 @@ def room_ceiling_lights(mats):
         state = room_light_state(zc)
         if state == "daylight":
             min_w, max_w, snap = 15.0, 27.5, 2.5
+            side_spans = {
+                side: _floor_suite_spans(x_min, x_max, min_w, max_w, snap, rng)
+                for side in (0, 1)
+            }
+            end_y_spans = None
         else:
-            min_w, max_w, snap = 10.0, 17.5, APARTMENT_MULLION_SPACING
-        # Build north (y >= 0) and south (y < 0) suites/apartments on this floor.
-        side_spans = {
-            side: _floor_suite_spans(x_min, x_max, min_w, max_w, snap, rng)
-            for side in (0, 1)
-        }
+            # Snap apartment suite boundaries to the 4 m partition wall grid
+            # (x = 4k on N/S, y = 4k on E/W) so lighting circuits align cleanly
+            # with individual enclosed apartment rooms.
+            side_spans = {
+                side: _floor_suite_spans(-56.0, 56.0, 8.0, 16.0, APARTMENT_ROOM_PITCH, rng)
+                for side in (0, 1)
+            }
+            end_y_spans = {
+                side: _floor_suite_spans(-12.0, 12.0, 4.0, 8.0, APARTMENT_ROOM_PITCH, rng)
+                for side in (2, 3)
+            }
         # Collect active panels per (side, span_index) so only occupied suites
         # consume circuit slots on this floor.
         suite_panels = {}
@@ -1383,11 +1394,17 @@ def room_ceiling_lights(mats):
                     for x0, x1, z0, z1 in VOIDS)
                 if in_core or in_shaft or in_void:
                     continue
-                side = 1 if py >= 0.0 else 0
-                spans = side_spans[side]
+                if end_y_spans is not None and abs(px) >= APARTMENT_END_CORRIDOR_X and abs(py) < APARTMENT_CORRIDOR_Y:
+                    side = 2 if px > 0.0 else 3
+                    spans = end_y_spans[side]
+                    coord = py
+                else:
+                    side = 1 if py >= 0.0 else 0
+                    spans = side_spans[side]
+                    coord = px
                 span_idx = len(spans) - 1
-                for idx, (xa, xb) in enumerate(spans):
-                    if xa <= px <= xb:
+                for idx, (ca, cb) in enumerate(spans):
+                    if ca <= coord <= cb:
                         span_idx = idx
                         break
                 suite_panels.setdefault((side, span_idx), []).append((px, py))
@@ -1966,6 +1983,23 @@ def apartment_partitions(mats):
                         (wx, sy * y_room_c, z_mid),
                         (APARTMENT_WALL_T, room_depth, wall_h),
                     ))
+        # East & West end apartment rooms (|x| in [49.52, 57.62], |y| < 11.7),
+        # matching the 8.1 m depth and 4 m pitch of the North/South rooms.
+        end_corr_span_y = 2.0 * (APARTMENT_CORRIDOR_Y - APARTMENT_WALL_T / 2 - 0.02)
+        x_end_inner = APARTMENT_END_CORRIDOR_X + APARTMENT_WALL_T / 2 + 0.02
+        end_room_depth = x_max - x_end_inner
+        x_end_c = (x_end_inner + x_max) / 2.0
+        end_y_walls = (-8.0, -4.0, 0.0, 4.0, 8.0)
+        for sx in (-1, 1):
+            boxes.append((
+                (sx * APARTMENT_END_CORRIDOR_X, 0.0, z_mid),
+                (APARTMENT_WALL_T, end_corr_span_y, wall_h),
+            ))
+            for wy in end_y_walls:
+                boxes.append((
+                    (sx * x_end_c, wy, z_mid),
+                    (end_room_depth, APARTMENT_WALL_T, wall_h),
+                ))
     if boxes:
         merged_boxes("Stack_Apartment_Partitions", boxes,
                      mats["interior_wall"])

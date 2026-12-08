@@ -559,11 +559,11 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
   const STACK_SLAB_OCCLUDER_RE = /^Stack_(Slabs|Ceiling_Slab)$/;
   const STACK_EMITTER_RE =
     /^Stack_(Light_(Daylight|Warm)_G\d+|Mall_Glow|Light_Warm)/;
-  // Exact 2.0 m X/Y voxel pitch aligned to The Stack's 4 m apartment walls (x = 4k)
-  // and 4 m apartment slabs (y = 175 + 4f), and 1.3 m Z pitch aligned to |z| = 11.8 m.
+  // Exact 2.0 m X/Y and 1.0 m Z voxel pitch aligned to The Stack's 4 m apartment
+  // walls (x = 4k on N/S, z = 4k on E/W), 4 m slabs (y = 175 + 4f), and |z| = 11.8 m.
   const STACK_VOL_W = 58;
   const STACK_VOL_H = 152;
-  const STACK_VOL_D = 32;
+  const STACK_VOL_D = 42;
   const _stackWarmWhite = new THREE.Color(0xfff5e6);
   const _stackTmpColor = new THREE.Color();
 
@@ -571,8 +571,8 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
     if (entry.stackLightVol) return entry.stackLightVol;
     entry.group.updateMatrixWorld(true);
     const invMat = new THREE.Matrix4().copy(entry.group.matrixWorld).invert();
-    const boxMin = new THREE.Vector3(-58.0, -1.0, -20.8);
-    const boxSize = new THREE.Vector3(116.0, 304.0, 41.6);
+    const boxMin = new THREE.Vector3(-58.0, -1.0, -21.0);
+    const boxSize = new THREE.Vector3(116.0, 304.0, 42.0);
     const W = STACK_VOL_W;
     const H = STACK_VOL_H;
     const D = STACK_VOL_D;
