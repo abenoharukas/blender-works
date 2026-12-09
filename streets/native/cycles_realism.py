@@ -33,6 +33,7 @@ FOLIAGE_PREFIXES = (
     "flower_",
     "park_grass",
     "plaza_lawn",
+    "Foliage_Web",
 )
 
 SKIP_WEATHERING_PREFIXES = (
@@ -233,8 +234,9 @@ def _enhance_architecture(mat, bsdf, is_metal=False):
         nt.links.new(bump.outputs["Normal"], norm_sock)
 
 
-def enhance_cycles_materials(wetness=0.55):
+def enhance_cycles_materials(wetness=0.55, skip_materials=None):
     """Upgrade imported glTF street materials for photorealistic Cycles rendering."""
+    skip_materials = set(skip_materials or ())
     counts = {"road": 0, "arch": 0, "car": 0, "foliage": 0}
     for mat in bpy.data.materials:
         name = mat.name
@@ -263,7 +265,7 @@ def enhance_cycles_materials(wetness=0.55):
             if "Subsurface Scale" in bsdf.inputs:
                 bsdf.inputs["Subsurface Scale"].default_value = 0.04
             counts["foliage"] += 1
-        elif not name.startswith("Stack_"):
+        elif not name.startswith("Stack_") and name not in skip_materials:
             is_metal = name.startswith(METAL_PREFIXES)
             _enhance_architecture(mat, bsdf, is_metal=is_metal)
             counts["arch"] += 1
@@ -349,6 +351,85 @@ def set_world_blue_cinematic():
     mix_sky.inputs[7].default_value = (0.30, 0.26, 0.40, 1.0)  # muted dusk cloud tint
 
     bg.inputs["Strength"].default_value = 1.15
+    nt.links.new(mix_sky.outputs[2], bg.inputs["Color"])
+    nt.links.new(bg.outputs["Background"], out.inputs["Surface"])
+
+
+def set_world_night_cinematic():
+    """Metropolitan night sky with subtle urban horizon light-pollution glow and soft high clouds."""
+    world = bpy.data.worlds.new("NightCinematicSky")
+    bpy.context.scene.world = world
+    world.use_nodes = True
+    nt = world.node_tree
+    nt.nodes.clear()
+
+    out = nt.nodes.new("ShaderNodeOutputWorld")
+    bg = nt.nodes.new("ShaderNodeBackground")
+    tc = nt.nodes.new("ShaderNodeTexCoord")
+    sep = nt.nodes.new("ShaderNodeSeparateXYZ")
+
+    elev = nt.nodes.new("ShaderNodeMapRange")
+    elev.inputs["From Min"].default_value = -0.05
+    elev.inputs["From Max"].default_value = 0.85
+    elev.inputs["To Min"].default_value = 0.0
+    elev.inputs["To Max"].default_value = 1.0
+    nt.links.new(tc.outputs["Generated"], sep.inputs["Vector"])
+    nt.links.new(sep.outputs["Z"], elev.inputs["Value"])
+
+    sky_ramp = nt.nodes.new("ShaderNodeValToRGB")
+    stops = [
+        (0.00, (0.052, 0.066, 0.118, 1.0)),  # soft urban horizon skyglow
+        (0.12, (0.030, 0.044, 0.086, 1.0)),  # low metropolitan night band
+        (0.35, (0.015, 0.024, 0.054, 1.0)),  # deep night indigo
+        (0.70, (0.008, 0.014, 0.034, 1.0)),  # upper night sky
+        (1.00, (0.005, 0.009, 0.024, 1.0)),  # near-black zenith
+    ]
+    els = sky_ramp.color_ramp.elements
+    while len(els) > 1:
+        els.remove(els[-1])
+    els[0].position, els[0].color = stops[0]
+    for pos, col in stops[1:]:
+        el = els.new(pos)
+        el.color = col
+    nt.links.new(elev.outputs["Result"], sky_ramp.inputs["Fac"])
+
+    mapping = nt.nodes.new("ShaderNodeMapping")
+    mapping.inputs["Scale"].default_value = (1.6, 1.6, 9.5)
+    nt.links.new(tc.outputs["Generated"], mapping.inputs["Vector"])
+
+    cloud_noise = nt.nodes.new("ShaderNodeTexNoise")
+    cloud_noise.inputs["Scale"].default_value = 2.4
+    cloud_noise.inputs["Detail"].default_value = 5.0
+    cloud_noise.inputs["Roughness"].default_value = 0.55
+    nt.links.new(mapping.outputs["Vector"], cloud_noise.inputs["Vector"])
+
+    cloud_ramp = nt.nodes.new("ShaderNodeValToRGB")
+    cloud_ramp.color_ramp.elements[0].position = 0.50
+    cloud_ramp.color_ramp.elements[0].color = (0.0, 0.0, 0.0, 1.0)
+    cloud_ramp.color_ramp.elements[1].position = 0.82
+    cloud_ramp.color_ramp.elements[1].color = (0.26, 0.26, 0.26, 1.0)
+    nt.links.new(cloud_noise.outputs["Fac"], cloud_ramp.inputs["Fac"])
+
+    cloud_mask = nt.nodes.new("ShaderNodeMapRange")
+    cloud_mask.inputs["From Min"].default_value = 0.05
+    cloud_mask.inputs["From Max"].default_value = 0.25
+    cloud_mask.inputs["To Min"].default_value = 0.0
+    cloud_mask.inputs["To Max"].default_value = 1.0
+    nt.links.new(elev.outputs["Result"], cloud_mask.inputs["Value"])
+
+    cloud_fac = nt.nodes.new("ShaderNodeMath")
+    cloud_fac.operation = "MULTIPLY"
+    nt.links.new(cloud_ramp.outputs["Color"], cloud_fac.inputs[0])
+    nt.links.new(cloud_mask.outputs["Result"], cloud_fac.inputs[1])
+
+    mix_sky = nt.nodes.new("ShaderNodeMix")
+    mix_sky.data_type = "RGBA"
+    mix_sky.blend_type = "MIX"
+    nt.links.new(cloud_fac.outputs["Value"], mix_sky.inputs[0])
+    nt.links.new(sky_ramp.outputs["Color"], mix_sky.inputs[6])
+    mix_sky.inputs[7].default_value = (0.058, 0.072, 0.118, 1.0)
+
+    bg.inputs["Strength"].default_value = 1.45
     nt.links.new(mix_sky.outputs[2], bg.inputs["Color"])
     nt.links.new(bg.outputs["Background"], out.inputs["Surface"])
 

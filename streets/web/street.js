@@ -633,7 +633,9 @@ function insideAnyPlotPlaza(x, z, pad = 6) {
   if (Math.abs(x) < 150 + pad && z > -115 - pad && z < 135 + pad) return true;
   for (let i = 1; i < PLOTS.length; i++) {
     const p = PLOTS[i];
-    if (Math.abs(x - p.x) < 120 + pad && Math.abs(z - p.z) < 77 + pad) return true;
+    const halfW = (i === 1 || i === 2) ? 130 : 120;
+    const halfD = (i === 1 || i === 2) ? 83 : 77;
+    if (Math.abs(x - p.x) < halfW + pad && Math.abs(z - p.z) < halfD + pad) return true;
   }
   if (insidePcgExclusionZone(x, z, pad)) return true;
   return false;
@@ -3399,14 +3401,20 @@ export function buildStreet(scene, {
 
   for (let i = 1; i < PLOTS.length; i++) {
     const p = PLOTS[i];
-    mats.plaza.add(box(236, 0.12, 150), p.x, 0.04, p.z);
+    const pw = (i === 1 || i === 2) ? 256 : 236;
+    const pd = (i === 1 || i === 2) ? 162 : 150;
+    const halfW = pw * 0.5;
+    const halfD = pd * 0.5;
+    mats.plaza.add(box(pw, 0.12, pd), p.x, 0.04, p.z);
     // Four non-overlapping perimeter border strips (never a coplanar slab underneath!)
-    mats.plazaBorder.add(box(242, 0.10, 3.0), p.x, 0.01, p.z + 76.5);
-    mats.plazaBorder.add(box(242, 0.10, 3.0), p.x, 0.01, p.z - 76.5);
-    mats.plazaBorder.add(box(3.0, 0.10, 150), p.x + 119.5, 0.01, p.z);
-    mats.plazaBorder.add(box(3.0, 0.10, 150), p.x - 119.5, 0.01, p.z);
-    for (let tx = p.x - 108; tx <= p.x + 108; tx += 27) {
-      for (const tz of [p.z - 73, p.z + 73]) {
+    mats.plazaBorder.add(box(pw + 6, 0.10, 3.0), p.x, 0.01, p.z + halfD + 1.5);
+    mats.plazaBorder.add(box(pw + 6, 0.10, 3.0), p.x, 0.01, p.z - halfD - 1.5);
+    mats.plazaBorder.add(box(3.0, 0.10, pd), p.x + halfW + 1.5, 0.01, p.z);
+    mats.plazaBorder.add(box(3.0, 0.10, pd), p.x - halfW - 1.5, 0.01, p.z);
+    const treeSpanX = halfW - 10;
+    const treeZOff = halfD - 2;
+    for (let tx = p.x - treeSpanX; tx <= p.x + treeSpanX + 0.1; tx += 27) {
+      for (const tz of [p.z - treeZOff, p.z + treeZOff]) {
         if (insidePcgExclusionZone(tx, tz, 4)) continue;
         const treeLot = new LotContext(tx, tz, 0, 0);
         addGardenTree(treeLot, mats, 0, 0, 1.25, 'leafy');

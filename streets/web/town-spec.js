@@ -58,6 +58,7 @@ export const DEFAULT_TOWN_SPEC = Object.freeze({
   plots: Object.freeze({
     placements: Object.freeze([
       Object.freeze({ plot: 0, model: 'stack', yawDeg: 180 }),
+      Object.freeze({ plot: 1, model: 'house', yawDeg: 180 }),
     ]),
   }),
   pcgLayers: Object.freeze([

@@ -954,6 +954,7 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
   // zero bleed into dark neighbours, and zero glow on refuge floors or exteriors.
   const HOUSE_INTERIOR_WALL_RE = /^House_Interior_Wall$/;
   const HOUSE_CONCRETE_RE = /^Concrete$/;
+  const HOUSE_SPANDREL_RE = /^Spandrel$/;
   const HOUSE_TOWER_EMITTER_RE = /^CeilingLight_(Daylight|Warm)_G\d+/;
   const HOUSE_PODIUM_EMITTER_RE = /^PodiumCeilingLight_/;
   const HOUSE_TEX_W = 64;
@@ -1097,8 +1098,32 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
 
     const towerLight = sampleTower(lp1, 18, 36.0, 38.0, 32.0, 37, 0)
       .add(sampleTower(lp2, 20, 40.0, 42.0, 36.0, 56, 64));
-    const inPodium = lp1.y.greaterThanEqual(0.5).and(lp1.y.lessThanEqual(25.8));
-    const podiumLight = inPodium.select(uPodiumGlow, vec3(0.0));
+    // Podium illumination driven by PodiumCeilingLight_* star-field globe lamps:
+    // 1. Pilotis undercroft (y = 0.1..7.9): brightest under y = 7.64 ceiling soffit
+    // 2. 3-storey glazed shopping mall (y = 7.9..25.85): 6 m per-floor ceiling-to-floor gradient
+    //    on interior floors/soffits, keeping outer vertical balcony fascias dark so the
+    //    three lit mall levels read crisply behind the glass & diamond grid
+    //    (keeps the open y = 26.0 podium sky-garden roof deck dark)
+    // 3. Tower-base triumphal arch arcade (y = 26.5..37.9): warm glow on arch soffits
+    //    and interior columns while keeping outer pier facades dark stone
+    const facingN = nW.mul(facingSign);
+    const isHorizSurf = abs(facingN.y).greaterThan(0.5);
+    const isSoffit = facingN.y.lessThan(-0.2);
+
+    const inPilotis = lp1.y.greaterThanEqual(0.1).and(lp1.y.lessThan(7.9));
+    const pilotisGrad = mix(float(0.32), float(0.95), smoothstep(0.5, 7.6, lp1.y));
+    const inMall = lp1.y.greaterThanEqual(7.9).and(lp1.y.lessThanEqual(25.85));
+    const mallFloorFrac = fract(max(lp1.y.sub(8.0), 0.0).div(6.0));
+    const mallSurfMult = isHorizSurf.select(float(1.0), float(0.18));
+    const mallGrad = mix(float(0.70), float(1.25), mallFloorFrac).mul(mallSurfMult);
+    const inT1Base = abs(lp1.x).lessThan(38.5).and(abs(lp1.z).lessThan(20.5));
+    const inT2Base = abs(lp2.x).lessThan(42.5).and(abs(lp2.z).lessThan(20.5));
+    const inArcade = lp1.y.greaterThanEqual(26.5).and(lp1.y.lessThanEqual(37.9)).and(inT1Base.or(inT2Base));
+    const arcadeGrad = mix(float(0.28), float(0.85), smoothstep(26.5, 36.5, lp1.y));
+
+    const podiumFactor = inMall.select(mallGrad, inPilotis.select(pilotisGrad, inArcade.select(arcadeGrad, float(0.0))));
+    const podiumLight = uPodiumGlow.mul(podiumFactor);
+    const arcadeSpandrelLight = inArcade.and(isSoffit).select(uPodiumGlow.mul(arcadeGrad).mul(0.85), vec3(0.0));
 
     // House_Interior_Wall has bright cream albedo (~0.88); Concrete slabs have
     // darker albedo (~0.43), so Concrete gets a compensating multiplier so lit
@@ -1109,9 +1134,11 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
     const concreteEmissiveNode = materialColor.rgb
       .mul(towerLight.mul(uConcreteStrength).add(podiumLight))
       .add(materialEmissive);
+    const spandrelEmissiveNode = materialColor.rgb.mul(arcadeSpandrelLight).add(materialEmissive);
 
     const houseWallCacheKey = `house-wall-vol-${entry.ticket ?? 0}`;
     const houseConcreteCacheKey = `house-concrete-vol-${entry.ticket ?? 0}`;
+    const houseSpandrelCacheKey = `house-spandrel-vol-${entry.ticket ?? 0}`;
     entry.group.traverse((obj) => {
       if (!obj.isMesh) return;
       const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
@@ -1125,6 +1152,10 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
         } else if (HOUSE_CONCRETE_RE.test(name)) {
           mat.emissiveNode = concreteEmissiveNode;
           mat.customProgramCacheKey = () => houseConcreteCacheKey;
+          mat.needsUpdate = true;
+        } else if (HOUSE_SPANDREL_RE.test(name)) {
+          mat.emissiveNode = spandrelEmissiveNode;
+          mat.customProgramCacheKey = () => houseSpandrelCacheKey;
           mat.needsUpdate = true;
         }
       }
@@ -1193,8 +1224,8 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
       }
     }
     if (podiumInten > 0.04) {
-      const ps = Math.min(0.42, (podiumInten / 2.2) * 0.36);
-      vol.uPodiumGlow.value.setRGB(1.0 * ps, 0.86 * ps, 0.68 * ps);
+      const ps = Math.min(1.15, (podiumInten / 2.2) * 0.98);
+      vol.uPodiumGlow.value.setRGB(1.0 * ps, 0.93 * ps, 0.82 * ps);
     } else {
       vol.uPodiumGlow.value.setRGB(0, 0, 0);
     }

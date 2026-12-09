@@ -31,6 +31,8 @@ export const MODELS = [
     meta: 'residential',
     asset: './assets/highrise_house.optimized.glb',
     yaw: Math.PI,
+    // Footprint centroid in glTF Y-up metres (Tower 1 is at origin, Tower 2 extends +X/-Z).
+    centerOffset: { x: 56.7, z: -23.5 },
   },
   {
     id: 'office',
@@ -43,11 +45,13 @@ export const MODELS = [
 
 // Where a loaded model stands, in scene metres, front row first so the first
 // pick is the one seen at the foot of the hill down the Shotengai.
-// All nine plots sit on the flat lowland plain (z <= 60, y = 0).
+// All nine plots sit on the flat lowland plain. A2/A3 are centered between the
+// ±182 / ±460 avenues (x = ±321) and set back to z = 22 so large buildings like
+// Highrise House stay cleanly north of the z = 112 elevated railway viaduct.
 export const PLOTS = [
   { x: 0, z: 60 },
-  { x: -330, z: 60 },
-  { x: 330, z: 60 },
+  { x: -321, z: 22 },
+  { x: 321, z: 22 },
   { x: -330, z: -280 },
   { x: 0, z: -280 },
   { x: 330, z: -280 },
@@ -56,6 +60,20 @@ export const PLOTS = [
   { x: 330, z: -620 },
 ];
 export const PLOT_CLEAR = 158;
+
+/**
+ * Computes world `(x, z)` for a model group on `plot` so models whose glTF origin
+ * is off-center (e.g. Highrise House's twin-tower podium) center on `(plot.x, plot.z)`.
+ */
+export function resolvePlotPosition(plot, config, yawRad = 0) {
+  const co = config?.centerOffset;
+  if (!co) return { x: plot.x, z: plot.z };
+  const c = Math.cos(yawRad);
+  const s = Math.sin(yawRad);
+  const rotX = co.x * c + co.z * s;
+  const rotZ = -co.x * s + co.z * c;
+  return { x: plot.x - rotX, z: plot.z - rotZ };
+}
 
 // Hillside parameters: flat basin around The Stack (z <= 136), rising gently
 // southward (~50 m hill) across the commercial & residential districts.

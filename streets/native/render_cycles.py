@@ -62,6 +62,7 @@ from cycles_realism import (
     configure_camera_optics,
     enhance_cycles_materials,
     set_world_blue_cinematic,
+    set_world_night_cinematic,
     setup_compositor,
 )
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -115,7 +116,41 @@ def normalize_model_id(model_id):
 
 
 def model_asset(model_id):
+    if model_id == "house":
+        uncompressed = os.path.join(ROOT, "works", "highrise_house", "out", "highrise_house.glb")
+        if os.path.exists(uncompressed) and not _uses_meshopt(uncompressed):
+            return uncompressed
     return os.path.join(ROOT, "model_viewer", "assets", MODEL_ASSETS[model_id])
+
+
+PLOTS = {
+    "A1": (0, 0.0, 60.0),
+    "A2": (1, -321.0, 22.0),
+    "A3": (2, 321.0, 22.0),
+    "B1": (3, -330.0, -280.0),
+    "B2": (4, 0.0, -280.0),
+    "B3": (5, 330.0, -280.0),
+    "C1": (6, -330.0, -620.0),
+    "C2": (7, 0.0, -620.0),
+    "C3": (8, 330.0, -620.0),
+}
+
+# Local glTF footprint centroids for off-center models so placement centers on the plot.
+MODEL_CENTER_OFFSETS = {
+    "house": (56.7, -23.5),
+}
+DEFAULT_PLACEMENTS = ["house@A2"]
+
+
+def _resolve_plot_xz(model_id, px, pz, yaw_rad):
+    co = MODEL_CENTER_OFFSETS.get(model_id)
+    if not co:
+        return px, pz
+    c = math.cos(yaw_rad)
+    s = math.sin(yaw_rad)
+    rot_x = co[0] * c + co[1] * s
+    rot_z = -co[0] * s + co[1] * c
+    return px - rot_x, pz - rot_z
 
 
 def model_root_name(model_id):
@@ -142,7 +177,7 @@ def argv():
         "height": 1080, "tag": None, "pos": None, "target": None, "dir": None, "fov": None,
         "cinematic": True, "wetness": 0.65, "focus_dist": 32.0, "fstop": 5.6,
         "mist": 0.36, "bloom": 0.15, "frames": 1, "fps": 24, "glide_dist": 14.0,
-        "truck_dist": 0.0,
+        "truck_dist": 0.0, "place": None,
     }
     i = 0
     while i < len(args):
@@ -188,6 +223,10 @@ def argv():
             opts["glide_dist"] = float(args[i + 1]); i += 2
         elif args[i] == "--truck-dist":
             opts["truck_dist"] = float(args[i + 1]); i += 2
+        elif args[i] == "--place":
+            if opts["place"] is None:
+                opts["place"] = []
+            opts["place"].append(args[i + 1]); i += 2
         else:
             i += 1
     return opts
@@ -241,8 +280,11 @@ def import_base(model_id):
         bpy.context.collection.objects.link(tower)
         for o in new_roots:
             o.parent = tower
-    tower.location = to_blender(data["tower"]["pos"])
-    tower.rotation_euler[2] = -data["tower"]["yaw"]
+    tpos = data["tower"]["pos"]
+    tyaw = data["tower"]["yaw"]
+    rx, rz = _resolve_plot_xz(model_id, tpos[0], tpos[2], tyaw)
+    tower.location = to_blender((rx, tpos[1], rz))
+    tower.rotation_euler[2] = -tyaw
     bpy.ops.wm.save_as_mainfile(filepath=base_blend_path(model_id))
 
 
@@ -256,6 +298,57 @@ def tower_material_names(model_id):
             if slot.material:
                 names.add(slot.material.name)
     return names
+
+
+def place_extra_models(placements):
+    """Place additional buildings (e.g. 'house@A2') on secondary plots and hide plot fillers."""
+    extra_materials = set()
+    for spec in placements:
+        if "@" not in spec:
+            raise ValueError(f"Expected <model>@<plot>, got '{spec}'")
+        raw_model, raw_plot = spec.split("@", 1)
+        extra_id = normalize_model_id(raw_model.strip().lower())
+        plot_key = raw_plot.strip().upper()
+        if plot_key.isdigit():
+            idx = int(plot_key)
+            match = next(((k, v) for k, v in PLOTS.items() if v[0] == idx), None)
+            if not match:
+                raise ValueError(f"Unknown plot index '{raw_plot}'")
+            plot_key, (plot_idx, px, pz) = match
+        elif plot_key in PLOTS:
+            plot_idx, px, pz = PLOTS[plot_key]
+        else:
+            raise ValueError(f"Unknown plot '{raw_plot}'. Choose A1..C3 or 0..8.")
+
+        filler = bpy.data.objects.get(f"plot_filler_{plot_idx}")
+        if filler:
+            filler.hide_render = True
+            filler.hide_viewport = True
+            for ch in filler.children_recursive:
+                ch.hide_render = True
+                ch.hide_viewport = True
+
+        before = set(bpy.data.objects)
+        import_gltf_safe(model_asset(extra_id))
+        new_objs = [o for o in bpy.data.objects if o not in before]
+        new_roots = [o for o in new_objs if o.parent is None]
+        root = bpy.data.objects.new(f"placed_{extra_id}_{plot_key}", None)
+        bpy.context.collection.objects.link(root)
+        for o in new_roots:
+            o.parent = root
+        rx, rz = _resolve_plot_xz(extra_id, px, pz, math.pi)
+        root.location = to_blender((rx, 0.14, rz))
+        root.rotation_euler[2] = -math.pi
+
+        for obj in new_objs:
+            for slot in obj.material_slots:
+                if slot.material:
+                    extra_materials.add(slot.material.name)
+        if extra_id == "stack":
+            upgrade_stack_glass_for_cycles()
+        else:
+            upgrade_tower_glass_for_cycles(extra_materials)
+    return extra_materials
 
 
 def emission_materials():
@@ -376,13 +469,31 @@ def apply_emission(emissions, street_scale, tower_scale, sky="blue", tower_mater
         elif mat_name in tower_materials:
             if sky == "day":
                 node.inputs["Emission Strength"].default_value = 0.0
+            elif mat_name.startswith(("CeilingLight_Daylight_G", "CeilingLight_Warm_G")):
+                factor = _house_circuit_factor(mat_name, sky)
+                # Separate direct fixture radiance from indirect room GI (as in Stack),
+                # with higher GI to compensate for Highrise House's 0.43 Concrete albedo.
+                _set_stack_gi_emission(
+                    mat_name,
+                    node,
+                    direct_strength=base * 3.4 * factor,
+                    gi_strength=base * 24.0 * factor,
+                )
+            elif mat_name.startswith("PodiumCeilingLight_"):
+                factor = _house_circuit_factor(mat_name, sky)
+                # Keep tiny 14-18 cm starfield globes crisp without blowing out into bloom blobs;
+                # broad mall/pilotis/arcade fill is provided by add_house_podium_lights().
+                _set_stack_gi_emission(
+                    mat_name,
+                    node,
+                    direct_strength=base * 2.6 * factor,
+                    gi_strength=base * 14.0 * factor,
+                )
             elif base <= 5.0:
-                # Non-Stack GLBs clamp interior fixture emission to ~2.0 for Web viewers,
-                # whereas Cycles needs physical strength (~50-150) to light floor slabs,
-                # columns, and soffits via real path-traced GI.
                 factor = _house_circuit_factor(mat_name, sky)
                 podium_boost = 2.0 if "Podium" in mat_name else 1.0
-                node.inputs["Emission Strength"].default_value = base * tower_scale * podium_boost * factor
+                non_stack_scale = 7.2 if sky == "blue" else 6.0
+                node.inputs["Emission Strength"].default_value = base * non_stack_scale * podium_boost * factor
             else:
                 node.inputs["Emission Strength"].default_value = base
         else:
@@ -390,7 +501,7 @@ def apply_emission(emissions, street_scale, tower_scale, sky="blue", tower_mater
 
 
 def upgrade_tower_glass_for_cycles(tower_materials):
-    """Make transmissive architectural glass on non-Stack buildings shadow-ray transparent in Cycles."""
+    """Make transmissive architectural glass on non-Stack buildings backfacing- and shadow-transparent in Cycles."""
     for mat_name in tower_materials:
         mat = bpy.data.materials.get(mat_name)
         if not mat or not mat.use_nodes or mat.name.startswith("Stack_Glass_"):
@@ -406,13 +517,18 @@ def upgrade_tower_glass_for_cycles(tower_materials):
         if any(n.label == "Tower Cycles Glass Shadow" for n in nt.nodes):
             continue
         prev = out.inputs["Surface"].links[0].from_socket
+        geom = nt.nodes.new("ShaderNodeNewGeometry")
         lp = nt.nodes.new("ShaderNodeLightPath")
         trans = nt.nodes.new("ShaderNodeBsdfTransparent")
         trans.inputs["Color"].default_value = (1.0, 1.0, 1.0, 1.0)
+        mix_back = nt.nodes.new("ShaderNodeMixShader")
+        nt.links.new(geom.outputs["Backfacing"], mix_back.inputs[0])
+        nt.links.new(prev, mix_back.inputs[1])
+        nt.links.new(trans.outputs[0], mix_back.inputs[2])
         mix_shadow = nt.nodes.new("ShaderNodeMixShader")
         mix_shadow.label = "Tower Cycles Glass Shadow"
         nt.links.new(lp.outputs["Is Shadow Ray"], mix_shadow.inputs[0])
-        nt.links.new(prev, mix_shadow.inputs[1])
+        nt.links.new(mix_back.outputs[0], mix_shadow.inputs[1])
         nt.links.new(trans.outputs[0], mix_shadow.inputs[2])
         nt.links.new(mix_shadow.outputs[0], out.inputs["Surface"])
 
@@ -575,6 +691,121 @@ def add_street_lights(data, watt, cam_pos=None):
                 bpy.context.collection.objects.link(obj)
 
 
+def add_house_podium_lights(sky):
+    """Restore physical Cycles area-light fill for every Highrise House podium,
+    pilotis undercroft, and triumphal arch arcade (GLB exports omit Blender area lights).
+
+    All lamps keep real Cycles shadows (`use_shadow = True`) so floor slabs block
+    spill onto the sky-garden roof deck and outer stone pier faces, and disable
+    camera/glossy/transmission visibility so only the starfield globes read directly.
+    """
+    if sky == "day":
+        return
+    house_roots = [
+        o for o in bpy.data.objects
+        if o.type == "EMPTY" and (o.name == "building_house" or o.name.startswith("placed_house_"))
+    ]
+    if not house_roots:
+        return
+
+    from mathutils import Matrix
+
+    bpy.context.view_layer.update()
+    sky_mult = 1.12 if sky == "blue" else 1.0
+    count = 0
+
+    def spawn_area(parent_obj, name, local_mat, size_x, size_y, energy, color, spread_deg=155.0):
+        nonlocal count
+        data = bpy.data.lights.new(name, type="AREA")
+        data.shape = "RECTANGLE"
+        data.size = size_x
+        data.size_y = size_y
+        data.energy = energy * sky_mult
+        data.color = color
+        data.use_shadow = True
+        if hasattr(data, "spread"):
+            data.spread = math.radians(spread_deg)
+        obj = bpy.data.objects.new(name, data)
+        obj.parent = parent_obj
+        obj.matrix_basis = local_mat
+        obj.visible_camera = False
+        obj.visible_glossy = False
+        obj.visible_transmission = False
+        bpy.context.collection.objects.link(obj)
+        count += 1
+
+    for r_idx, root in enumerate(house_roots):
+        inv_root = root.matrix_world.inverted()
+        # Locate Tower 1 (W=76 m) and Tower 2 (W=84 m) local frames from their Ceiling_Lights meshes.
+        lobes = []
+        for ch in root.children_recursive:
+            if ch.type == "MESH" and ch.name.startswith("Ceiling_Lights"):
+                local_m = inv_root @ ch.matrix_world
+                xs = [v[0] for v in ch.bound_box]
+                span_x = (max(xs) - min(xs)) if xs else 76.0
+                lobes.append((span_x, local_m))
+        if not lobes:
+            lobes = [(76.0, Matrix.Identity(4))]
+        lobes.sort(key=lambda item: item[0])
+
+        # Build podium zones: each tower lobe + connecting bridge midpoint when two towers exist.
+        podium_zones = []
+        for idx, (span_x, local_m) in enumerate(lobes):
+            mall_w = max(66.0, span_x - 2.0)
+            podium_zones.append((f"lobe{idx}", local_m, mall_w, 36.0, 1.0))
+        if len(lobes) >= 2:
+            p0 = lobes[0][1].translation
+            p1 = lobes[1][1].translation
+            mid = (p0 + p1) * 0.5
+            mid.z = 0.0
+            bridge_yaw = math.atan2(p1.y - p0.y, p1.x - p0.x)
+            bridge_m = Matrix.Translation(mid) @ Matrix.Rotation(bridge_yaw, 4, "Z")
+            podium_zones.append(("bridge", bridge_m, 54.0, 36.0, 0.78))
+
+        # 1. 3-storey glazed shopping mall (z = 8..14, 14..20, 20..26) + Pilotis undercroft (z = 0..8)
+        for z_name, zone_m, sx, sy, w_scale in podium_zones:
+            # Pilotis undercroft
+            spawn_area(
+                root, f"HousePodium_{r_idx}_{z_name}_pilotis_dn",
+                zone_m @ Matrix.Translation((0.0, 0.0, 7.25)),
+                sx, sy, 6200.0 * w_scale, (1.0, 0.85, 0.66), spread_deg=150.0,
+            )
+            spawn_area(
+                root, f"HousePodium_{r_idx}_{z_name}_pilotis_up",
+                zone_m @ Matrix.Translation((0.0, 0.0, 4.20)) @ Matrix.Rotation(math.pi, 4, "X"),
+                sx, sy, 4200.0 * w_scale, (1.0, 0.87, 0.70), spread_deg=160.0,
+            )
+            # Three 6 m glazed shopping mall decks
+            for fl, z0 in enumerate((8.0, 14.0, 20.0)):
+                spawn_area(
+                    root, f"HousePodium_{r_idx}_{z_name}_mall{fl}_dn",
+                    zone_m @ Matrix.Translation((0.0, 0.0, z0 + 5.25)),
+                    sx, sy, 9500.0 * w_scale, (1.0, 0.86, 0.68), spread_deg=150.0,
+                )
+                spawn_area(
+                    root, f"HousePodium_{r_idx}_{z_name}_mall{fl}_up",
+                    zone_m @ Matrix.Translation((0.0, 0.0, z0 + 3.20)) @ Matrix.Rotation(math.pi, 4, "X"),
+                    sx, sy, 6800.0 * w_scale, (1.0, 0.88, 0.72), spread_deg=160.0,
+                )
+
+        # 2. Tower-base triumphal arch arcades (z = 26..38), inset cleanly inside outer stone piers
+        for idx, (span_x, local_m) in enumerate(lobes):
+            arc_w = max(62.0, span_x - 7.5)
+            arc_d = 31.0
+            spawn_area(
+                root, f"HouseArcade_{r_idx}_t{idx}_up",
+                local_m @ Matrix.Translation((0.0, 0.0, 31.8)) @ Matrix.Rotation(math.pi, 4, "X"),
+                arc_w, arc_d, 7800.0, (1.0, 0.80, 0.56), spread_deg=160.0,
+            )
+            spawn_area(
+                root, f"HouseArcade_{r_idx}_t{idx}_dn",
+                local_m @ Matrix.Translation((0.0, 0.0, 35.4)),
+                arc_w, arc_d, 5200.0, (1.0, 0.83, 0.62), spread_deg=145.0,
+            )
+
+    print(f"[cycles] spawned {count} Highrise House podium/arcade area lights")
+
+
 def add_camera(view):
     cam = bpy.data.cameras.new("Camera")
     cam.sensor_width = 36.0
@@ -684,6 +915,13 @@ def main():
         upgrade_stack_glass_for_cycles()
     else:
         upgrade_tower_glass_for_cycles(tower_materials)
+    placements = opts["place"]
+    if placements is None:
+        placements = list(DEFAULT_PLACEMENTS) if model_id == DEFAULT_MODEL else []
+    else:
+        placements = [p for p in placements if p.strip().lower() not in {"", "none"}]
+    if placements:
+        tower_materials |= place_extra_models(placements)
 
     has_custom_cam = any(opts[k] is not None for k in ("pos", "target", "dir", "fov"))
     base_view = dict(VIEWS.get(opts["view"], VIEWS["street"]))
@@ -716,22 +954,27 @@ def main():
         add_sun((-0.75, 0.30, -0.35), 0.35, (0.58, 0.74, 1.0), angle_deg=8.0)
         # Clean exposure = 0.0 baseline: deeper blue-hour contrast & warm pools under each streetlamp
         add_street_lights(data, watt=260.0, cam_pos=cam_obj.location)
+        add_house_podium_lights("blue")
         tower_scale = 0.0018 if model_id == "stack" else 7.2
         apply_emission(emissions, 0.0062, tower_scale, sky="blue", tower_materials=tower_materials)
         scene.view_settings.exposure = 0.25 if opts["cinematic"] else 0.0
         samples = opts["samples"] or 128
     else:
-        set_world_night()
-        add_sun((-0.25, 0.45, -0.85), 0.18, (0.55, 0.68, 1.0), angle_deg=2.0)
+        if opts["cinematic"]:
+            set_world_night_cinematic()
+        else:
+            set_world_night()
+        add_sun((-0.30, 0.42, -0.85), 0.28, (0.58, 0.72, 1.0), angle_deg=4.5)
         add_street_lights(data, watt=185.0, cam_pos=cam_obj.location)
+        add_house_podium_lights("night")
         tower_scale = 0.0016 if model_id == "stack" else 6.0
         apply_emission(emissions, 0.0045, tower_scale, sky="night", tower_materials=tower_materials)
-        scene.view_settings.exposure = 0.20 if opts["cinematic"] else 0.0
+        scene.view_settings.exposure = 0.25 if opts["cinematic"] else 0.0
         samples = opts["samples"] or 96
 
     configure_render(samples, opts["width"], opts["height"])
     if opts["cinematic"]:
-        enhance_cycles_materials(wetness=opts["wetness"])
+        enhance_cycles_materials(wetness=opts["wetness"], skip_materials=tower_materials)
         configure_camera_optics(cam_obj, focus_dist=opts["focus_dist"], fstop=opts["fstop"])
         setup_compositor(scene, sky=opts["sky"], mist_strength=opts["mist"], bloom_strength=opts["bloom"])
     else:

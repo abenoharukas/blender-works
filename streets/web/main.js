@@ -16,6 +16,7 @@ import {
   getActiveTownSpec,
   groundHeightAt,
   promenadeCenterX,
+  resolvePlotPosition,
   terrainHeightAt,
 } from './models.js';
 import {
@@ -418,7 +419,8 @@ async function addModel(id, { focus = true, plotIndex = null, yawRad = null } = 
     group.add(root);
 
     const plot = PLOTS[targetPlot];
-    group.position.set(plot.x, groundHeightAt(plot.x, plot.z), plot.z);
+    const pos = resolvePlotPosition(plot, config, group.rotation.y);
+    group.position.set(pos.x, groundHeightAt(plot.x, plot.z), pos.z);
     group.updateMatrixWorld(true);
 
     root.traverse((object) => {
@@ -523,8 +525,10 @@ async function _runApplyTownSpec(rawSpec, { animateCamera = false, forceRebuild 
     // Re-ground existing placed buildings cleanly
     for (const entry of placed) {
       const plot = PLOTS[entry.plot];
+      const cfg = MODELS.find((m) => m.id === entry.id);
       if (plot) {
-        entry.group.position.set(plot.x, groundHeightAt(plot.x, plot.z), plot.z);
+        const pos = resolvePlotPosition(plot, cfg, entry.group.rotation.y);
+        entry.group.position.set(pos.x, groundHeightAt(plot.x, plot.z), pos.z);
         entry.group.updateMatrixWorld(true);
         entry._occluderBoxes = null;
       }
@@ -545,6 +549,12 @@ async function _runApplyTownSpec(rawSpec, { animateCamera = false, forceRebuild 
       const yawRad = THREE.MathUtils.degToRad(want.yawDeg);
       if (Math.abs(entry.group.rotation.y - yawRad) > 1e-4) {
         entry.group.rotation.y = yawRad;
+        const plot = PLOTS[entry.plot];
+        const cfg = MODELS.find((m) => m.id === entry.id);
+        if (plot) {
+          const pos = resolvePlotPosition(plot, cfg, yawRad);
+          entry.group.position.set(pos.x, groundHeightAt(plot.x, plot.z), pos.z);
+        }
         entry.group.updateMatrixWorld(true);
         atmosphere.requestShadowUpdate();
       }
@@ -1485,8 +1495,14 @@ if (initialComfySpec) {
   applyTownSpec(initialComfySpec);
 } else {
   const requestedModelId = urlParams.get('model');
-  const defaultModel = MODELS.find((model) => model.id === requestedModelId) ?? MODELS[0];
-  addModel(defaultModel.id, { focus: false, plotIndex: 0 });
+  if (requestedModelId) {
+    const requested = MODELS.find((model) => model.id === requestedModelId) ?? MODELS[0];
+    addModel(requested.id, { focus: false, plotIndex: 0 });
+  } else {
+    // Load both flagship buildings by default: The Stack (A1) + Highrise House (A2).
+    addModel('stack', { focus: false, plotIndex: 0 });
+    addModel('house', { focus: false, plotIndex: 1 });
+  }
 }
 
 if (window.parent && window.parent !== window) {
