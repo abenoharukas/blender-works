@@ -352,17 +352,6 @@ button { font: inherit; color: inherit; cursor: pointer; }
   pointer-events: none;
 }
 .walk-hud.is-visible { display: block; }
-.walk-crosshair {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 6px;
-  height: 6px;
-  margin: -3px 0 0 -3px;
-  border-radius: 50%;
-  background: rgba(233, 237, 226, 0.75);
-  box-shadow: 0 0 0 1px rgba(13, 17, 16, 0.55);
-}
 .walk-keys {
   position: absolute;
   left: 50%;

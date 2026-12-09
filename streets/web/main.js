@@ -304,9 +304,17 @@ loader.setRequestHeader({ 'Cache-Control': 'no-cache', Pragma: 'no-cache' });
 const assetCache = new Map();
 const placed = [];
 const reservedPlots = new Set();
+function syncPlotFillers() {
+  const fillers = streetGroup?.userData?.plotFillers;
+  if (!fillers) return;
+  for (const [plotIdx, fillerGroup] of fillers.entries()) {
+    fillerGroup.visible = !reservedPlots.has(plotIdx);
+  }
+}
 const atmosphere = createAtmosphereSystem({ scene, renderer, camera, controls, placed });
 atmosphere.registerStreetMaterials(streetGroup.userData.mats);
 atmosphere.registerLampSpots(streetGroup.userData.lampSpots);
+syncPlotFillers();
 window.__playground = { THREE, scene, camera, controls, renderer, placed, atmosphere };
 let nextTicket = 1;
 let loadDepth = 0;
@@ -387,6 +395,7 @@ async function addModel(id, { focus = true, plotIndex = null, yawRad = null } = 
     else reservedPlots.delete(targetPlot);
   }
   reservedPlots.add(targetPlot);
+  syncPlotFillers();
 
   loadDepth += 1;
   loadingCard.classList.remove('is-hidden');
@@ -421,7 +430,7 @@ async function addModel(id, { focus = true, plotIndex = null, yawRad = null } = 
           ((m.transmission ?? 0) > 0 ||
             m.transparent ||
             (m.emissiveIntensity ?? 0) > 1 ||
-            /^Stack_(Light_|Mall_Glow)/.test(m.name || '')),
+            /^(Stack_(Light_|Mall_Glow)|CeilingLight_(Warm|Daylight)_G|PodiumCeilingLight_)/.test(m.name || '')),
       );
       const isInteriorSlab =
         /slab/i.test(object.name) ||
@@ -451,6 +460,7 @@ async function addModel(id, { focus = true, plotIndex = null, yawRad = null } = 
   } catch (error) {
     console.error(`${config.label} failed to load`, error);
     reservedPlots.delete(targetPlot);
+    syncPlotFillers();
     setStatus(`${config.label} could not be loaded`);
     showToast(`Could not load ${config.label}. Check the asset path.`);
     return null;
@@ -465,6 +475,7 @@ function removeEntry(entry, { silent = false } = {}) {
   const index = placed.indexOf(entry);
   if (index >= 0) placed.splice(index, 1);
   reservedPlots.delete(entry.plot);
+  syncPlotFillers();
   renderPlaced();
   renderPalette();
   atmosphere.requestShadowUpdate();
@@ -506,6 +517,7 @@ async function _runApplyTownSpec(rawSpec, { animateCamera = false, forceRebuild 
     currentGeomSig = nextGeomSig;
     atmosphere.registerStreetMaterials(streetGroup.userData.mats);
     atmosphere.registerLampSpots(streetGroup.userData.lampSpots);
+    syncPlotFillers();
     rebuiltGeometry = true;
 
     // Re-ground existing placed buildings cleanly

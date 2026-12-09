@@ -6,7 +6,10 @@ import * as THREE from 'three';
 
 const EYE_HEIGHT = 1.7;
 const WALK_SPEED = 12; // m/s, responsive street traversal at city scale
-const FLY_SPEED = 24; // m/s, creative flight speed (WASD + Space up / Shift down)
+const FLY_SPEED = 24; // m/s, base creative flight speed near ground
+const FLY_ALT_STEP = 50; // meters AGL per +0.5x speed boost (50 m -> 1.5x, 100 m -> 2.0x, 300 m -> 4.0x)
+const FLY_ALT_GAIN = 0.5;
+const FLY_MAX_MULT = 5.0; // cap at 5x (120 m/s) at 400 m+ AGL
 const DOUBLE_TAP_MS = 400; // Minecraft's creative-flight double-tap window
 const JUMP_SPEED = 6.8; // single Space tap on ground (~1.3 m jump apex)
 const GRAVITY = 18;
@@ -161,14 +164,20 @@ export function createWalkController({ camera, controls, domElement, groundHeigh
     event.preventDefault();
 
     if (norm === 'Space') {
-      // Minecraft creative flight: one tap on the ground jumps; a double-tap
-      // takes off and boosts upward; holding Space climbs continuously.
+      // Minecraft creative flight: one tap on the ground jumps; double-tap toggles
+      // flight on (lift off) or off (drop back to ground under gravity); while
+      // flying, hold Space to climb and hold Shift to descend.
       if (!event.repeat) {
         const now = performance.now();
         if (now - lastSpaceTap <= DOUBLE_TAP_MS) {
-          flying = true;
           lastSpaceTap = 0;
-          velocity.y = FLY_SPEED;
+          if (flying) {
+            flying = false;
+            velocity.y = Math.min(velocity.y, 0);
+          } else {
+            flying = true;
+            velocity.y = FLY_SPEED;
+          }
         } else {
           lastSpaceTap = now;
           if (!flying && grounded()) {
@@ -195,7 +204,10 @@ export function createWalkController({ camera, controls, domElement, groundHeigh
 
     const shift = keys.has('Shift');
     const space = keys.has('Space');
-    const speed = flying ? FLY_SPEED : WALK_SPEED;
+    const currentGroundY = groundYAt(camera.position.x, camera.position.z);
+    const agl = Math.max(0, camera.position.y - currentGroundY);
+    const altMult = flying ? Math.min(FLY_MAX_MULT, 1 + (agl / FLY_ALT_STEP) * FLY_ALT_GAIN) : 1;
+    const speed = flying ? FLY_SPEED * altMult : WALK_SPEED;
     const ahead = (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0);
     const side = (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0);
 
@@ -211,8 +223,9 @@ export function createWalkController({ camera, controls, domElement, groundHeigh
 
     if (flying) {
       const climb = (space ? 1 : 0) - (shift ? 1 : 0);
+      const flyVertSpeed = FLY_SPEED * (1 + (altMult - 1) * 0.65);
       const vBlend = Math.min(1, (climb !== 0 ? ACCEL : FLY_COAST_ACCEL) * dt);
-      velocity.y += (climb * FLY_SPEED - velocity.y) * vBlend;
+      velocity.y += (climb * flyVertSpeed - velocity.y) * vBlend;
       camera.position.addScaledVector(velocity, dt);
 
       const groundY = groundYAt(camera.position.x, camera.position.z);

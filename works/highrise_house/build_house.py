@@ -527,9 +527,9 @@ SITE_CENTER_X = 0.0
 SITE_CENTER_Y = 0.0
 SITE_DEPTH = D
 SITE_TOP_Z = CORE_TOP_Z
-# Set by ``--no-interior-lights``: build the same model without the simulated
-# interior rig, for an A/B of what the stand-in lights actually contribute.
-NO_INTERIOR_LIGHTS = False
+# Simulated stand-in AREA light rigs are disabled by default; only the real
+# modelled ceiling/arcade/podium lamp meshes are generated.
+NO_INTERIOR_LIGHTS = True
 
 # Band offsets inside one floor. The vent + glass + vent band starts 0.50 m
 # above the floor; the taller remaining solid spandrel sits above it.
@@ -1217,12 +1217,21 @@ def make_house_light(name, emission_color, strength, web_roughness=0.45):
     return mat
 
 
+APARTMENT_WALL_T = 0.20
+APARTMENT_CORRIDOR_Y = 10.0     # exact E/W 4 m window mullion (-18 + 2*4 = -10)
+
+
 def ensure_grouped_light_materials(mats):
-    """Ensure the 64 grouped apartment light materials exist and remove any dark
-    CeilingLight_Off material so no black light boxes can appear."""
+    """Ensure the 64 grouped apartment light materials and interior wall material
+    exist, and remove any dark CeilingLight_Off material so no black light boxes
+    can appear."""
     off_mat = mats.pop("ceiling_light_off", None)
     if off_mat is not None and off_mat.users == 0:
         bpy.data.materials.remove(off_mat)
+    if "interior_wall" not in mats:
+        mats["interior_wall"] = materials.make_wall(
+            "House_Interior_Wall", color=(0.88, 0.87, 0.84)
+        )
     for g in range(1, CEILING_LIGHT_DAYLIGHT_GROUPS + 1):
         key = f"ceiling_light_daylight_g{g:02d}"
         if key not in mats:
@@ -1252,84 +1261,87 @@ def ensure_grouped_light_materials(mats):
     return mats
 
 
-def ceiling_lights(name, z0, floor_index, mats, usage=None, tower_seed=0):
-    """Seven panel-light rings grouped into contiguous apartment circuits."""
-    zc = z0 + CEILING_LIGHT_Z
+def ceiling_lights(name, z0, floor_index, mats, usage=None, tower_seed=0,
+                   slab_t=SLAB_T):
+    """Room-centered ceiling panels uniformly distributed inside every 4 m
+    enclosed room (N/S bays, E/W end bays, and the four corner rooms), with
+    every fixture clearing partition walls and perimeter columns."""
+    zc = z0 + H - slab_t - CEILING_LIGHT_H / 2.0
+    dims = (CEILING_LIGHT_W, CEILING_LIGHT_D, CEILING_LIGHT_H)
+    end_corr_x = OPEN_W / 2.0 - PANE_W
+    ew_limit_y = OPEN_D / 2.0 - PANE_W          # 14.0 m (E/W mullion)
+
+    # Uniform depth positions inside each room that cleanly clear all perimeter
+    # columns (|y| in [16.4, 18.0], |x| in [OPEN_W/2 - 1.6, OPEN_W/2]):
+    #   N/S rooms (depth 10.1..19.7 m): 3 evenly spaced panels (3.70 m pitch)
+    #   E/W rooms (depth end_corr_x..W/2 - 0.3): 2 evenly spaced panels (3.55 m pitch)
+    ns_y_rows = (11.40, 15.10, 18.80)
+    ew_x_cols = (OPEN_W / 2.0 - 2.75, OPEN_W / 2.0 + 0.80)
+
     candidates = []
 
-    def collect(part_name, center, dims):
+    def collect(part_name, center):
         if ceiling_light_overlaps_column(center, dims):
             return
         candidates.append((part_name, center, dims))
 
-    ring_setbacks = ceiling_light_ring_setbacks()
-    for sx in (-1, 1):
-        for ring_index, setback in enumerate(ring_setbacks):
-            x = sx * (W / 2 - GLASS_T - setback - CEILING_LIGHT_D / 2)
-            axes = ceiling_light_axis_positions(D)
-            if ring_index:
-                # Leave the two bay-axis positions nearest each corner to the
-                # single corner lamp. This keeps the 1.20 m panels separate.
-                axes = sorted(axes)[CEILING_LIGHT_CORNER_AXIS_COUNT:
-                                   -CEILING_LIGHT_CORNER_AXIS_COUNT]
-            for axis_index, y in enumerate(axes):
-                collect(f"{name}_ew_{ring_index}_{sx}_{axis_index}",
-                        (x, y, zc),
-                        (CEILING_LIGHT_D, CEILING_LIGHT_W, CEILING_LIGHT_H))
-    for sy in (-1, 1):
-        for ring_index, setback in enumerate(ring_setbacks):
-            y = sy * (D / 2 - GLASS_T - setback - CEILING_LIGHT_D / 2)
-            axes = ceiling_light_axis_positions(W)
-            if ring_index:
-                axes = sorted(axes)[CEILING_LIGHT_CORNER_AXIS_COUNT:
-                                   -CEILING_LIGHT_CORNER_AXIS_COUNT]
-            for axis_index, x in enumerate(axes):
-                collect(f"{name}_ns_{ring_index}_{sy}_{axis_index}",
-                        (x, y, zc),
-                        (CEILING_LIGHT_W, CEILING_LIGHT_D, CEILING_LIGHT_H))
-    # Inner rings continue around the four corners with one panel per corner.
-    # The outer ring has no corner panel because the larger corner column occupies
-    # that position on the facade side.
-    for ring_index, setback in enumerate(ring_setbacks[1:], start=1):
-        inset = W / 2 - GLASS_T - setback - CEILING_LIGHT_D / 2
-        corner_depth = D / 2 - GLASS_T - setback - CEILING_LIGHT_D / 2
-        for corner_index, (sx, sy) in enumerate(
-                ((-1, -1), (-1, 1), (1, -1), (1, 1))):
-            collect(f"{name}_corner_{ring_index}_{corner_index}",
-                    (sx * inset, sy * corner_depth, zc),
-                    (CEILING_LIGHT_W, CEILING_LIGHT_D, CEILING_LIGHT_H))
+    # 1. N/S 4 m rooms between the two end corridors (x in [-end_corr_x, +end_corr_x])
+    first_x = -OPEN_W / 2.0
+    for i in range(1, WINDOWS_LONG - 1):
+        cx = first_x + (i + 0.5) * PANE_PITCH
+        for sy in (-1, 1):
+            for r_idx, ry in enumerate(ns_y_rows):
+                collect(f"{name}_ns_{i}_{sy}_{r_idx}", (cx, sy * ry, zc))
 
-    # The new ring follows the perimeter support line. Panels sit in the clear
-    # portion of every structural bay; the overlap test above makes the rule
-    # explicit, so a fixture is never generated where a column occupies it.
-    for sx in (-1, 1):
-        x = sx * col_grid(W)[-1]
-        for axis_index, y in enumerate(ceiling_light_axis_positions(D)):
-            collect(f"{name}_ew_column_{sx}_{axis_index}", (x, y, zc),
-                    (CEILING_LIGHT_D, CEILING_LIGHT_W, CEILING_LIGHT_H))
-    for sy in (-1, 1):
-        y = sy * col_grid(D)[-1]
-        for axis_index, x in enumerate(ceiling_light_axis_positions(W)):
-            collect(f"{name}_ns_column_{sy}_{axis_index}", (x, y, zc),
-                    (CEILING_LIGHT_W, CEILING_LIGHT_D, CEILING_LIGHT_H))
+    # 2. E/W 4 m end rooms (y in [-14.0, +14.0], 7 rooms per short facade)
+    first_y = -OPEN_D / 2.0
+    for j in range(1, WINDOWS_SHORT - 1):
+        cy = first_y + (j + 0.5) * PANE_PITCH
+        for sx in (-1, 1):
+            for c_idx, rx in enumerate(ew_x_cols):
+                collect(f"{name}_ew_{j}_{sx}_{c_idx}", (sx * rx, cy, zc))
 
-    # Partition north (y >= 0) and south (y < 0) halves into contiguous apartment
-    # suites snapped to the 4 m room-window module so every light inside one
-    # apartment shares the same colour temperature and circuit group.
+    # 3. Four corner rooms (|x| in [end_corr_x, W/2], |y| in [14.0, D/2]):
+    #    L-shaped 3-panel layout aligning with both N/S and E/W outer rows
+    #    while staying clear of the 2 m x 2 m corner column.
+    corner_offsets = (
+        (OPEN_W / 2.0 - 2.75, 15.60),
+        (OPEN_W / 2.0 - 2.75, 18.80),
+        (OPEN_W / 2.0 + 0.80, 15.60),
+    )
+    for sx in (-1, 1):
+        for sy in (-1, 1):
+            for k_idx, (rx, ry) in enumerate(corner_offsets):
+                collect(f"{name}_corner_{sx}_{sy}_{k_idx}", (sx * rx, sy * ry, zc))
+
+    # Partition N/S and E/W apartments into contiguous suites snapped strictly
+    # to the 4 m window-mullion partition walls so every light inside one
+    # enclosed room shares the same colour temperature and circuit group.
     rng = random.Random(CEILING_LIGHT_SEED + tower_seed * 100003 + floor_index * 101)
     side_spans = {
-        side: _floor_suite_spans(-W / 2.0, W / 2.0, 2.0 * PANE_W, 4.0 * PANE_W,
-                                 PANE_W, rng)
+        side: _floor_suite_spans(-OPEN_W / 2.0, OPEN_W / 2.0,
+                                 PANE_W, 3.0 * PANE_W, PANE_W, rng)
         for side in (0, 1)
+    }
+    end_y_spans = {
+        side: _floor_suite_spans(-ew_limit_y, ew_limit_y,
+                                 PANE_W, 2.0 * PANE_W, PANE_W, rng)
+        for side in (2, 3)
     }
     suite_panels = {}
     for item in candidates:
         cx, cy = item[1][0], item[1][1]
-        side = 1 if cy >= 0.0 else 0
-        spans = side_spans[side]
-        span_idx = len(spans) - 1
-        for idx, (xa, xb) in enumerate(spans):
-            if xa <= cx <= xb:
+        if abs(cx) >= end_corr_x and abs(cy) < ew_limit_y:
+            side = 2 if cx > 0.0 else 3
+            spans = end_y_spans[side]
+            coord = cy
+        else:
+            side = 1 if cy >= 0.0 else 0
+            spans = side_spans[side]
+            coord = cx
+        span_idx = 0 if coord < spans[0][0] else len(spans) - 1
+        for idx, (ca, cb) in enumerate(spans):
+            if ca <= coord <= cb:
                 span_idx = idx
                 break
         suite_panels.setdefault((side, span_idx), []).append(item)
@@ -1356,10 +1368,70 @@ def ceiling_lights(name, z0, floor_index, mats, usage=None, tower_seed=0):
     parts = []
     for key, items in suite_panels.items():
         mat = suite_mats[key]
-        for part_name, center, dims in items:
+        for part_name, center, p_dims in items:
             parts.append(panel(
                 part_name, (center[0], center[1], center[2] - CEILING_LIGHT_H / 2.0),
-                dims, mat))
+                p_dims, mat))
+    return parts
+
+
+def apartment_partitions(name, z0, mat, slab_t=SLAB_T):
+    """4 m-pitched interior apartment partition walls aligned strictly with every
+    window mullion seam on all four facades, plus longitudinal corridor walls
+    at Y = +/-10.0 m (on E/W mullions) and E/W end corridor walls at
+    X = +/-(OPEN_W/2 - 4 m) (on N/S mullions)."""
+    parts = []
+    z_bot = z0 + 0.005
+    z_top = z0 + H - slab_t - 0.005
+    wall_h = z_top - z_bot
+    z_mid = (z_bot + z_top) / 2.0
+    t = APARTMENT_WALL_T
+    corr_y = APARTMENT_CORRIDOR_Y
+    end_corr_x = OPEN_W / 2.0 - PANE_W
+    y_inner = corr_y + t / 2.0 + 0.02
+    y_outer = D / 2.0 - 0.15
+    ns_depth = y_outer - y_inner
+    y_room_c = (y_inner + y_outer) / 2.0
+    x_inner = end_corr_x + t / 2.0 + 0.02
+    x_outer = W / 2.0 - 0.15
+    ew_depth = x_outer - x_inner
+    x_room_c = (x_inner + x_outer) / 2.0
+
+    # Longitudinal corridor walls between the two E/W end corridors
+    for sy in (-1, 1):
+        parts.append(box(
+            f"{name}_CorrNS_{sy}",
+            (0.0, sy * corr_y, z_mid),
+            (2.0 * end_corr_x, t, wall_h), mat,
+        ))
+    # N/S room partition walls on every interior 4 m window mullion
+    first_x = -OPEN_W / 2.0
+    for i in range(1, WINDOWS_LONG):
+        wx = first_x + i * PANE_PITCH
+        for sy in (-1, 1):
+            parts.append(box(
+                f"{name}_NS_{i}_{sy}",
+                (wx, sy * y_room_c, z_mid),
+                (t, ns_depth, wall_h), mat,
+            ))
+    # E/W end corridor walls (clear of the longitudinal corridor walls)
+    end_corr_span_y = 2.0 * (corr_y - t / 2.0 - 0.02)
+    for sx in (-1, 1):
+        parts.append(box(
+            f"{name}_CorrEW_{sx}",
+            (sx * end_corr_x, 0.0, z_mid),
+            (t, end_corr_span_y, wall_h), mat,
+        ))
+    # E/W room partition walls on every interior 4 m E/W window mullion
+    first_y = -OPEN_D / 2.0
+    for j in range(1, WINDOWS_SHORT):
+        wy = first_y + j * PANE_PITCH
+        for sx in (-1, 1):
+            parts.append(box(
+                f"{name}_EW_{j}_{sx}",
+                (sx * x_room_c, wy, z_mid),
+                (ew_depth, t, wall_h), mat,
+            ))
     return parts
 
 
@@ -2056,6 +2128,7 @@ def build(reset=True, mats=None, add_trusses=False,
     dark = mats["dark"]
 
     walls, glazing, frames, louvres, backs, slabs, structure = [], [], [], [], [], [], []
+    partitions = []
     trusses = []
     ceiling_lights_mesh = []
     plants, trunks, grilles = [], [], []
@@ -2172,16 +2245,23 @@ def build(reset=True, mats=None, add_trusses=False,
         for o in strip_lo + strip_hi:
             (backs if "_back_" in o.name else louvres).append(o)
 
+        under_refuge = SKY_GARDEN and f + 1 in REFUGE_START_BY_FLOOR
+        ceiling_slab_t = GARDEN_SLAB_T if under_refuge else SLAB_T
         glazing += glass_ring(f"{tag}_Glass", z0 + WIN_Z, WIN_H, glass)
+        partitions += apartment_partitions(
+            f"{tag}_Partition", z0, mats["interior_wall"],
+            slab_t=ceiling_slab_t,
+        )
         ceiling_lights_mesh += ceiling_lights(
             f"{tag}_CeilingLight", z0, f, mats,
-            usage=light_usage, tower_seed=tower_light_seed)
+            usage=light_usage, tower_seed=tower_light_seed,
+            slab_t=ceiling_slab_t)
         frames += mullions(f"{tag}_Mullion", z0 + WIN_Z, WIN_H, metal)
 
         # Floor plate for the level above, visible behind the glazing. Skipped
         # directly under the refuge level, where the thicker garden slab (which
         # shares the same top face) does the job instead.
-        if not (SKY_GARDEN and f + 1 in REFUGE_START_BY_FLOOR):
+        if not under_refuge:
             slabs.append(box(f"{tag}_Slab", (0.0, 0.0, z0 + H - SLAB_T / 2.0),
                              (W - 2 * WALL_T, D - 2 * WALL_T, SLAB_T), concrete))
 
@@ -2243,6 +2323,7 @@ def build(reset=True, mats=None, add_trusses=False,
         "Vent_Louvres": join(louvres, "Vent_Louvres"),
         "Vent_Shadowboxes": join(backs, "Vent_Shadowboxes"),
         "Floor_Plates": join(slabs, "Floor_Plates"),
+        "Apartment_Partitions": join(partitions, "Apartment_Partitions"),
         "Structure": join(structure, "Structure"),
         "Pilotis_Arcades": pilotis_arcade,
         "Pilotis_Arcade_Lights": pilotis_arcade_lamp,
@@ -2709,9 +2790,8 @@ def setup_render():
         scene.cycles.glossy_bounces = 6
     elif hasattr(scene, "eevee"):
         for attr, value in (("taa_render_samples", 128), ("use_gtao", True),
-                            # The preview-glass reflection leg must be able to
-                            # see scene geometry, not only the world sky.
-                            ("use_raytracing", True)):
+                            ("use_raytracing", False),
+                            ("use_shadows", False)):
             if hasattr(scene.eevee, attr):
                 setattr(scene.eevee, attr, value)
 
@@ -3108,7 +3188,7 @@ def main():
     global SITE_WIDTH, SITE_CENTER_X, SITE_CENTER_Y, SITE_DEPTH, SITE_TOP_Z
     global NO_INTERIOR_LIGHTS
 
-    NO_INTERIOR_LIGHTS = "--no-interior-lights" in sys.argv
+    NO_INTERIOR_LIGHTS = "--with-interior-lights" not in sys.argv
     reset_scene()
     shared_mats = materials.build_all(engine=RENDER_ENGINE, wall_color=WALL_COLOR,
                                       glass_tint=GLASS_TINT)

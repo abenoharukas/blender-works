@@ -528,7 +528,7 @@ export default defineGame<State>({
         preset: "cinematic" as const,
         overrides: {
           post: {
-            bloom: { intensity: 0.22, threshold: 1.5, sizeScale: 4 },
+            bloom: { intensity: 0.50, threshold: 0.95, sizeScale: 6 },
             vignette: 0.25,
           },
         },

@@ -4,6 +4,7 @@ import * as THREE from 'three/webgpu';
 import {
   Fn,
   If,
+  abs,
   cameraPosition,
   clamp,
   dot,
@@ -23,6 +24,7 @@ import {
   pow,
   sin,
   smoothstep,
+  texture,
   texture3D,
   uniform,
   vec2,
@@ -52,33 +54,33 @@ export const TIME_PRESETS = [
 // Keyframes across a 24-hour cycle (hours 0..24)
 const TIME_KEYFRAMES = [
   {
-    hour: 0.0, // Realistic urban night sky (deep charcoal-navy with soft horizon skyglow)
-    zenith: '#08101f',
-    midSky: '#121f36',
-    horizon: '#24334d',
-    glowColor: '#33486b',
-    sunColor: '#b2c4e0',
-    hemiSky: '#485b7a',
-    hemiGround: '#24262e',
-    hemiIntensity: 0.70,
-    fogColor: '#182336',
-    exposure: 0.98,
-    envIntensity: 0.56,
+    hour: 0.0, // Deep urban night (low ambient so streetlamps, shops & tower lights pop)
+    zenith: '#070e1c',
+    midSky: '#101b30',
+    horizon: '#1e2c45',
+    glowColor: '#2c3e5e',
+    sunColor: '#a6bad9',
+    hemiSky: '#2d3f60',
+    hemiGround: '#10131a',
+    hemiIntensity: 0.28,
+    fogColor: '#131d2e',
+    exposure: 0.88,
+    envIntensity: 0.18,
     tyndall: 0.04,
   },
   {
     hour: 4.75,
-    zenith: '#0f1b36',
-    midSky: '#243354',
-    horizon: '#4f516b',
+    zenith: '#0e1933',
+    midSky: '#202e4d',
+    horizon: '#474a66',
     glowColor: '#bf7974',
     sunColor: '#f2a982',
-    hemiSky: '#526282',
-    hemiGround: '#282930',
-    hemiIntensity: 0.64,
-    fogColor: '#30394f',
-    exposure: 0.92,
-    envIntensity: 0.54,
+    hemiSky: '#3d4f70',
+    hemiGround: '#181a22',
+    hemiIntensity: 0.34,
+    fogColor: '#273045',
+    exposure: 0.86,
+    envIntensity: 0.24,
     tyndall: 0.18,
   },
   {
@@ -193,42 +195,42 @@ const TIME_KEYFRAMES = [
     horizon: '#455c82',
     glowColor: '#e8683c',
     sunColor: '#f59a69',
-    hemiSky: '#5d76a3',
-    hemiGround: '#2b2d38',
-    hemiIntensity: 0.70,
-    fogColor: '#2c3d61',
-    exposure: 0.90,
-    envIntensity: 0.58,
+    hemiSky: '#476294',
+    hemiGround: '#1a1d28',
+    hemiIntensity: 0.42,
+    fogColor: '#263657',
+    exposure: 0.86,
+    envIntensity: 0.30,
     tyndall: 0.20,
   },
   {
-    hour: 20.1, // Calm urban nightfall
-    zenith: '#08101f',
-    midSky: '#121f36',
-    horizon: '#24334d',
-    glowColor: '#33486b',
-    sunColor: '#b2c4e0',
-    hemiSky: '#485b7a',
-    hemiGround: '#24262e',
-    hemiIntensity: 0.70,
-    fogColor: '#182336',
-    exposure: 0.98,
-    envIntensity: 0.56,
+    hour: 20.1, // Deep urban nightfall
+    zenith: '#070e1c',
+    midSky: '#101b30',
+    horizon: '#1e2c45',
+    glowColor: '#2c3e5e',
+    sunColor: '#a6bad9',
+    hemiSky: '#2d3f60',
+    hemiGround: '#10131a',
+    hemiIntensity: 0.28,
+    fogColor: '#131d2e',
+    exposure: 0.88,
+    envIntensity: 0.18,
     tyndall: 0.05,
   },
   {
     hour: 24.0,
-    zenith: '#08101f',
-    midSky: '#121f36',
-    horizon: '#24334d',
-    glowColor: '#33486b',
-    sunColor: '#b2c4e0',
-    hemiSky: '#485b7a',
-    hemiGround: '#24262e',
-    hemiIntensity: 0.70,
-    fogColor: '#182336',
-    exposure: 0.98,
-    envIntensity: 0.56,
+    zenith: '#070e1c',
+    midSky: '#101b30',
+    horizon: '#1e2c45',
+    glowColor: '#2c3e5e',
+    sunColor: '#a6bad9',
+    hemiSky: '#2d3f60',
+    hemiGround: '#10131a',
+    hemiIntensity: 0.28,
+    fogColor: '#131d2e',
+    exposure: 0.88,
+    envIntensity: 0.18,
     tyndall: 0.04,
   },
 ];
@@ -506,11 +508,13 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
     });
 
     If(skyUniforms.uMoonVisibility.greaterThan(0.01).and(up.greaterThan(0.0)), () => {
-      const moonDot = max(dot(direction, normalize(skyUniforms.uMoonDirection)), 0.0);
+      const moonNorm = normalize(skyUniforms.uMoonDirection);
+      const moonDist = length(direction.sub(moonNorm));
       const moonClear = float(1.0).sub(smoothstep(0.55, 0.96, skyUniforms.uCloudCover));
-      const moonDisc = smoothstep(0.99942, 0.99968, moonDot);
-      const moonHalo = pow(moonDot, 36.0).mul(0.24).add(pow(moonDot, 6.0).mul(0.06));
-      color.addAssign(vec3(0.84, 0.91, 1.0).mul(moonDisc.mul(2.4).add(moonHalo)).mul(moonClear).mul(skyUniforms.uMoonVisibility));
+      // Real lunar angular radius (~0.26 deg ≈ 0.0045 rad, ~1/8 of the old oversized disc)
+      const moonDisc = float(1.0).sub(smoothstep(0.0040, 0.0052, moonDist));
+      const moonHalo = exp(moonDist.mul(-18.0)).mul(0.075).add(exp(moonDist.mul(-4.5)).mul(0.018));
+      color.addAssign(vec3(0.88, 0.92, 0.98).mul(moonDisc.mul(1.05).add(moonHalo)).mul(moonClear).mul(skyUniforms.uMoonVisibility));
     });
 
     const cloudCoverage = float(0.0).toVar();
@@ -778,12 +782,15 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
     const roomLight = texture3D(tex, uvw).rgb.mul(uStrength);
     const roomEmissiveNode = materialColor.rgb.mul(roomLight).add(materialEmissive);
 
+    const stackCacheKey = `stack-vol-${entry.ticket ?? 0}`;
     entry.group.traverse((obj) => {
       if (!obj.isMesh) return;
       const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
       for (const mat of mats) {
         if (mat && STACK_INTERIOR_SURFACE_RE.test(mat.name || '')) {
           mat.emissiveNode = roomEmissiveNode;
+          mat.customProgramCacheKey = () => stackCacheKey;
+          mat.needsUpdate = true;
         }
       }
     });
@@ -931,6 +938,267 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
     tex.needsUpdate = true;
   }
 
+  // Exact per-room 2D interior irradiance map (64x128 DataTexture) for Highrise House.
+  // Uses a standard 2D DataTexture (avoiding WebGPU Data3DTexture cross-binding with
+  // The Stack) where every texel (col, row) corresponds 1-to-1 to a real partitioned
+  // 4 m room in works/highrise_house/build_house.py:
+  //   col 0..19  : South perimeter rooms (z <= -10, x = -openHalfW + 4*ix)
+  //   col 20..39 : North perimeter rooms (z >= +10, x = -openHalfW + 4*ix)
+  //   col 40..46 : East end rooms  (x >= +endCorrX, |z| < 14, z = -14 + 4*iz)
+  //   col 47..53 : West end rooms  (x <= -endCorrX, |z| < 14, z = -14 + 4*iz)
+  //   row 0..63  : Tower 1 floor index f = floor((y - 34) / 4)
+  //   row 64..127: Tower 2 floor index f + 64
+  // Only CeilingLight_(Warm|Daylight)_G01..G32 fixtures illuminate the exact rooms
+  // containing them, so each grouped circuit lights its own contiguous 1-3 room
+  // suite with razor-sharp cutoffs at partition walls, zero horizontal striping,
+  // zero bleed into dark neighbours, and zero glow on refuge floors or exteriors.
+  const HOUSE_INTERIOR_WALL_RE = /^House_Interior_Wall$/;
+  const HOUSE_CONCRETE_RE = /^Concrete$/;
+  const HOUSE_TOWER_EMITTER_RE = /^CeilingLight_(Daylight|Warm)_G\d+/;
+  const HOUSE_PODIUM_EMITTER_RE = /^PodiumCeilingLight_/;
+  const HOUSE_TEX_W = 64;
+  const HOUSE_TEX_H = 128;
+
+  function housePointToRoomCell(x, y, z, windowsLong, openHalfW, halfW, endCorrX, maxGlazedFloor, rowOffset) {
+    const ax = Math.abs(x);
+    const az = Math.abs(z);
+    if (ax >= halfW || az >= 20.0) return null;
+    const f = Math.floor((y - 34.0) / 4.0);
+    if (f < 2 || f > maxGlazedFloor || f === 19 || f === 20 || f === 38 || f === 39) return null;
+    let col;
+    if (ax >= endCorrX && az < 14.0) {
+      const iz = Math.max(0, Math.min(6, Math.floor((z + 14.0) / 4.0)));
+      col = x > 0 ? 40 + iz : 47 + iz;
+    } else if (az >= 10.0) {
+      const ix = Math.max(0, Math.min(windowsLong - 1, Math.floor((x + openHalfW) / 4.0)));
+      col = z < 0 ? ix : 20 + ix;
+    } else {
+      return null;
+    }
+    return { col, row: rowOffset + f };
+  }
+
+  function ensureHouseLightVolume(entry) {
+    if (entry.houseLightVol) return entry.houseLightVol;
+    entry.group.updateMatrixWorld(true);
+    const invGroupMat = new THREE.Matrix4().copy(entry.group.matrixWorld).invert();
+
+    // Tower 2 placement in glTF Y-up space matching works/highrise_house/build_house.py:
+    // first_w = 76, second_w = 84, BOOK_OPEN_ANGLE = 150 deg, BOOK_EDGE_CLEARANCE = 42 m.
+    const spineX = 76.0 / 2.0 + 42.0 / 2.0;
+    const secondRadius = 84.0 / 2.0 + 42.0 / 2.0;
+    const secondOutwardRad = THREE.MathUtils.degToRad(30.0);
+    const secondCenterX = spineX + secondRadius * Math.cos(secondOutwardRad);
+    const secondCenterZ = -(secondRadius * Math.sin(secondOutwardRad));
+    const tower2LocalMat = new THREE.Matrix4()
+      .makeTranslation(secondCenterX, 0, secondCenterZ)
+      .multiply(new THREE.Matrix4().makeRotationY(THREE.MathUtils.degToRad(210.0)));
+    const invTower2Local = tower2LocalMat.clone().invert();
+    const invT1 = invGroupMat.clone();
+    const invT2 = new THREE.Matrix4().multiplyMatrices(invTower2Local, invGroupMat);
+
+    // Collect unique (mat, col, row) room links directly from the modelled ceiling fixtures
+    const roomMap = new Map();
+    const _toT1 = new THREE.Matrix4();
+    const _toT2 = new THREE.Matrix4();
+    const _v = new THREE.Vector3();
+    const _v2 = new THREE.Vector3();
+
+    const registerVertex = (mat, posAttr, vi) => {
+      _v.fromBufferAttribute(posAttr, vi).applyMatrix4(_toT1);
+      let cell = housePointToRoomCell(_v.x, _v.y, _v.z, 18, 36.0, 38.0, 32.0, 37, 0);
+      if (!cell) {
+        _v2.fromBufferAttribute(posAttr, vi).applyMatrix4(_toT2);
+        cell = housePointToRoomCell(_v2.x, _v2.y, _v2.z, 20, 40.0, 42.0, 36.0, 56, 64);
+      }
+      if (!cell) return;
+      const key = `${mat.uuid}|${cell.col}|${cell.row}`;
+      if (!roomMap.has(key)) roomMap.set(key, { mat, col: cell.col, row: cell.row });
+    };
+
+    entry.group.traverse((obj) => {
+      if (!obj.isMesh || !obj.geometry?.attributes?.position) return;
+      const pos = obj.geometry.attributes.position;
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      const groups = obj.geometry.groups;
+      const idx = obj.geometry.index;
+      _toT1.multiplyMatrices(invT1, obj.matrixWorld);
+      _toT2.multiplyMatrices(invT2, obj.matrixWorld);
+
+      if (Array.isArray(obj.material) && groups && groups.length > 0) {
+        for (const g of groups) {
+          const mat = mats[g.materialIndex];
+          if (!mat || !HOUSE_TOWER_EMITTER_RE.test(mat.name || '')) continue;
+          const step = g.count > 8000 ? 4 : 1;
+          if (idx) {
+            const end = Math.min(idx.count, g.start + g.count);
+            for (let k = g.start; k < end; k += step) registerVertex(mat, pos, idx.getX(k));
+          } else {
+            const end = Math.min(pos.count, g.start + g.count);
+            for (let vi = g.start; vi < end; vi += step) registerVertex(mat, pos, vi);
+          }
+        }
+      } else {
+        for (const mat of mats) {
+          if (!mat || !HOUSE_TOWER_EMITTER_RE.test(mat.name || '')) continue;
+          const step = pos.count > 8000 ? 4 : 1;
+          for (let vi = 0; vi < pos.count; vi += step) registerVertex(mat, pos, vi);
+        }
+      }
+    });
+
+    const data = new Uint8Array(HOUSE_TEX_W * HOUSE_TEX_H * 4);
+    const tex = new THREE.DataTexture(data, HOUSE_TEX_W, HOUSE_TEX_H, THREE.RGBAFormat, THREE.UnsignedByteType);
+    tex.minFilter = THREE.NearestFilter;
+    tex.magFilter = THREE.NearestFilter;
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+    tex.flipY = false;
+    tex.generateMipmaps = false;
+    tex.needsUpdate = true;
+
+    const uInvT1 = uniform(invT1);
+    const uInvT2 = uniform(invT2);
+    const uPodiumGlow = uniform(new THREE.Color(0x000000));
+
+    // build_house.py constructs boxes with inward-wound faces (_BOX_FACES), so
+    // raw vertex normalWorld points INTO the wall/slab rather than into the room.
+    // Flip along the view hemisphere so the 0.25 m offset ALWAYS steps out of the
+    // visible surface into the room air facing the viewer.
+    const toCam = normalize(cameraPosition.sub(positionWorld));
+    const nW = normalize(normalWorld);
+    const facingSign = dot(nW, toCam).greaterThanEqual(0.0).select(float(1.0), float(-1.0));
+    const sampleWorld = positionWorld.add(nW.mul(facingSign).mul(0.25));
+
+    const lp1 = uInvT1.mul(vec4(sampleWorld, 1.0)).xyz;
+    const lp2 = uInvT2.mul(vec4(sampleWorld, 1.0)).xyz;
+
+    const sampleTower = (lp, windowsLong, openHalfW, halfW, endCorrX, maxGlazedFloor, rowOffset) => {
+      const ax = abs(lp.x);
+      const az = abs(lp.z);
+      const f = floor(lp.y.sub(34.0).div(4.0));
+      const inFootprint = ax.lessThan(halfW).and(az.lessThan(20.0));
+      const inFloors = f.greaterThanEqual(2.0).and(f.lessThanEqual(maxGlazedFloor));
+      const isEW = ax.greaterThanEqual(endCorrX).and(az.lessThan(14.0));
+      const isNS = isEW.not().and(az.greaterThanEqual(10.0));
+      const inRoom = inFootprint.and(inFloors).and(isEW.or(isNS));
+
+      const ix = clamp(floor(lp.x.add(openHalfW).div(4.0)), 0.0, windowsLong - 1);
+      const iz = clamp(floor(lp.z.add(14.0).div(4.0)), 0.0, 6.0);
+      const nsCol = lp.z.lessThan(0.0).select(ix, ix.add(20.0));
+      const ewCol = lp.x.greaterThan(0.0).select(iz.add(40.0), iz.add(47.0));
+      const col = isEW.select(ewCol, nsCol);
+      const row = f.add(rowOffset);
+      const uv = clamp(vec2(col.add(0.5).div(HOUSE_TEX_W), row.add(0.5).div(HOUSE_TEX_H)), 0.0, 1.0);
+      // Sample unconditionally in uniform control flow (WGSL forbids textureSample inside if)
+      const sampled = texture(tex, uv).rgb;
+      return inRoom.select(sampled, vec3(0.0));
+    };
+
+    const towerLight = sampleTower(lp1, 18, 36.0, 38.0, 32.0, 37, 0)
+      .add(sampleTower(lp2, 20, 40.0, 42.0, 36.0, 56, 64));
+    const inPodium = lp1.y.greaterThanEqual(0.5).and(lp1.y.lessThanEqual(25.8));
+    const podiumLight = inPodium.select(uPodiumGlow, vec3(0.0));
+
+    // House_Interior_Wall has bright cream albedo (~0.88); Concrete slabs have
+    // darker albedo (~0.43), so Concrete gets a compensating multiplier so lit
+    // ceilings and walls read together as a crisp luminous room behind the glass.
+    const uWallStrength = uniform(0.95);
+    const uConcreteStrength = uniform(1.65);
+    const wallEmissiveNode = materialColor.rgb.mul(towerLight.mul(uWallStrength)).add(materialEmissive);
+    const concreteEmissiveNode = materialColor.rgb
+      .mul(towerLight.mul(uConcreteStrength).add(podiumLight))
+      .add(materialEmissive);
+
+    const houseWallCacheKey = `house-wall-vol-${entry.ticket ?? 0}`;
+    const houseConcreteCacheKey = `house-concrete-vol-${entry.ticket ?? 0}`;
+    entry.group.traverse((obj) => {
+      if (!obj.isMesh) return;
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const mat of mats) {
+        if (!mat) continue;
+        const name = mat.name || '';
+        if (HOUSE_INTERIOR_WALL_RE.test(name)) {
+          mat.emissiveNode = wallEmissiveNode;
+          mat.customProgramCacheKey = () => houseWallCacheKey;
+          mat.needsUpdate = true;
+        } else if (HOUSE_CONCRETE_RE.test(name)) {
+          mat.emissiveNode = concreteEmissiveNode;
+          mat.customProgramCacheKey = () => houseConcreteCacheKey;
+          mat.needsUpdate = true;
+        }
+      }
+    });
+
+    entry.houseLightVol = {
+      data,
+      tex,
+      invTower2Local,
+      uInvT1,
+      uInvT2,
+      uPodiumGlow,
+      roomCells: [...roomMap.values()],
+      lastSig: undefined,
+    };
+    return entry.houseLightVol;
+  }
+
+  function bakeHouseLightVolume(entry) {
+    const vol = ensureHouseLightVolume(entry);
+    if (entry.lampMaterials) {
+      let sig = '';
+      for (let i = 0; i < entry.lampMaterials.length; i++) {
+        sig += `${Math.round((entry.lampMaterials[i].emissiveIntensity ?? 0) * 10)},`;
+      }
+      if (sig === vol.lastSig) return;
+      vol.lastSig = sig;
+    }
+    entry.group.updateMatrixWorld(true);
+    const invGroupMat = new THREE.Matrix4().copy(entry.group.matrixWorld).invert();
+    vol.uInvT1.value.copy(invGroupMat);
+    vol.uInvT2.value.multiplyMatrices(vol.invTower2Local, invGroupMat);
+
+    const { data, tex, roomCells } = vol;
+    data.fill(0);
+
+    for (let i = 0; i < roomCells.length; i++) {
+      const c = roomCells[i];
+      const inten = c.mat.emissiveIntensity ?? 0;
+      if (inten <= 0.04) continue;
+      const scale = Math.min(1.3, inten / 2.0);
+      if (c.mat.emissive) {
+        _stackTmpColor.copy(c.mat.emissive).lerp(_stackWarmWhite, 0.28);
+      } else {
+        _stackTmpColor.setHex(0xfff1dc);
+      }
+      const pIdx = (c.row * HOUSE_TEX_W + c.col) * 4;
+      const r = Math.min(255, Math.round(_stackTmpColor.r * scale * 255));
+      const g = Math.min(255, Math.round(_stackTmpColor.g * scale * 255));
+      const b = Math.min(255, Math.round(_stackTmpColor.b * scale * 255));
+      if (r > data[pIdx]) data[pIdx] = r;
+      if (g > data[pIdx + 1]) data[pIdx + 1] = g;
+      if (b > data[pIdx + 2]) data[pIdx + 2] = b;
+      data[pIdx + 3] = 255;
+    }
+    tex.needsUpdate = true;
+
+    // Gentle warm soffit bounce for the continuous podium arcade when podium lights are on
+    let podiumInten = 0;
+    if (entry.lampMaterials) {
+      for (let i = 0; i < entry.lampMaterials.length; i++) {
+        const m = entry.lampMaterials[i];
+        if (HOUSE_PODIUM_EMITTER_RE.test(m.name || '')) {
+          podiumInten = Math.max(podiumInten, m.emissiveIntensity ?? 0);
+        }
+      }
+    }
+    if (podiumInten > 0.04) {
+      const ps = Math.min(0.42, (podiumInten / 2.2) * 0.36);
+      vol.uPodiumGlow.value.setRGB(1.0 * ps, 0.86 * ps, 0.68 * ps);
+    } else {
+      vol.uPodiumGlow.value.setRGB(0, 0, 0);
+    }
+  }
 
   let allLampSpots = [];
   let lampPoolMesh = null;
@@ -1301,12 +1569,12 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
       );
       sunLight.position.copy(twilightDir).multiplyScalar(1800);
       sunLight.color.setHex(0x7aaeff);
-      sunLight.intensity = THREE.MathUtils.lerp(1.12 * moonUpFactor, 1.35, blueHourFactor) * sunDamp;
+      sunLight.intensity = THREE.MathUtils.lerp(0.48 * moonUpFactor, 0.78, blueHourFactor) * sunDamp;
     } else {
-      // Luminous silver-blue moonlight so roofs, hillside trees & stepped plinths model clearly at night
+      // Subtle cool moonlight rim so roofs & hills stay readable without washing out night contrast
       sunLight.position.copy(moonDir).multiplyScalar(1800);
-      sunLight.color.setHex(0x9bc0f5);
-      sunLight.intensity = 1.15 * moonUpFactor * sunDamp;
+      sunLight.color.setHex(0x8eb4eb);
+      sunLight.intensity = 0.48 * moonUpFactor * sunDamp;
     }
     sunLight.updateMatrixWorld();
     sunLight.target.updateMatrixWorld();
@@ -1395,6 +1663,9 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
       boostEmissive(streetMats.shop3dLampAmber, 0, 5.2);
       boostEmissive(streetMats.shop3dLampCool, 0, 6.5);
       boostEmissive(streetMats.shop3dCoolerGlow, 0, 3.0);
+      // Distant ultra-low-poly urban sprawl & empty-plot filler night windows and streetlamps
+      boostEmissive(streetMats.distantWinLitList, 0, 2.2);
+      boostEmissive(streetMats.distantLampList, 0, 4.8);
 
       // Wet roads & plazas in rain
       for (const key of ['road', 'lane', 'asphaltApron', 'sidewalk', 'promenadePaver', 'plaza', 'plazaBorder']) {
@@ -1471,6 +1742,8 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
       }
       if (entry.id === 'stack') {
         bakeStackLightVolume(entry);
+      } else if (entry.id === 'house') {
+        bakeHouseLightVolume(entry);
       }
     }
 

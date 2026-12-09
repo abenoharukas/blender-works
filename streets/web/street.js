@@ -4236,6 +4236,12 @@ export function buildStreet(scene, {
     }
   }
 
+  // 8. Low-poly town expansion: dynamic fillers for empty plots (PLOTS[1..8]) + massive distant urban sprawl with connected grey road network
+  let plotFillers = null;
+  if (isWebMode && activeSpec.baseMode !== 'terrain_only') {
+    plotFillers = buildLowPolyTownExpansion(group, mats, rnd, activeSpec.roads);
+  }
+
   group.userData.ground = ground;
   group.userData.mats = mats;
   group.userData.lampSpots = lampSpots;
@@ -4244,5 +4250,382 @@ export function buildStreet(scene, {
   group.userData.maxTier = maxTier;
   group.userData.chunks = chunks;
   group.userData.wideTierGroups = wideTierGroups;
+  group.userData.plotFillers = plotFillers;
   return group;
+}
+
+// ------------------------------------------------------------------ ultra-low-poly town expansion & empty-plot fillers
+
+function buildLowPolyTownExpansion(parentGroup, mats, rnd, roadsCfg = null) {
+  const unitBox = new THREE.BoxGeometry(1, 1, 1);
+  const sharedMats = {
+    body: new THREE.MeshStandardMaterial({
+      name: 'distant_proxy_body',
+      color: 0xffffff,
+      roughness: 0.88,
+      metalness: 0.04,
+    }),
+    roof: new THREE.MeshStandardMaterial({
+      name: 'distant_proxy_roof',
+      color: 0xffffff,
+      roughness: 0.84,
+      metalness: 0.12,
+    }),
+    ground: new THREE.MeshStandardMaterial({
+      name: 'distant_urban_ground',
+      color: 0x6b6f74,
+      roughness: 0.92,
+      metalness: 0.02,
+    }),
+    road: new THREE.MeshStandardMaterial({
+      name: 'distant_road_asphalt',
+      color: 0x4b4f56,
+      roughness: 0.86,
+      metalness: 0.02,
+      side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    }),
+    winWarm: new THREE.MeshStandardMaterial({
+      name: 'distant_win_warm',
+      color: 0x262e3a,
+      emissive: 0xffc66d,
+      emissiveIntensity: 0,
+      roughness: 0.24,
+    }),
+    winCool: new THREE.MeshStandardMaterial({
+      name: 'distant_win_cool',
+      color: 0x262e3a,
+      emissive: 0xd8ecff,
+      emissiveIntensity: 0,
+      roughness: 0.24,
+    }),
+    lamp: new THREE.MeshStandardMaterial({
+      name: 'distant_street_lamp',
+      color: 0x2a2d33,
+      emissive: 0xffb354,
+      emissiveIntensity: 0,
+      roughness: 0.30,
+    }),
+  };
+
+  // Expose to atmosphere.js so distant windows & streetlamps glow at dusk/night and stay dark in daytime
+  mats.distantWinLitList = [{ material: sharedMats.winWarm }, { material: sharedMats.winCool }];
+  mats.distantLampList = [{ material: sharedMats.lamp }];
+
+  // Terrain-conforming flat grey asphalt road ribbon builder (single draw call for entire outer road network)
+  const roadPos = [];
+  const roadIdx = [];
+  const pushRoadStrip = (x0, z0, x1, z1, width, yOff = 0.24) => {
+    const dx = x1 - x0;
+    const dz = z1 - z0;
+    const len = Math.hypot(dx, dz);
+    if (len < 1.0) return;
+    const steps = Math.max(1, Math.ceil(len / 24));
+    const nx = (-dz / len) * (width * 0.5);
+    const nz = (dx / len) * (width * 0.5);
+    const baseVert = roadPos.length / 3;
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const cx = x0 + dx * t;
+      const cz = z0 + dz * t;
+      const lx = cx - nx;
+      const lz = cz - nz;
+      const rx = cx + nx;
+      const rz = cz + nz;
+      const ly = terrainHeightAt(lx, lz) + yOff;
+      const ry = terrainHeightAt(rx, rz) + yOff;
+      roadPos.push(lx, ly, lz, rx, ry, rz);
+      if (i < steps) {
+        const a = baseVert + i * 2;
+        const b = a + 1;
+        const c = a + 2;
+        const d = a + 3;
+        roadIdx.push(a, b, c, b, d, c);
+      }
+    }
+  };
+
+  const bodyPalette = [
+    new THREE.Color(0xdad4c8), // warm ivory plaster
+    new THREE.Color(0xcfd0cc), // off-white concrete
+    new THREE.Color(0xc7bdb0), // warm sand
+    new THREE.Color(0xaab0b6), // cool urban concrete
+    new THREE.Color(0x7c838c), // medium slate
+    new THREE.Color(0x4b525c), // dark modern siding
+    new THREE.Color(0xa68774), // muted terracotta tile
+    new THREE.Color(0x445266), // navy galvalume
+  ];
+  const roofPalette = [
+    new THREE.Color(0x363b42),
+    new THREE.Color(0x484d54),
+    new THREE.Color(0x5a483c),
+    new THREE.Color(0x2d3847),
+  ];
+
+  const dummy = new THREE.Object3D();
+  const makeRecords = () => ({
+    bodies: [],
+    roofs: [],
+    warmWins: [],
+    coolWins: [],
+    lamps: [],
+    pads: [],
+    roads: [],
+  });
+
+  const pushBuilding = (rec, cx, cz, w, d, h, rotY, isMidRise) => {
+    const baseY = terrainHeightAt(cx, cz);
+    const skirt = baseY > 0.25 ? 2.8 : 0.4;
+    const totalH = h + skirt;
+    const bodyCol = bodyPalette[Math.floor(rnd() * bodyPalette.length)];
+    rec.bodies.push({
+      x: cx, y: baseY + (h - skirt) * 0.5, z: cz,
+      sx: w, sy: totalH, sz: d, ry: rotY, color: bodyCol,
+    });
+    const roofCol = roofPalette[Math.floor(rnd() * roofPalette.length)];
+    rec.roofs.push({
+      x: cx, y: baseY + h + 0.28, z: cz,
+      sx: w + 0.35, sy: 0.56, sz: d + 0.35, ry: rotY, color: roofCol,
+    });
+
+    // Sparse glowing night window bands (1-2 for houses, 2-5 for mid-rise blocks)
+    const cos = Math.cos(rotY);
+    const sin = Math.sin(rotY);
+    const floors = isMidRise ? Math.min(5, Math.max(2, Math.floor(h / 5.2))) : (h > 7.5 ? 2 : 1);
+    const faces = isMidRise ? [1, -1] : [rnd() < 0.5 ? 1 : -1];
+    for (const faceSign of faces) {
+      for (let f = 0; f < floors; f++) {
+        if (rnd() > (isMidRise ? 0.52 : 0.42)) continue;
+        const wy = baseY + (isMidRise ? 3.2 + f * ((h - 4.2) / Math.max(1, floors)) : (f === 0 ? 2.2 : 5.4));
+        if (wy > baseY + h - 1.0) continue;
+        const winW = w * (0.32 + rnd() * 0.44);
+        const winH = isMidRise ? 1.35 : 1.15;
+        const lx = (rnd() - 0.5) * (w - winW - 0.8);
+        const lz = faceSign * (d * 0.5 + 0.08);
+        const wx = cx + lx * cos + lz * sin;
+        const wz = cz - lx * sin + lz * cos;
+        const target = rnd() < 0.72 ? rec.warmWins : rec.coolWins;
+        target.push({ x: wx, y: wy, z: wz, sx: winW, sy: winH, sz: 0.16, ry: rotY });
+      }
+    }
+  };
+
+  const buildInstancedLayer = (name, list, mat, { useColor = false, receiveShadow = false } = {}) => {
+    if (!list.length) return null;
+    const mesh = new THREE.InstancedMesh(unitBox, mat, list.length);
+    mesh.name = name;
+    mesh.castShadow = false;
+    mesh.receiveShadow = receiveShadow;
+    mesh.frustumCulled = false;
+    for (let i = 0; i < list.length; i++) {
+      const it = list[i];
+      dummy.position.set(it.x, it.y, it.z);
+      dummy.rotation.set(0, it.ry || 0, 0);
+      dummy.scale.set(it.sx, it.sy, it.sz);
+      dummy.updateMatrix();
+      mesh.setMatrixAt(i, dummy.matrix);
+      if (useColor && it.color) mesh.setColorAt(i, it.color);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+    if (useColor && mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    return mesh;
+  };
+
+  const assembleGroup = (name, rec, { receiveShadow = false } = {}) => {
+    const g = new THREE.Group();
+    g.name = name;
+    const layers = [
+      buildInstancedLayer(`${name}_pads`, rec.pads, sharedMats.ground, { receiveShadow }),
+      buildInstancedLayer(`${name}_roads`, rec.roads, sharedMats.road, { receiveShadow }),
+      buildInstancedLayer(`${name}_bodies`, rec.bodies, sharedMats.body, { useColor: true, receiveShadow }),
+      buildInstancedLayer(`${name}_roofs`, rec.roofs, sharedMats.roof, { useColor: true, receiveShadow }),
+      buildInstancedLayer(`${name}_win_warm`, rec.warmWins, sharedMats.winWarm),
+      buildInstancedLayer(`${name}_win_cool`, rec.coolWins, sharedMats.winCool),
+      buildInstancedLayer(`${name}_lamps`, rec.lamps, sharedMats.lamp),
+    ];
+    for (const m of layers) if (m) g.add(m);
+    return g;
+  };
+
+  // A. Dynamic fillers for empty hero plots (PLOTS[1..8]) — auto-hidden when a model is placed on that plot
+  const plotFillers = new Map();
+  for (let pIdx = 1; pIdx < PLOTS.length; pIdx++) {
+    const plot = PLOTS[pIdx];
+    const rec = makeRecords();
+    // Lighter concrete sub-block pads + dark-grey asphalt cross-roads connecting to surrounding core avenues
+    rec.pads.push({ x: plot.x, y: 0.11, z: plot.z, sx: 212, sy: 0.06, sz: 138, ry: 0 });
+    rec.roads.push({ x: plot.x, y: 0.145, z: plot.z, sx: 244, sy: 0.06, sz: 7.6, ry: 0 });
+    rec.roads.push({ x: plot.x - 34, y: 0.145, z: plot.z, sx: 7.0, sy: 0.06, sz: 158, ry: 0 });
+    rec.roads.push({ x: plot.x + 34, y: 0.145, z: plot.z, sx: 7.0, sy: 0.06, sz: 158, ry: 0 });
+
+    // 3x2 neighborhood sub-blocks framed by the internal asphalt roads
+    const blockXs = [-68, 0, 68];
+    const blockZs = [-33, 33];
+    for (const bx of blockXs) {
+      for (const bz of blockZs) {
+        const subX0 = plot.x + bx - 28;
+        const subX1 = plot.x + bx + 28;
+        const subZ0 = plot.z + bz - 24;
+        const subZ1 = plot.z + bz + 24;
+        for (let row = 0; row < 3; row++) {
+          const cz = subZ0 + 8 + row * 16;
+          let cx = subX0 + 6;
+          while (cx < subX1 - 5) {
+            const isMidRise = rnd() < 0.22;
+            const w = isMidRise ? 13 + rnd() * 7 : 8.5 + rnd() * 4.5;
+            const d = isMidRise ? 10.5 + rnd() * 3.5 : 8.5 + rnd() * 3.5;
+            const h = isMidRise ? 15 + rnd() * 14 : 6.2 + rnd() * 4.2;
+            if (cx + w * 0.5 > subX1) break;
+            if (rnd() > 0.08) {
+              pushBuilding(rec, cx + w * 0.5, cz, w - 0.8, d - 0.8, h, (rnd() - 0.5) * 0.06, isMidRise);
+            }
+            cx += w + 1.6 + rnd() * 1.4;
+          }
+        }
+      }
+    }
+    // Streetlamp glow dots along the plot's internal cross-lanes
+    for (let lx = plot.x - 90; lx <= plot.x + 90; lx += 30) {
+      rec.lamps.push({ x: lx, y: 4.8, z: plot.z, sx: 0.55, sy: 0.55, sz: 0.55, ry: 0 });
+    }
+    for (const ax of [-34, 34]) {
+      for (let lz = plot.z - 54; lz <= plot.z + 54; lz += 27) {
+        rec.lamps.push({ x: plot.x + ax, y: 4.8, z: lz, sx: 0.55, sy: 0.55, sz: 0.55, ry: 0 });
+      }
+    }
+    const fillerGroup = assembleGroup(`plot_filler_${pIdx}`, rec, { receiveShadow: true });
+    parentGroup.add(fillerGroup);
+    plotFillers.set(pIdx, fillerGroup);
+  }
+
+  // B. Massive distant ultra-low-poly urban sprawl ring (~4.4 km x 3.9 km) with connected grey arterial road grid
+  const sprawlRec = makeRecords();
+  const BLOCK_STEP = 112;
+  const X_MIN = -2240;
+  const X_MAX = 2240;
+  const Z_MIN = -2240;
+  const Z_MAX = 1680;
+  const CORE_X = 616;
+  const CORE_Z_MIN = -728;
+  const CORE_Z_MAX = 612;
+
+  // 1. Continuous terrain-hugging grey arterial road grid across the entire outer basin & hillsides
+  const HALF_STEP = BLOCK_STEP * 0.5;
+  for (let rz = Z_MIN - HALF_STEP; rz <= Z_MAX + HALF_STEP; rz += BLOCK_STEP) {
+    if (rz > CORE_Z_MIN && rz < CORE_Z_MAX) {
+      pushRoadStrip(X_MIN - HALF_STEP, rz, -598, rz, 12.0);
+      pushRoadStrip(598, rz, X_MAX + HALF_STEP, rz, 12.0);
+    } else {
+      pushRoadStrip(X_MIN - HALF_STEP, rz, X_MAX + HALF_STEP, rz, 12.0);
+    }
+  }
+  for (let rx = X_MIN - HALF_STEP; rx <= X_MAX + HALF_STEP; rx += BLOCK_STEP) {
+    if (Math.abs(rx) < CORE_X) {
+      pushRoadStrip(rx, Z_MIN - HALF_STEP, rx, -712, 12.0);
+      pushRoadStrip(rx, 594, rx, Z_MAX + HALF_STEP, 12.0);
+    } else {
+      pushRoadStrip(rx, Z_MIN - HALF_STEP, rx, Z_MAX + HALF_STEP, 12.0);
+    }
+  }
+
+  // 2. Seamless grey road connectors extending the core town's actual avenues out into the first arterial ring
+  const coreEwZs = [...(roadsCfg?.northEwZs ?? []), ...(roadsCfg?.ewCrossZs ?? [])];
+  for (const baseZ of coreEwZs) {
+    const zW = ewAvenueZ(baseZ, -604);
+    const zE = ewAvenueZ(baseZ, 604);
+    pushRoadStrip(-728, zW, -598, zW, 9.6);
+    pushRoadStrip(598, zE, 728, zE, 9.6);
+  }
+  const coreNsXs = roadsCfg?.nsAvenueXs ?? [-600, -460, -182, 182, 460, 600];
+  for (const baseX of coreNsXs) {
+    const xN = secondaryAvenueX(baseX, -716);
+    const xS = secondaryAvenueX(baseX, 598);
+    pushRoadStrip(xN, -840, xN, -710, 9.6);
+    pushRoadStrip(xS, 592, xS, 728, 9.6);
+  }
+
+  // 3. Populate low-poly urban blocks & internal grey cross-lanes inside the arterial road grid
+  for (let bx = X_MIN; bx <= X_MAX; bx += BLOCK_STEP) {
+    for (let bz = Z_MIN; bz <= Z_MAX; bz += BLOCK_STEP) {
+      if (Math.abs(bx) < CORE_X && bz > CORE_Z_MIN && bz < CORE_Z_MAX) continue;
+
+      const distNorm = Math.hypot(bx / 2280, (bz + 280) / 2050);
+      if (distNorm > 1.04) continue;
+      const blockProb = distNorm < 0.68 ? 0.96 : Math.max(0.18, 1.0 - (distNorm - 0.68) * 2.2);
+      if (rnd() > blockProb) continue;
+
+      // Internal grey cross-lanes connecting through the middle of denser blocks to the arterial roads
+      if (distNorm < 0.78) {
+        pushRoadStrip(bx - HALF_STEP, bz, bx + HALF_STEP, bz, 5.4, 0.22);
+        pushRoadStrip(bx, bz - HALF_STEP, bx, bz + HALF_STEP, 5.4, 0.22);
+      }
+
+      // Arterial streetlamp dots along block perimeter roads
+      if (distNorm < 0.90) {
+        const lampStep = distNorm < 0.62 ? 56 : 112;
+        for (let off = -HALF_STEP; off < HALF_STEP; off += lampStep) {
+          const lx = bx + off;
+          const lz = bz - HALF_STEP;
+          sprawlRec.lamps.push({
+            x: lx, y: terrainHeightAt(lx, lz) + 5.2, z: lz,
+            sx: 0.95, sy: 0.95, sz: 0.95, ry: 0,
+          });
+        }
+      }
+
+      // Arterial mid-rise corridors along major N-S / E-W extensions
+      const nearArterial =
+        Math.abs(bx) < 220 ||
+        Math.abs(Math.abs(bx) - 660) < 130 ||
+        Math.abs(bz) < 180 ||
+        Math.abs(bz + 740) < 140;
+
+      const subCols = distNorm < 0.65 ? 3 : 2;
+      const subRows = distNorm < 0.65 ? 3 : 2;
+      const innerSpan = BLOCK_STEP - 18;
+      const cellW = innerSpan / subCols;
+      const cellD = innerSpan / subRows;
+
+      for (let ix = 0; ix < subCols; ix++) {
+        for (let iz = 0; iz < subRows; iz++) {
+          if (rnd() > (distNorm < 0.68 ? 0.84 : 0.64)) continue;
+          const cx = bx - innerSpan * 0.5 + (ix + 0.5) * cellW + (rnd() - 0.5) * 3.5;
+          const cz = bz - innerSpan * 0.5 + (iz + 0.5) * cellD + (rnd() - 0.5) * 3.5;
+          if (Math.abs(cx) < CORE_X - 4 && cz > CORE_Z_MIN + 4 && cz < CORE_Z_MAX - 4) continue;
+          // Keep buildings clear of internal cross-lanes
+          if (distNorm < 0.78 && (Math.abs(cx - bx) < 5.5 || Math.abs(cz - bz) < 5.5)) continue;
+
+          const isMidRise = nearArterial
+            ? (rnd() < (distNorm < 0.62 ? 0.34 : 0.16))
+            : (rnd() < 0.10);
+          const w = isMidRise ? 14 + rnd() * 10 : 10 + rnd() * 7;
+          const d = isMidRise ? 13 + rnd() * 9 : 10 + rnd() * 6;
+          const h = isMidRise
+            ? (18 + rnd() * (distNorm < 0.62 ? 28 : 16))
+            : (6.5 + rnd() * 6.0);
+          const yaw = (Math.floor(rnd() * 4) * Math.PI) * 0.5 + (rnd() - 0.5) * 0.08;
+          pushBuilding(sprawlRec, cx, cz, Math.min(w, cellW - 3.0), Math.min(d, cellD - 3.0), h, yaw, isMidRise);
+        }
+      }
+    }
+  }
+
+  const sprawlGroup = assembleGroup('distant_town_sprawl', sprawlRec, { receiveShadow: false });
+  if (roadPos.length > 0) {
+    const roadGeo = new THREE.BufferGeometry();
+    roadGeo.setAttribute('position', new THREE.Float32BufferAttribute(roadPos, 3));
+    roadGeo.setIndex(roadIdx);
+    roadGeo.computeVertexNormals();
+    const roadMesh = new THREE.Mesh(roadGeo, sharedMats.road);
+    roadMesh.name = 'distant_road_network';
+    roadMesh.castShadow = false;
+    roadMesh.receiveShadow = false;
+    roadMesh.frustumCulled = false;
+    sprawlGroup.add(roadMesh);
+  }
+  parentGroup.add(sprawlGroup);
+
+  return plotFillers;
 }
