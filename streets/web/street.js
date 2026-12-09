@@ -3467,13 +3467,21 @@ export function buildStreet(scene, {
     crossZs: ewCrossZs,
   });
 
-  // Secondary N-S Avenues (flat in Stack basin, climbing & gently curving up the 50 m hillside)
+  // Secondary N-S Avenues (flat in Stack basin, climbing & gently curving up the 50 m hillside),
+  // trimmed to meet the exact curved North/South perimeter E-W avenues with zero corner gaps or stubs.
+  const perimZMin = allCrossZs[0] ?? -714;
+  const perimZMax = allCrossZs[allCrossZs.length - 1] ?? 594;
+  const sortedNsXs = [...nsAvenueXs].sort((a, b) => a - b);
+  const perimXMin = sortedNsXs[0] ?? -600;
+  const perimXMax = sortedNsXs[sortedNsXs.length - 1] ?? 600;
   for (const ax of nsAvenueXs) {
+    const zStart = ewAvenueZ(perimZMin, secondaryAvenueX(ax, perimZMin));
+    const zEnd = ewAvenueZ(perimZMax, secondaryAvenueX(ax, perimZMax));
     addCurvedNorthSouthAvenue(
       mats,
       (z) => sampleSecondaryAvenueCenter(ax, z),
-      -716,
-      598,
+      zStart,
+      zEnd,
       {
         roadHalf: 4.4,
         walkW: 2.05,
@@ -3486,7 +3494,9 @@ export function buildStreet(scene, {
   }
 
   for (const az of [...ewCrossZs, ...northEwZs]) {
-    addEastWestAvenue(mats, az, -604, 604, 4.2, 2.05, nsAvenueXs);
+    const xStart = secondaryAvenueX(perimXMin, ewAvenueZ(az, perimXMin));
+    const xEnd = secondaryAvenueX(perimXMax, ewAvenueZ(az, perimXMax));
+    addEastWestAvenue(mats, az, xStart, xEnd, 4.2, 2.05, nsAvenueXs);
   }
 
   for (let cIdx = 0; cIdx < ewCrossZs.length; cIdx++) {
@@ -4244,10 +4254,10 @@ export function buildStreet(scene, {
     }
   }
 
-  // 8. Low-poly town expansion: dynamic fillers for empty plots (PLOTS[1..8]) + massive distant urban sprawl with connected grey road network
+  // 8. Low-poly town expansion: dynamic fillers for empty plots (PLOTS[1..8]) + massive distant urban sprawl with connected grey road network & full-map railway extension
   let plotFillers = null;
   if (isWebMode && activeSpec.baseMode !== 'terrain_only') {
-    plotFillers = buildLowPolyTownExpansion(group, mats, rnd, activeSpec.roads);
+    plotFillers = buildLowPolyTownExpansion(group, mats, rnd, activeSpec.roads, activeSpec.pcgLayers);
   }
 
   group.userData.ground = ground;
@@ -4264,8 +4274,38 @@ export function buildStreet(scene, {
 
 // ------------------------------------------------------------------ ultra-low-poly town expansion & empty-plot fillers
 
-function buildLowPolyTownExpansion(parentGroup, mats, rnd, roadsCfg = null) {
+function buildLowPolyTownExpansion(parentGroup, mats, rnd, roadsCfg = null, pcgLayers = null) {
   const unitBox = new THREE.BoxGeometry(1, 1, 1);
+  const unitWindowQuad = new THREE.PlaneGeometry(1, 1);
+  const makeSlopedRoofGeo = (verts, tris) => {
+    const pos = new Float32Array(tris.length * 9);
+    for (let i = 0; i < tris.length; i++) {
+      const [a, b, c] = tris[i];
+      pos.set(verts[a], i * 9);
+      pos.set(verts[b], i * 9 + 3);
+      pos.set(verts[c], i * 9 + 6);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.computeVertexNormals();
+    return geo;
+  };
+  const unitGableRoof = makeSlopedRoofGeo(
+    [[-0.5, 0, -0.5], [0.5, 0, -0.5], [0.5, 0, 0.5], [-0.5, 0, 0.5], [-0.5, 1, 0], [0.5, 1, 0]],
+    [[0, 4, 5], [0, 5, 1], [3, 2, 5], [3, 5, 4], [0, 3, 4], [1, 5, 2], [0, 1, 2], [0, 2, 3]],
+  );
+  const unitHipRoof = makeSlopedRoofGeo(
+    [[-0.5, 0, -0.5], [0.5, 0, -0.5], [0.5, 0, 0.5], [-0.5, 0, 0.5], [-0.25, 1, 0], [0.25, 1, 0]],
+    [[0, 4, 5], [0, 5, 1], [3, 2, 5], [3, 5, 4], [0, 3, 4], [1, 5, 2], [0, 1, 2], [0, 2, 3]],
+  );
+  const unitShedRoof = makeSlopedRoofGeo(
+    [[-0.5, 0, -0.5], [0.5, 0, -0.5], [0.5, 0, 0.5], [-0.5, 0, 0.5], [-0.5, 1, -0.5], [0.5, 1, -0.5]],
+    [[3, 2, 5], [3, 5, 4], [0, 4, 5], [0, 5, 1], [0, 3, 4], [1, 5, 2], [0, 1, 2], [0, 2, 3]],
+  );
+  const unitPyramidRoof = makeSlopedRoofGeo(
+    [[-0.5, 0, -0.5], [0.5, 0, -0.5], [0.5, 0, 0.5], [-0.5, 0, 0.5], [0, 1, 0]],
+    [[0, 4, 1], [1, 4, 2], [2, 4, 3], [3, 4, 0], [0, 1, 2], [0, 2, 3]],
+  );
   const sharedMats = {
     body: new THREE.MeshStandardMaterial({
       name: 'distant_proxy_body',
@@ -4294,6 +4334,12 @@ function buildLowPolyTownExpansion(parentGroup, mats, rnd, roadsCfg = null) {
       polygonOffset: true,
       polygonOffsetFactor: -2,
       polygonOffsetUnits: -2,
+    }),
+    winDark: new THREE.MeshStandardMaterial({
+      name: 'distant_win_dark',
+      color: 0x1d2530,
+      roughness: 0.18,
+      metalness: 0.28,
     }),
     winWarm: new THREE.MeshStandardMaterial({
       name: 'distant_win_warm',
@@ -4330,7 +4376,7 @@ function buildLowPolyTownExpansion(parentGroup, mats, rnd, roadsCfg = null) {
     const dz = z1 - z0;
     const len = Math.hypot(dx, dz);
     if (len < 1.0) return;
-    const steps = Math.max(1, Math.ceil(len / 24));
+    const steps = Math.max(2, Math.ceil(len / 18));
     const nx = (-dz / len) * (width * 0.5);
     const nz = (dx / len) * (width * 0.5);
     const baseVert = roadPos.length / 3;
@@ -4342,8 +4388,12 @@ function buildLowPolyTownExpansion(parentGroup, mats, rnd, roadsCfg = null) {
       const lz = cz - nz;
       const rx = cx + nx;
       const rz = cz + nz;
-      const ly = terrainHeightAt(lx, lz) + yOff;
-      const ry = terrainHeightAt(rx, rz) + yOff;
+      // Slightly higher clearance on curved hillside slopes so coarse outer terrain triangles never clip the ribbon
+      const hL = terrainHeightAt(lx, lz);
+      const hR = terrainHeightAt(rx, rz);
+      const slopeBoost = (hL > 0.4 || hR > 0.4) ? 0.16 : 0.0;
+      const ly = hL + yOff + slopeBoost;
+      const ry = hR + yOff + slopeBoost;
       roadPos.push(lx, ly, lz, rx, ry, rz);
       if (i < steps) {
         const a = baseVert + i * 2;
@@ -4354,28 +4404,71 @@ function buildLowPolyTownExpansion(parentGroup, mats, rnd, roadsCfg = null) {
       }
     }
   };
+  const pushRoadPolyline = (pts, width, yOff = 0.24) => {
+    if (!pts || pts.length < 2) return;
+    const baseVert = roadPos.length / 3;
+    for (let i = 0; i < pts.length; i++) {
+      const prev = pts[Math.max(0, i - 1)];
+      const next = pts[Math.min(pts.length - 1, i + 1)];
+      const dx = next[0] - prev[0];
+      const dz = next[1] - prev[1];
+      const len = Math.hypot(dx, dz) || 1.0;
+      const nx = (-dz / len) * (width * 0.5);
+      const nz = (dx / len) * (width * 0.5);
+      const lx = pts[i][0] - nx;
+      const lz = pts[i][1] - nz;
+      const rx = pts[i][0] + nx;
+      const rz = pts[i][1] + nz;
+      const hL = terrainHeightAt(lx, lz);
+      const hR = terrainHeightAt(rx, rz);
+      const slopeBoost = (hL > 0.4 || hR > 0.4) ? 0.16 : 0.0;
+      roadPos.push(lx, hL + yOff + slopeBoost, lz, rx, hR + yOff + slopeBoost, rz);
+      if (i < pts.length - 1) {
+        const a = baseVert + i * 2;
+        const b = a + 1;
+        const c = a + 2;
+        const d = a + 3;
+        roadIdx.push(a, b, c, b, d, c);
+      }
+    }
+  };
 
+  // Curated contemporary Japanese architectural color palette:
+  // washi paper, pale bamboo, pure white, charred cedar black, raw concrete, warm hinoki wood, muted indigo & clay
   const bodyPalette = [
-    new THREE.Color(0xdad4c8), // warm ivory plaster
-    new THREE.Color(0xcfd0cc), // off-white concrete
-    new THREE.Color(0xc7bdb0), // warm sand
-    new THREE.Color(0xaab0b6), // cool urban concrete
-    new THREE.Color(0x7c838c), // medium slate
-    new THREE.Color(0x4b525c), // dark modern siding
-    new THREE.Color(0xa68774), // muted terracotta tile
-    new THREE.Color(0x445266), // navy galvalume
+    new THREE.Color(0xf3f2ee), // pure gallery white (`漆喰白`)
+    new THREE.Color(0xefe8d8), // washi paper cream (`和紙`)
+    new THREE.Color(0xdce0cf), // pale bamboo paper (`竹紙`)
+    new THREE.Color(0xc5ccb8), // muted bamboo celadon (`若竹灰`)
+    new THREE.Color(0xd9d4c7), // warm unbleached linen (`生成り`)
+    new THREE.Color(0xa6abb0), // raw architectural concrete (`打放し`)
+    new THREE.Color(0x2c3036), // charred cedar black (`焼杉黒`)
+    new THREE.Color(0x1f2329), // deep ink black (`墨黒`)
+    new THREE.Color(0xc6ab89), // natural hinoki cedar (`檜木`)
+    new THREE.Color(0xa17762), // muted terracotta clay (`弁柄土`)
+    new THREE.Color(0x3a4a5e), // Japanese indigo slate (`紺青`)
+    new THREE.Color(0x6e757e), // cool medium charcoal (`鈍色`)
   ];
   const roofPalette = [
-    new THREE.Color(0x363b42),
-    new THREE.Color(0x484d54),
-    new THREE.Color(0x5a483c),
-    new THREE.Color(0x2d3847),
+    new THREE.Color(0x24272d), // deep sumi black tile
+    new THREE.Color(0x3b4048), // charcoal kawara
+    new THREE.Color(0x7c838c), // matte galvalume silver-grey
+    new THREE.Color(0x5d473a), // warm umber tile
+    new THREE.Color(0x2a3b4e), // deep indigo metal
+    new THREE.Color(0x6e4334), // muted terracotta tile
+    new THREE.Color(0x3a4c44), // moss-bamboo dark green
+    new THREE.Color(0xdcd8ce), // minimalist pale stone/white roof
   ];
 
   const dummy = new THREE.Object3D();
   const makeRecords = () => ({
     bodies: [],
     roofs: [],
+    gableRoofs: [],
+    hipRoofs: [],
+    shedRoofs: [],
+    pyramidRoofs: [],
+    darkWins: [],
     warmWins: [],
     coolWins: [],
     lamps: [],
@@ -4383,7 +4476,7 @@ function buildLowPolyTownExpansion(parentGroup, mats, rnd, roadsCfg = null) {
     roads: [],
   });
 
-  const pushBuilding = (rec, cx, cz, w, d, h, rotY, isMidRise) => {
+  const pushBuilding = (rec, cx, cz, w, d, h, rotY, isMidRise, farRing = false) => {
     const baseY = terrainHeightAt(cx, cz);
     const skirt = baseY > 0.25 ? 2.8 : 0.4;
     const totalH = h + skirt;
@@ -4393,36 +4486,184 @@ function buildLowPolyTownExpansion(parentGroup, mats, rnd, roadsCfg = null) {
       sx: w, sy: totalH, sz: d, ry: rotY, color: bodyCol,
     });
     const roofCol = roofPalette[Math.floor(rnd() * roofPalette.length)];
-    rec.roofs.push({
-      x: cx, y: baseY + h + 0.28, z: cz,
-      sx: w + 0.35, sy: 0.56, sz: d + 0.35, ry: rotY, color: roofCol,
-    });
-
-    // Sparse glowing night window bands (1-2 for houses, 2-5 for mid-rise blocks)
     const cos = Math.cos(rotY);
     const sin = Math.sin(rotY);
-    const floors = isMidRise ? Math.min(5, Math.max(2, Math.floor(h / 5.2))) : (h > 7.5 ? 2 : 1);
-    const faces = isMidRise ? [1, -1] : [rnd() < 0.5 ? 1 : -1];
-    for (const faceSign of faces) {
-      for (let f = 0; f < floors; f++) {
-        if (rnd() > (isMidRise ? 0.52 : 0.42)) continue;
-        const wy = baseY + (isMidRise ? 3.2 + f * ((h - 4.2) / Math.max(1, floors)) : (f === 0 ? 2.2 : 5.4));
-        if (wy > baseY + h - 1.0) continue;
-        const winW = w * (0.32 + rnd() * 0.44);
-        const winH = isMidRise ? 1.35 : 1.15;
-        const lx = (rnd() - 0.5) * (w - winW - 0.8);
-        const lz = faceSign * (d * 0.5 + 0.08);
-        const wx = cx + lx * cos + lz * sin;
-        const wz = cz - lx * sin + lz * cos;
-        const target = rnd() < 0.72 ? rec.warmWins : rec.coolWins;
-        target.push({ x: wx, y: wy, z: wz, sx: winW, sy: winH, sz: 0.16, ry: rotY });
+
+    // 1. Expressive Japanese architectural roof variety:
+    //    gable triangles (gentle & steep), pointed pyramids, hip roofs, single-slope sheds, and flat cubes
+    if (isMidRise) {
+      const mPick = rnd();
+      if (mPick < 0.80) {
+        rec.roofs.push({
+          x: cx, y: baseY + h + 0.28, z: cz,
+          sx: w + 0.35, sy: 0.56, sz: d + 0.35, ry: rotY, color: roofCol,
+        });
+        if (rnd() < 0.55 && w > 10 && d > 9) {
+          const phW = w * (0.26 + rnd() * 0.16);
+          const phD = d * (0.26 + rnd() * 0.16);
+          const phH = 2.2 + rnd() * 1.5;
+          const plx = (rnd() - 0.5) * (w - phW - 2.2);
+          const plz = (rnd() - 0.5) * (d - phD - 2.2);
+          const pwx = cx + plx * cos + plz * sin;
+          const pwz = cz - plx * sin + plz * cos;
+          rec.bodies.push({
+            x: pwx, y: baseY + h + 0.56 + phH * 0.5, z: pwz,
+            sx: phW, sy: phH, sz: phD, ry: rotY, color: bodyCol,
+          });
+          rec.roofs.push({
+            x: pwx, y: baseY + h + 0.56 + phH + 0.16, z: pwz,
+            sx: phW + 0.24, sy: 0.32, sz: phD + 0.24, ry: rotY, color: roofCol,
+          });
+        }
+      } else if (mPick < 0.92) {
+        // Modern slanted shed crown on boutique mid-rise
+        rec.shedRoofs.push({
+          x: cx, y: baseY + h - 0.04, z: cz,
+          sx: w + 0.35, sy: 2.0 + rnd() * 1.6, sz: d + 0.35,
+          ry: rotY + (rnd() < 0.5 ? 0 : Math.PI), color: roofCol,
+        });
+      } else {
+        // Sculptural pyramidal crown
+        rec.pyramidRoofs.push({
+          x: cx, y: baseY + h - 0.04, z: cz,
+          sx: w + 0.40, sy: 2.6 + rnd() * 1.8, sz: d + 0.40, ry: rotY, color: roofCol,
+        });
       }
+    } else {
+      const rPick = rnd();
+      const swapRidge = d > w * 1.08 || (Math.abs(w - d) <= w * 0.12 && rnd() < 0.5);
+      const roofRy = swapRidge ? (rotY + Math.PI * 0.5) : rotY;
+      const rw = swapRidge ? d : w;
+      const rd = swapRidge ? w : d;
+      if (rPick < 0.30) {
+        // Triangular gable roof (`切妻`): mix of calm slopes and artistic steep A-frame triangles
+        const steep = rnd() < 0.32;
+        const rh = steep
+          ? Math.min(4.2, Math.max(2.4, rd * (0.36 + rnd() * 0.12)))
+          : Math.min(2.8, Math.max(1.4, rd * (0.20 + rnd() * 0.08)));
+        rec.gableRoofs.push({
+          x: cx, y: baseY + h - 0.04, z: cz,
+          sx: rw + 0.60, sy: rh, sz: rd + 0.75, ry: roofRy, color: roofCol,
+        });
+      } else if (rPick < 0.48) {
+        // Pointed 4-sided pyramid roof (`宝形屋根`)
+        const rh = Math.min(3.8, Math.max(1.7, Math.min(w, d) * (0.26 + rnd() * 0.14)));
+        rec.pyramidRoofs.push({
+          x: cx, y: baseY + h - 0.04, z: cz,
+          sx: w + 0.65, sy: rh, sz: d + 0.65, ry: rotY, color: roofCol,
+        });
+      } else if (rPick < 0.64) {
+        // Classic Japanese hipped roof (`寄棟屋根`)
+        const rh = Math.min(2.6, Math.max(1.4, Math.min(rw, rd) * (0.20 + rnd() * 0.07)));
+        rec.hipRoofs.push({
+          x: cx, y: baseY + h - 0.04, z: cz,
+          sx: rw + 0.72, sy: rh, sz: rd + 0.72, ry: roofRy, color: roofCol,
+        });
+      } else if (rPick < 0.84) {
+        // Contemporary single-slope shed roof (`片流れ屋根`)
+        const rh = Math.min(2.6, Math.max(1.1, rd * (0.16 + rnd() * 0.10)));
+        const shedRy = roofRy + (rnd() < 0.5 ? 0 : Math.PI);
+        rec.shedRoofs.push({
+          x: cx, y: baseY + h - 0.04, z: cz,
+          sx: rw + 0.48, sy: rh, sz: rd + 0.52, ry: shedRy, color: roofCol,
+        });
+      } else {
+        // Minimalist flat cube house (`キューブ住宅`)
+        rec.roofs.push({
+          x: cx, y: baseY + h + 0.20, z: cz,
+          sx: w + 0.22, sy: 0.40, sz: d + 0.22, ry: rotY, color: roofCol,
+        });
+      }
+    }
+
+    // 2. Artistic, asymmetrical Japanese window composition:
+    //    deliberate blank storeys for architectural negative space, mixing sleek narrow horizontal
+    //    ribbons, large picture windows, and small off-center square/vertical accent windows.
+    const floors = isMidRise
+      ? Math.min(farRing ? 5 : 8, Math.max(3, Math.floor((h - 1.2) / 3.4)))
+      : (h >= 8.2 ? 3 : (h >= 5.0 ? 2 : 1));
+    const floorH = (h - 0.65) / floors;
+
+    const pushWin = (faceDepth, faceYaw, lx, wy, winW, winH, litChance) => {
+      if (wy + winH * 0.5 > baseY + h - 0.30 || wy - winH * 0.5 < baseY + 0.35) return;
+      const fCos = Math.cos(faceYaw);
+      const fSin = Math.sin(faceYaw);
+      const lz = faceDepth * 0.5 + 0.06;
+      const wx = cx + lx * fCos + lz * fSin;
+      const wz = cz - lx * fSin + lz * fCos;
+      const target = rnd() < litChance
+        ? (rnd() < 0.72 ? rec.warmWins : rec.coolWins)
+        : rec.darkWins;
+      target.push({ x: wx, y: wy, z: wz, sx: winW, sy: winH, sz: 1, ry: faceYaw });
+    };
+
+    const addArtisticFace = (faceSpan, faceDepth, faceYaw, isSide) => {
+      if (faceSpan < 4.2) return;
+      // Pick an architectural window motif per facade so each building has personality
+      const motif = rnd();
+      let placedAny = false;
+      for (let f = 0; f < floors; f++) {
+        // Intentional blank storeys (especially on side walls & modern houses) for crisp negative space
+        const skipProb = isSide ? 0.52 : (isMidRise ? 0.22 : (floors > 1 ? 0.32 : 0.12));
+        if (placedAny && rnd() < skipProb) continue;
+        const wy = baseY + 0.50 + (f + 0.54) * floorH;
+        const litChance = isMidRise ? 0.46 : 0.40;
+        const styleRoll = (motif * 0.5 + rnd() * 0.5);
+
+        if (styleRoll < 0.50) {
+          // Sleek narrow horizontal ribbon window (`横長スリット窓`)
+          const winH = isMidRise ? (0.85 + rnd() * 0.25) : (0.72 + rnd() * 0.24);
+          const winW = Math.max(1.8, Math.min(faceSpan - 1.2, faceSpan * (0.40 + rnd() * 0.36)));
+          const maxShift = Math.max(0, (faceSpan - winW - 1.2) * 0.5);
+          const lx = (rnd() - 0.5) * 2 * maxShift;
+          pushWin(faceDepth, faceYaw, lx, wy, winW, winH, litChance);
+          placedAny = true;
+        } else if (styleRoll < 0.74) {
+          // Large expressive picture / living-room window (`大開口`) — offset asymmetrically
+          const winH = Math.min(floorH * 0.68, isMidRise ? (1.45 + rnd() * 0.35) : (1.50 + rnd() * 0.45));
+          const winW = Math.max(1.8, Math.min(faceSpan - 1.6, faceSpan * (0.28 + rnd() * 0.24)));
+          const maxShift = Math.max(0, (faceSpan - winW - 1.4) * 0.5);
+          const lx = (rnd() < 0.5 ? -1 : 1) * (0.35 + rnd() * 0.65) * maxShift;
+          pushWin(faceDepth, faceYaw, lx, wy, winW, winH, litChance + 0.08);
+          // Optionally pair with one tiny accent window on the opposite side for asymmetry
+          if (faceSpan > 7.5 && rnd() < 0.45) {
+            const smallW = 0.85 + rnd() * 0.45;
+            const smallH = 0.85 + rnd() * 0.45;
+            const oppX = -Math.sign(lx || 1) * (faceSpan * 0.5 - smallW * 0.5 - 1.0);
+            if (Math.abs(oppX - lx) > (winW + smallW) * 0.5 + 0.8) {
+              pushWin(faceDepth, faceYaw, oppX, wy + (rnd() - 0.5) * 0.25, smallW, smallH, litChance);
+            }
+          }
+          placedAny = true;
+        } else {
+          // Small poetic accent window(s): 1-2 off-center small square or narrow vertical slit windows
+          const count = (faceSpan > 8.5 && rnd() < 0.55) ? 2 : 1;
+          const isSlit = rnd() < 0.42;
+          for (let k = 0; k < count; k++) {
+            const winW = isSlit ? (0.65 + rnd() * 0.25) : (0.95 + rnd() * 0.55);
+            const winH = isSlit ? Math.min(floorH * 0.72, 1.45 + rnd() * 0.45) : (0.90 + rnd() * 0.45);
+            const anchor = count === 2
+              ? ((k === 0 ? -0.26 : 0.26) + (rnd() - 0.5) * 0.14) * faceSpan
+              : ((rnd() - 0.5) * 0.62) * Math.max(0, faceSpan - winW - 1.4);
+            pushWin(faceDepth, faceYaw, anchor, wy, winW, winH, litChance);
+          }
+          placedAny = true;
+        }
+      }
+    };
+
+    // Compose front, back, and restrained side facades
+    addArtisticFace(w, d, rotY, false);
+    addArtisticFace(w, d, rotY + Math.PI, false);
+    if (!farRing || isMidRise) {
+      addArtisticFace(d, w, rotY + Math.PI * 0.5, true);
+      addArtisticFace(d, w, rotY - Math.PI * 0.5, true);
     }
   };
 
-  const buildInstancedLayer = (name, list, mat, { useColor = false, receiveShadow = false } = {}) => {
+  const buildInstancedLayer = (name, list, mat, { useColor = false, receiveShadow = false, geo = unitBox } = {}) => {
     if (!list.length) return null;
-    const mesh = new THREE.InstancedMesh(unitBox, mat, list.length);
+    const mesh = new THREE.InstancedMesh(geo, mat, list.length);
     mesh.name = name;
     mesh.castShadow = false;
     mesh.receiveShadow = receiveShadow;
@@ -4449,45 +4690,94 @@ function buildLowPolyTownExpansion(parentGroup, mats, rnd, roadsCfg = null) {
       buildInstancedLayer(`${name}_roads`, rec.roads, sharedMats.road, { receiveShadow }),
       buildInstancedLayer(`${name}_bodies`, rec.bodies, sharedMats.body, { useColor: true, receiveShadow }),
       buildInstancedLayer(`${name}_roofs`, rec.roofs, sharedMats.roof, { useColor: true, receiveShadow }),
-      buildInstancedLayer(`${name}_win_warm`, rec.warmWins, sharedMats.winWarm),
-      buildInstancedLayer(`${name}_win_cool`, rec.coolWins, sharedMats.winCool),
+      buildInstancedLayer(`${name}_roofs_gable`, rec.gableRoofs, sharedMats.roof, { useColor: true, receiveShadow, geo: unitGableRoof }),
+      buildInstancedLayer(`${name}_roofs_hip`, rec.hipRoofs, sharedMats.roof, { useColor: true, receiveShadow, geo: unitHipRoof }),
+      buildInstancedLayer(`${name}_roofs_shed`, rec.shedRoofs, sharedMats.roof, { useColor: true, receiveShadow, geo: unitShedRoof }),
+      buildInstancedLayer(`${name}_roofs_pyramid`, rec.pyramidRoofs, sharedMats.roof, { useColor: true, receiveShadow, geo: unitPyramidRoof }),
+      buildInstancedLayer(`${name}_win_dark`, rec.darkWins, sharedMats.winDark, { geo: unitWindowQuad }),
+      buildInstancedLayer(`${name}_win_warm`, rec.warmWins, sharedMats.winWarm, { geo: unitWindowQuad }),
+      buildInstancedLayer(`${name}_win_cool`, rec.coolWins, sharedMats.winCool, { geo: unitWindowQuad }),
       buildInstancedLayer(`${name}_lamps`, rec.lamps, sharedMats.lamp),
     ];
     for (const m of layers) if (m) g.add(m);
     return g;
   };
 
-  // A. Dynamic fillers for empty hero plots (PLOTS[1..8]) — auto-hidden when a model is placed on that plot
+  // A. Dynamic fillers for empty hero plots (PLOTS[1..8]) — auto-hidden when a model is placed on that plot.
+  // Every internal cross-road extends all the way to the exact curved centerlines of the surrounding
+  // core avenues (zero dead-end islands), while A2/A3 stop cleanly north of the z = 112 railway viaduct.
+  const PLOT_BOUNDS = {
+    1: { westAx: -460, eastAx: -182, northZ: -122, southZ: null, nsOff: 38 },
+    2: { westAx: 182, eastAx: 460, northZ: -122, southZ: null, nsOff: 38 },
+    3: { westAx: -460, eastAx: -182, northZ: -362, southZ: -198, nsOff: 38 },
+    4: { westAx: -182, eastAx: 182, northZ: -362, southZ: -198, nsOff: 52 },
+    5: { westAx: 182, eastAx: 460, northZ: -362, southZ: -198, nsOff: 38 },
+    6: { westAx: -460, eastAx: -182, northZ: -714, southZ: -538, nsOff: 38 },
+    7: { westAx: -182, eastAx: 182, northZ: -714, southZ: -538, nsOff: 52 },
+    8: { westAx: 182, eastAx: 460, northZ: -714, southZ: -538, nsOff: 38 },
+  };
   const plotFillers = new Map();
   for (let pIdx = 1; pIdx < PLOTS.length; pIdx++) {
     const plot = PLOTS[pIdx];
+    const pb = PLOT_BOUNDS[pIdx];
     const rec = makeRecords();
-    // Lighter concrete sub-block pads + dark-grey asphalt cross-roads connecting to surrounding core avenues
-    rec.pads.push({ x: plot.x, y: 0.11, z: plot.z, sx: 212, sy: 0.06, sz: 138, ry: 0 });
-    rec.roads.push({ x: plot.x, y: 0.145, z: plot.z, sx: 244, sy: 0.06, sz: 7.6, ry: 0 });
-    rec.roads.push({ x: plot.x - 34, y: 0.145, z: plot.z, sx: 7.0, sy: 0.06, sz: 158, ry: 0 });
-    rec.roads.push({ x: plot.x + 34, y: 0.145, z: plot.z, sx: 7.0, sy: 0.06, sz: 158, ry: 0 });
+    const padW = (pIdx === 1 || pIdx === 2) ? 234 : 212;
+    const padD = (pIdx === 1 || pIdx === 2) ? 148 : 138;
+    rec.pads.push({ x: plot.x, y: 0.11, z: plot.z, sx: padW, sy: 0.06, sz: padD, ry: 0 });
 
-    // 3x2 neighborhood sub-blocks framed by the internal asphalt roads
-    const blockXs = [-68, 0, 68];
-    const blockZs = [-33, 33];
-    for (const bx of blockXs) {
-      for (const bz of blockZs) {
-        const subX0 = plot.x + bx - 28;
-        const subX1 = plot.x + bx + 28;
-        const subZ0 = plot.z + bz - 24;
-        const subZ1 = plot.z + bz + 24;
-        for (let row = 0; row < 3; row++) {
-          const cz = subZ0 + 8 + row * 16;
-          let cx = subX0 + 6;
-          while (cx < subX1 - 5) {
-            const isMidRise = rnd() < 0.22;
-            const w = isMidRise ? 13 + rnd() * 7 : 8.5 + rnd() * 4.5;
-            const d = isMidRise ? 10.5 + rnd() * 3.5 : 8.5 + rnd() * 3.5;
-            const h = isMidRise ? 15 + rnd() * 14 : 6.2 + rnd() * 4.2;
-            if (cx + w * 0.5 > subX1) break;
+    // Primary E-W street through plot center connecting seamlessly to both West and East core N-S avenues
+    const xW = secondaryAvenueX(pb.westAx, plot.z);
+    const xE = secondaryAvenueX(pb.eastAx, plot.z);
+    rec.roads.push({ x: (xW + xE) * 0.5, y: 0.15, z: plot.z, sx: Math.max(10, xE - xW + 2.0), sy: 0.05, sz: 8.4, ry: 0 });
+
+    // For A2/A3 (south side bordered by z = 112 railway viaduct), add a southern collector road at z = plot.z + 68 (z = 90)
+    // linking west & east avenues so both N-S filler lanes terminate cleanly at T-junctions instead of dead-ending.
+    const southEdgeZ = pb.southZ === null ? (plot.z + 68) : null;
+    if (southEdgeZ !== null) {
+      const sxW = secondaryAvenueX(pb.westAx, southEdgeZ);
+      const sxE = secondaryAvenueX(pb.eastAx, southEdgeZ);
+      rec.roads.push({ x: (sxW + sxE) * 0.5, y: 0.15, z: southEdgeZ, sx: Math.max(10, sxE - sxW + 2.0), sy: 0.05, sz: 7.4, ry: 0 });
+    }
+
+    // Two N-S streets connecting cleanly from the North core E-W avenue to the South core E-W avenue (or collector)
+    const nsOff = pb.nsOff;
+    for (const s of [-1, 1]) {
+      const rx = plot.x + s * nsOff;
+      const zN = ewAvenueZ(pb.northZ, rx);
+      const zS = pb.southZ !== null ? ewAvenueZ(pb.southZ, rx) : southEdgeZ;
+      rec.roads.push({ x: rx, y: 0.135, z: (zN + zS) * 0.5, sx: 7.4, sy: 0.05, sz: Math.max(10, zS - zN + 2.0), ry: 0 });
+    }
+
+    // 3x2 neighborhood sub-blocks framed strictly inside the internal asphalt cross-roads
+    const subBandsX = [
+      [plot.x - padW * 0.5 + 4, plot.x - nsOff - 5.5],
+      [plot.x - nsOff + 5.5, plot.x + nsOff - 5.5],
+      [plot.x + nsOff + 5.5, plot.x + padW * 0.5 - 4],
+    ];
+    const subBandsZ = [
+      [plot.z - padD * 0.5 + 4, plot.z - 6.0],
+      [plot.z + 6.0, (southEdgeZ !== null ? southEdgeZ - 5.5 : plot.z + padD * 0.5 - 4)],
+    ];
+    for (const [subX0, subX1] of subBandsX) {
+      if (subX1 - subX0 < 12) continue;
+      for (const [subZ0, subZ1] of subBandsZ) {
+        if (subZ1 - subZ0 < 12) continue;
+        const rows = Math.max(1, Math.floor((subZ1 - subZ0) / 16));
+        const rowStep = (subZ1 - subZ0) / rows;
+        for (let row = 0; row < rows; row++) {
+          const cz = subZ0 + (row + 0.5) * rowStep;
+          let cx = subX0 + 2;
+          while (cx < subX1 - 8) {
+            const isMidRise = rnd() < 0.13;
+            const w = isMidRise ? 12 + rnd() * 5.5 : 7.5 + rnd() * 3.8;
+            const d = Math.min(rowStep - 2.6, isMidRise ? 9.5 + rnd() * 3.0 : 7.2 + rnd() * 3.2);
+            const hPick = rnd();
+            const h = isMidRise
+              ? (12.5 + rnd() * 8.5)
+              : (hPick < 0.22 ? (3.5 + rnd() * 1.2) : (hPick < 0.80 ? (5.4 + rnd() * 2.0) : (8.2 + rnd() * 2.2)));
+            if (cx + w > subX1 - 1.5) break;
             if (rnd() > 0.08) {
-              pushBuilding(rec, cx + w * 0.5, cz, w - 0.8, d - 0.8, h, (rnd() - 0.5) * 0.06, isMidRise);
+              pushBuilding(rec, cx + w * 0.5, cz, w - 0.8, Math.max(5.2, d - 0.8), h, (rnd() - 0.5) * 0.06, isMidRise);
             }
             cx += w + 1.6 + rnd() * 1.4;
           }
@@ -4495,12 +4785,13 @@ function buildLowPolyTownExpansion(parentGroup, mats, rnd, roadsCfg = null) {
       }
     }
     // Streetlamp glow dots along the plot's internal cross-lanes
-    for (let lx = plot.x - 90; lx <= plot.x + 90; lx += 30) {
+    for (let lx = xW + 24; lx <= xE - 24; lx += 30) {
       rec.lamps.push({ x: lx, y: 4.8, z: plot.z, sx: 0.55, sy: 0.55, sz: 0.55, ry: 0 });
     }
-    for (const ax of [-34, 34]) {
+    for (const s of [-1, 1]) {
+      const rx = plot.x + s * nsOff;
       for (let lz = plot.z - 54; lz <= plot.z + 54; lz += 27) {
-        rec.lamps.push({ x: plot.x + ax, y: 4.8, z: lz, sx: 0.55, sy: 0.55, sz: 0.55, ry: 0 });
+        rec.lamps.push({ x: rx, y: 4.8, z: lz, sx: 0.55, sy: 0.55, sz: 0.55, ry: 0 });
       }
     }
     const fillerGroup = assembleGroup(`plot_filler_${pIdx}`, rec, { receiveShadow: true });
@@ -4508,113 +4799,355 @@ function buildLowPolyTownExpansion(parentGroup, mats, rnd, roadsCfg = null) {
     plotFillers.set(pIdx, fillerGroup);
   }
 
-  // B. Massive distant ultra-low-poly urban sprawl ring (~4.4 km x 3.9 km) with connected grey arterial road grid
+  // B. Massive distant ultra-low-poly urban sprawl ring (~4.5 km x 4.0 km) with a unified,
+  // topologically connected arterial road grid that continues every core avenue cleanly out
+  // to a closed perimeter ring road — zero gaps, zero dead-end stubs, zero buildings on roads.
   const sprawlRec = makeRecords();
-  const BLOCK_STEP = 112;
-  const X_MIN = -2240;
-  const X_MAX = 2240;
-  const Z_MIN = -2240;
-  const Z_MAX = 1680;
-  const CORE_X = 616;
-  const CORE_Z_MIN = -728;
-  const CORE_Z_MAX = 612;
+  const STEP = 120;
+  const coreNsXs = [...(roadsCfg?.nsAvenueXs ?? [-600, -460, -182, 182, 460, 600])].sort((a, b) => a - b);
+  const coreEwZs = [...(roadsCfg?.northEwZs ?? [-714, -538, -452, -362, -198, -122]), ...(roadsCfg?.ewCrossZs ?? [144, 232, 324, 436, 526, 594])].sort((a, b) => a - b);
+  const coreNsSet = new Set(coreNsXs);
+  const coreEwSet = new Set(coreEwZs);
+  const coreXMin = coreNsXs[0] ?? -600;
+  const coreXMax = coreNsXs[coreNsXs.length - 1] ?? 600;
+  const coreZMin = coreEwZs[0] ?? -714;
+  const coreZMax = coreEwZs[coreEwZs.length - 1] ?? 594;
 
-  // 1. Continuous terrain-hugging grey arterial road grid across the entire outer basin & hillsides
-  const HALF_STEP = BLOCK_STEP * 0.5;
-  for (let rz = Z_MIN - HALF_STEP; rz <= Z_MAX + HALF_STEP; rz += BLOCK_STEP) {
-    if (rz > CORE_Z_MIN && rz < CORE_Z_MAX) {
-      pushRoadStrip(X_MIN - HALF_STEP, rz, -598, rz, 12.0);
-      pushRoadStrip(598, rz, X_MAX + HALF_STEP, rz, 12.0);
-    } else {
-      pushRoadStrip(X_MIN - HALF_STEP, rz, X_MAX + HALF_STEP, rz, 12.0);
+  // Build unified sorted arterial X and Z coordinate lines:
+  // - Inside the core span: use every actual core avenue + clean bisectors (0, ±321 on X; -626, -280, +22 on Z)
+  // - Outside the core span: step outward cleanly every 120 m to the distant city perimeter
+  const dedupeSorted = (arr, minGap = 28) => {
+    const s = [...arr].sort((a, b) => a - b);
+    const out = [];
+    for (const v of s) {
+      if (!out.length || v - out[out.length - 1] >= minGap) out.push(v);
     }
-  }
-  for (let rx = X_MIN - HALF_STEP; rx <= X_MAX + HALF_STEP; rx += BLOCK_STEP) {
-    if (Math.abs(rx) < CORE_X) {
-      pushRoadStrip(rx, Z_MIN - HALF_STEP, rx, -712, 12.0);
-      pushRoadStrip(rx, 594, rx, Z_MAX + HALF_STEP, 12.0);
-    } else {
-      pushRoadStrip(rx, Z_MIN - HALF_STEP, rx, Z_MAX + HALF_STEP, 12.0);
-    }
-  }
+    return out;
+  };
+  const rawXs = [...coreNsXs, -321, 0, 321];
+  for (let x = coreXMin - STEP; x >= -2280; x -= STEP) rawXs.push(x);
+  for (let x = coreXMax + STEP; x <= 2280; x += STEP) rawXs.push(x);
+  const allXs = dedupeSorted(rawXs, 36);
 
-  // 2. Seamless grey road connectors extending the core town's actual avenues out into the first arterial ring
-  const coreEwZs = [...(roadsCfg?.northEwZs ?? []), ...(roadsCfg?.ewCrossZs ?? [])];
-  for (const baseZ of coreEwZs) {
-    const zW = ewAvenueZ(baseZ, -604);
-    const zE = ewAvenueZ(baseZ, 604);
-    pushRoadStrip(-728, zW, -598, zW, 9.6);
-    pushRoadStrip(598, zE, 728, zE, 9.6);
-  }
-  const coreNsXs = roadsCfg?.nsAvenueXs ?? [-600, -460, -182, 182, 460, 600];
-  for (const baseX of coreNsXs) {
-    const xN = secondaryAvenueX(baseX, -716);
-    const xS = secondaryAvenueX(baseX, 598);
-    pushRoadStrip(xN, -840, xN, -710, 9.6);
-    pushRoadStrip(xS, 592, xS, 728, 9.6);
-  }
+  const rawZs = [...coreEwZs, -626, -280, 22];
+  for (let z = coreZMin - STEP; z >= -2274; z -= STEP) rawZs.push(z);
+  for (let z = coreZMax + STEP; z <= 1674; z += STEP) rawZs.push(z);
+  const allZs = dedupeSorted(rawZs, 36);
 
-  // 3. Populate low-poly urban blocks & internal grey cross-lanes inside the arterial road grid
-  for (let bx = X_MIN; bx <= X_MAX; bx += BLOCK_STEP) {
-    for (let bz = Z_MIN; bz <= Z_MAX; bz += BLOCK_STEP) {
-      if (Math.abs(bx) < CORE_X && bz > CORE_Z_MIN && bz < CORE_Z_MAX) continue;
+  const coreIxMin = allXs.indexOf(coreXMin);
+  const coreIxMax = allXs.indexOf(coreXMax);
+  const coreIzMin = allZs.indexOf(coreZMin);
+  const coreIzMax = allZs.indexOf(coreZMax);
 
-      const distNorm = Math.hypot(bx / 2280, (bz + 280) / 2050);
-      if (distNorm > 1.04) continue;
-      const blockProb = distNorm < 0.68 ? 0.96 : Math.max(0.18, 1.0 - (distNorm - 0.68) * 2.2);
-      if (rnd() > blockProb) continue;
+  // Continuous 2D node mapping (ix, iz) -> [worldX, worldZ]:
+  // Snaps every boundary intersection directly onto the core town's exact curved perimeter avenues
+  // and smoothly eases each continuing core arterial out into the straight outer grid over 180 m.
+  const EASE_SPAN = 180;
+  const smoothDecay = (d) => {
+    if (d <= 0) return 1.0;
+    if (d >= EASE_SPAN) return 0.0;
+    const t = d / EASE_SPAN;
+    return 1.0 - t * t * (3 - 2 * t);
+  };
 
-      // Internal grey cross-lanes connecting through the middle of denser blocks to the arterial roads
-      if (distNorm < 0.78) {
-        pushRoadStrip(bx - HALF_STEP, bz, bx + HALF_STEP, bz, 5.4, 0.22);
-        pushRoadStrip(bx, bz - HALF_STEP, bx, bz + HALF_STEP, 5.4, 0.22);
+  const nodeCoords = Array.from({ length: allXs.length }, () => new Array(allZs.length));
+  for (let ix = 0; ix < allXs.length; ix++) {
+    const xb = allXs[ix];
+    for (let iz = 0; iz < allZs.length; iz++) {
+      const zb = allZs[iz];
+      let px = xb;
+      let pz = zb;
+
+      // 1. X alignment to curved core N-S avenues & perimeter roads
+      if (ix >= coreIxMin && ix <= coreIxMax) {
+        if (ix === coreIxMin || ix === coreIxMax) {
+          // West / East core perimeter roads (±600)
+          const zClamped = Math.max(coreZMin, Math.min(coreZMax, zb));
+          const xEdge = secondaryAvenueX(xb, zClamped);
+          const distOutsideZ = zb < coreZMin ? (coreZMin - zb) : (zb > coreZMax ? (zb - coreZMax) : 0);
+          px = xb + (xEdge - xb) * smoothDecay(distOutsideZ);
+        } else if (coreNsSet.has(xb)) {
+          // Continuing interior core N-S avenues (±460, ±182)
+          if (zb <= coreZMin) {
+            const xEdge = secondaryAvenueX(xb, coreZMin);
+            px = xb + (xEdge - xb) * smoothDecay(coreZMin - zb);
+          } else if (zb >= coreZMax) {
+            const xEdge = secondaryAvenueX(xb, coreZMax);
+            px = xb + (xEdge - xb) * smoothDecay(zb - coreZMax);
+          }
+        } else if (xb === 0 && zb >= coreZMax) {
+          // Shotengai Promenade central axis continuing smoothly southward from z = 596
+          const xEdge = promenadeCenterX(Math.min(596, coreZMax));
+          px = xb + (xEdge - xb) * smoothDecay(zb - coreZMax);
+        }
+      } else {
+        // First outer ring columns gently echo the ±600 perimeter curve so inner edge blocks keep uniform width
+        const distOutsideX = xb < coreXMin ? (coreXMin - xb) : (xb - coreXMax);
+        if (distOutsideX < EASE_SPAN && zb >= coreZMin && zb <= coreZMax) {
+          const perimX = xb < coreXMin ? coreXMin : coreXMax;
+          const xShift = secondaryAvenueX(perimX, zb) - perimX;
+          px = xb + xShift * smoothDecay(distOutsideX) * 0.55;
+        }
       }
 
-      // Arterial streetlamp dots along block perimeter roads
+      // 2. Z alignment to curved core E-W avenues & perimeter roads
+      if (iz >= coreIzMin && iz <= coreIzMax) {
+        if (iz === coreIzMin || iz === coreIzMax) {
+          // North / South core perimeter roads (-714, +594)
+          const xClamped = Math.max(coreXMin, Math.min(coreXMax, px));
+          const zEdge = ewAvenueZ(zb, xClamped);
+          const distOutsideX = xb < coreXMin ? (coreXMin - xb) : (xb > coreXMax ? (xb - coreXMax) : 0);
+          pz = zb + (zEdge - zb) * smoothDecay(distOutsideX);
+        } else if (coreEwSet.has(zb)) {
+          // Continuing interior core E-W avenues (-538..-122, 144..526)
+          if (xb <= coreXMin) {
+            const xEdge = secondaryAvenueX(coreXMin, zb);
+            const zEdge = ewAvenueZ(zb, xEdge);
+            pz = zb + (zEdge - zb) * smoothDecay(coreXMin - xb);
+          } else if (xb >= coreXMax) {
+            const xEdge = secondaryAvenueX(coreXMax, zb);
+            const zEdge = ewAvenueZ(zb, xEdge);
+            pz = zb + (zEdge - zb) * smoothDecay(xb - coreXMax);
+          }
+        }
+      } else {
+        const distOutsideZ = zb < coreZMin ? (coreZMin - zb) : (zb - coreZMax);
+        if (distOutsideZ < EASE_SPAN && xb >= coreXMin && xb <= coreXMax) {
+          const perimZ = zb < coreZMin ? coreZMin : coreZMax;
+          const zShift = ewAvenueZ(perimZ, Math.max(coreXMin, Math.min(coreXMax, px))) - perimZ;
+          pz = zb + zShift * smoothDecay(distOutsideZ) * 0.55;
+        }
+      }
+
+      nodeCoords[ix][iz] = [px, pz];
+    }
+  }
+
+  // Classify every grid cell [ix..ix+1] x [iz..iz+1]:
+  // Active cells form one solid, contiguous urban footprint around the core town (no random holes that break roads).
+  const nCellsX = allXs.length - 1;
+  const nCellsZ = allZs.length - 1;
+  const cellActive = Array.from({ length: nCellsX }, () => new Uint8Array(nCellsZ));
+  const cellDist = Array.from({ length: nCellsX }, () => new Float32Array(nCellsZ));
+  const isCoreCell = (ix, iz) => (
+    ix >= coreIxMin && ix < coreIxMax && iz >= coreIzMin && iz < coreIzMax
+  );
+
+  for (let ix = 0; ix < nCellsX; ix++) {
+    for (let iz = 0; iz < nCellsZ; iz++) {
+      if (isCoreCell(ix, iz)) continue;
+      const p00 = nodeCoords[ix][iz];
+      const p10 = nodeCoords[ix + 1][iz];
+      const p11 = nodeCoords[ix + 1][iz + 1];
+      const p01 = nodeCoords[ix][iz + 1];
+      const cx = (p00[0] + p10[0] + p11[0] + p01[0]) * 0.25;
+      const cz = (p00[1] + p10[1] + p11[1] + p01[1]) * 0.25;
+      // Gentle organic city boundary around the lowland basin & hillside flanks
+      const ang = Math.atan2(cz + 240, cx);
+      const wave = 1.0 + 0.055 * Math.sin(ang * 3.0 + 0.7) + 0.035 * Math.cos(ang * 5.0 - 0.4);
+      const dNorm = Math.hypot(cx / (2180 * wave), (cz + 260) / (1960 * wave));
+      cellDist[ix][iz] = dNorm;
+      if (dNorm <= 1.0) {
+        cellActive[ix][iz] = 1;
+      }
+    }
+  }
+
+  // 1. Draw every arterial road segment bordering at least one active outer block.
+  //    Every intersection joins exact nodeCoords, creating a 100% closed, connected graph
+  //    that seamlessly meets the core town's curved perimeter avenues on all 4 sides.
+  //    E-W roads sit +0.02 m above N-S roads so crossings never z-fight.
+  const isCoreInteriorH = (ix, iz) => (
+    ix >= coreIxMin && ix < coreIxMax && iz >= coreIzMin && iz <= coreIzMax
+  );
+  const isCoreInteriorV = (ix, iz) => (
+    ix >= coreIxMin && ix <= coreIxMax && iz >= coreIzMin && iz < coreIzMax
+  );
+
+  for (let iz = 0; iz < allZs.length; iz++) {
+    const isMajorEw = coreEwSet.has(allZs[iz]) || Math.abs(allZs[iz] - 22) < 1 || Math.abs(allZs[iz] + 280) < 1;
+    const roadW = isMajorEw ? 12.2 : 10.6;
+    for (let ix = 0; ix < nCellsX; ix++) {
+      if (isCoreInteriorH(ix, iz)) continue;
+      const hasS = iz < nCellsZ && cellActive[ix][iz] === 1;
+      const hasN = iz > 0 && cellActive[ix][iz - 1] === 1;
+      if (!hasS && !hasN) continue;
+      const a = nodeCoords[ix][iz];
+      const b = nodeCoords[ix + 1][iz];
+      // Sample curved bridge on the immediate core-to-outer transition edge so it meets the core road cleanly
+      if ((ix === coreIxMin - 1 || ix === coreIxMax) && iz >= coreIzMin && iz <= coreIzMax) {
+        const pts = [];
+        const segs = 6;
+        for (let k = 0; k <= segs; k++) {
+          const t = k / segs;
+          const s = t * t * (3 - 2 * t);
+          pts.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * s]);
+        }
+        pushRoadPolyline(pts, roadW, 0.24);
+      } else {
+        pushRoadStrip(a[0], a[1], b[0], b[1], roadW, 0.24);
+      }
+    }
+  }
+
+  for (let ix = 0; ix < allXs.length; ix++) {
+    const isMajorNs = coreNsSet.has(allXs[ix]) || allXs[ix] === 0;
+    const roadW = isMajorNs ? 12.2 : 10.6;
+    for (let iz = 0; iz < nCellsZ; iz++) {
+      if (isCoreInteriorV(ix, iz)) continue;
+      const hasE = ix < nCellsX && cellActive[ix][iz] === 1;
+      const hasW = ix > 0 && cellActive[ix - 1][iz] === 1;
+      if (!hasE && !hasW) continue;
+      const a = nodeCoords[ix][iz];
+      const b = nodeCoords[ix][iz + 1];
+      if ((iz === coreIzMin - 1 || iz === coreIzMax) && ix >= coreIxMin && ix <= coreIxMax) {
+        const pts = [];
+        const segs = 6;
+        for (let k = 0; k <= segs; k++) {
+          const t = k / segs;
+          const s = t * t * (3 - 2 * t);
+          pts.push([a[0] + (b[0] - a[0]) * s, a[1] + (b[1] - a[1]) * t]);
+        }
+        pushRoadPolyline(pts, roadW, 0.215);
+      } else {
+        pushRoadStrip(a[0], a[1], b[0], b[1], roadW, 0.215);
+      }
+    }
+  }
+
+  // Identify active horizontal railway/tram corridors so distant blocks never place buildings
+  // on the right-of-way and the elevated/ground track extends seamlessly across the entire map.
+  const activeTrams = (Array.isArray(pcgLayers) ? pcgLayers : []).filter(
+    (layer) => layer && layer.kind === 'tram' && layer.enabled !== false && layer.anchor !== 'spline',
+  );
+  const railCorridors = activeTrams.map((layer) => {
+    const isElevated = layer.mode !== 'ground_tram' && (layer.deckHeight ?? 8.2) >= 4.2;
+    const isFull4 = layer.trackLayout === 'full_4track';
+    const outerAbs = isFull4 ? 6.10 : 2.05;
+    return {
+      layer,
+      z: layer.alongZ ?? 112,
+      fromX: Math.min(layer.fromX ?? -604, layer.toX ?? 604),
+      toX: Math.max(layer.fromX ?? -604, layer.toX ?? 604),
+      deckH: isElevated ? (layer.deckHeight ?? 8.2) : 0.14,
+      isElevated,
+      isFull4,
+      outerAbs,
+      halfClear: outerAbs + 5.8,
+    };
+  });
+  const hitsRailCorridor = (z, halfDepth = 0) => {
+    for (let i = 0; i < railCorridors.length; i++) {
+      if (Math.abs(z - railCorridors[i].z) < halfDepth + railCorridors[i].halfClear + 2.2) return true;
+    }
+    return false;
+  };
+
+  // 2. Populate low-poly urban blocks & connected internal cross-lanes strictly inside each active quad
+  const bilerp = (p00, p10, p11, p01, u, v) => [
+    (1 - u) * (1 - v) * p00[0] + u * (1 - v) * p10[0] + u * v * p11[0] + (1 - u) * v * p01[0],
+    (1 - u) * (1 - v) * p00[1] + u * (1 - v) * p10[1] + u * v * p11[1] + (1 - u) * v * p01[1],
+  ];
+
+  for (let ix = 0; ix < nCellsX; ix++) {
+    for (let iz = 0; iz < nCellsZ; iz++) {
+      if (!cellActive[ix][iz]) continue;
+      const distNorm = cellDist[ix][iz];
+      const p00 = nodeCoords[ix][iz];
+      const p10 = nodeCoords[ix + 1][iz];
+      const p11 = nodeCoords[ix + 1][iz + 1];
+      const p01 = nodeCoords[ix][iz + 1];
+      const spanX = Math.hypot((p10[0] - p00[0] + p11[0] - p01[0]) * 0.5, (p10[1] - p00[1] + p11[1] - p01[1]) * 0.5);
+      const spanZ = Math.hypot((p01[0] - p00[0] + p11[0] - p10[0]) * 0.5, (p01[1] - p00[1] + p11[1] - p10[1]) * 0.5);
+      if (spanX < 28 || spanZ < 28) continue;
+
+      const blockCenter = bilerp(p00, p10, p11, p01, 0.5, 0.5);
+      const bx = blockCenter[0];
+      const bz = blockCenter[1];
+      const quadYaw = Math.atan2(p10[1] - p00[1], p10[0] - p00[0]);
+
+      // Internal cross-lanes connect edge-to-edge right into the four bounding arterial roads
+      const mW = bilerp(p00, p10, p11, p01, 0.0, 0.5);
+      const mE = bilerp(p00, p10, p11, p01, 1.0, 0.5);
+      const hasLaneX = distNorm < 0.78 && spanZ >= 72 && !hitsRailCorridor((mW[1] + mE[1]) * 0.5, 3.0);
+      const hasLaneZ = distNorm < 0.78 && spanX >= 72;
+      if (hasLaneX) {
+        pushRoadStrip(mW[0], mW[1], mE[0], mE[1], 5.2, 0.20);
+      }
+      if (hasLaneZ) {
+        const mN = bilerp(p00, p10, p11, p01, 0.5, 0.0);
+        const mS = bilerp(p00, p10, p11, p01, 0.5, 1.0);
+        pushRoadStrip(mN[0], mN[1], mS[0], mS[1], 5.2, 0.19);
+      }
+
+      // Arterial streetlamp dots spaced along the north & west edges of each active block
       if (distNorm < 0.90) {
-        const lampStep = distNorm < 0.62 ? 56 : 112;
-        for (let off = -HALF_STEP; off < HALF_STEP; off += lampStep) {
-          const lx = bx + off;
-          const lz = bz - HALF_STEP;
+        const lampsPerEdge = distNorm < 0.62 ? 2 : 1;
+        for (let li = 0; li < lampsPerEdge; li++) {
+          const t = (li + 0.5) / lampsPerEdge;
+          const lp = bilerp(p00, p10, p11, p01, t, 0.0);
+          if (hitsRailCorridor(lp[1], 1.0)) continue;
           sprawlRec.lamps.push({
-            x: lx, y: terrainHeightAt(lx, lz) + 5.2, z: lz,
+            x: lp[0], y: terrainHeightAt(lp[0], lp[1]) + 5.2, z: lp[1],
             sx: 0.95, sy: 0.95, sz: 0.95, ry: 0,
           });
         }
       }
 
-      // Arterial mid-rise corridors along major N-S / E-W extensions
+      // Soft outskirts density taper (buildings thin out near city edge while arterial ring stays intact)
+      const fillDensity = distNorm < 0.68 ? 0.86 : Math.max(0.28, 0.86 - (distNorm - 0.68) * 1.65);
       const nearArterial =
         Math.abs(bx) < 220 ||
         Math.abs(Math.abs(bx) - 660) < 130 ||
         Math.abs(bz) < 180 ||
         Math.abs(bz + 740) < 140;
 
-      const subCols = distNorm < 0.65 ? 3 : 2;
-      const subRows = distNorm < 0.65 ? 3 : 2;
-      const innerSpan = BLOCK_STEP - 18;
-      const cellW = innerSpan / subCols;
-      const cellD = innerSpan / subRows;
+      // Subdivide each quadrant (or full block when no internal cross-lane) with clean road setbacks
+      const uRanges = hasLaneZ
+        ? [[9.5 / spanX, 0.5 - 4.8 / spanX], [0.5 + 4.8 / spanX, 1.0 - 9.5 / spanX]]
+        : [[9.5 / spanX, 1.0 - 9.5 / spanX]];
+      const vRanges = hasLaneX
+        ? [[9.5 / spanZ, 0.5 - 4.8 / spanZ], [0.5 + 4.8 / spanZ, 1.0 - 9.5 / spanZ]]
+        : [[9.5 / spanZ, 1.0 - 9.5 / spanZ]];
 
-      for (let ix = 0; ix < subCols; ix++) {
-        for (let iz = 0; iz < subRows; iz++) {
-          if (rnd() > (distNorm < 0.68 ? 0.84 : 0.64)) continue;
-          const cx = bx - innerSpan * 0.5 + (ix + 0.5) * cellW + (rnd() - 0.5) * 3.5;
-          const cz = bz - innerSpan * 0.5 + (iz + 0.5) * cellD + (rnd() - 0.5) * 3.5;
-          if (Math.abs(cx) < CORE_X - 4 && cz > CORE_Z_MIN + 4 && cz < CORE_Z_MAX - 4) continue;
-          // Keep buildings clear of internal cross-lanes
-          if (distNorm < 0.78 && (Math.abs(cx - bx) < 5.5 || Math.abs(cz - bz) < 5.5)) continue;
+      for (const [u0, u1] of uRanges) {
+        const subW = (u1 - u0) * spanX;
+        if (subW < 10) continue;
+        const cols = Math.max(1, Math.min(3, Math.round(subW / (distNorm < 0.65 ? 24 : 32))));
+        const cellW = subW / cols;
+        for (const [v0, v1] of vRanges) {
+          const subD = (v1 - v0) * spanZ;
+          if (subD < 10) continue;
+          const rows = Math.max(1, Math.min(3, Math.round(subD / (distNorm < 0.65 ? 24 : 32))));
+          const cellD = subD / rows;
 
-          const isMidRise = nearArterial
-            ? (rnd() < (distNorm < 0.62 ? 0.34 : 0.16))
-            : (rnd() < 0.10);
-          const w = isMidRise ? 14 + rnd() * 10 : 10 + rnd() * 7;
-          const d = isMidRise ? 13 + rnd() * 9 : 10 + rnd() * 6;
-          const h = isMidRise
-            ? (18 + rnd() * (distNorm < 0.62 ? 28 : 16))
-            : (6.5 + rnd() * 6.0);
-          const yaw = (Math.floor(rnd() * 4) * Math.PI) * 0.5 + (rnd() - 0.5) * 0.08;
-          pushBuilding(sprawlRec, cx, cz, Math.min(w, cellW - 3.0), Math.min(d, cellD - 3.0), h, yaw, isMidRise);
+          for (let ic = 0; ic < cols; ic++) {
+            for (let ir = 0; ir < rows; ir++) {
+              if (rnd() > fillDensity) continue;
+              const u = u0 + ((ic + 0.5 + (rnd() - 0.5) * 0.16) / cols) * (u1 - u0);
+              const v = v0 + ((ir + 0.5 + (rnd() - 0.5) * 0.16) / rows) * (v1 - v0);
+              const pt = bilerp(p00, p10, p11, p01, u, v);
+
+              // Height & typology mix matching the core Japanese town:
+              // mostly 1-2F low-rise Ikkodate (3.4-7.4 m), some 3F walk-ups (8.2-10.6 m),
+              // and occasional 4-8F mid-rise mansions/offices (13-22 m, rare 22-30 m accents along arterials).
+              const midProb = nearArterial
+                ? (distNorm < 0.58 ? 0.14 : 0.07)
+                : (distNorm < 0.58 ? 0.06 : 0.03);
+              const isMidRise = rnd() < midProb;
+              const rawW = isMidRise ? 12 + rnd() * 7.0 : 7.8 + rnd() * 4.8;
+              const rawD = isMidRise ? 10.5 + rnd() * 6.0 : 7.2 + rnd() * 4.2;
+              const w = Math.max(5.8, Math.min(rawW, cellW - 2.8));
+              const d = Math.max(5.6, Math.min(rawD, cellD - 2.8));
+              if (hitsRailCorridor(pt[1], Math.max(w, d) * 0.5)) continue;
+              const hPick = rnd();
+              const h = isMidRise
+                ? (hPick < 0.82 ? (13.0 + rnd() * 8.5) : (22.0 + rnd() * 8.5))
+                : (hPick < 0.22 ? (3.4 + rnd() * 1.2) : (hPick < 0.78 ? (5.4 + rnd() * 2.0) : (8.2 + rnd() * 2.4)));
+              const yaw = -quadYaw + (Math.floor(rnd() * 4) * Math.PI) * 0.5 + (rnd() - 0.5) * 0.05;
+              pushBuilding(sprawlRec, pt[0], pt[1], w, d, h, yaw, isMidRise, distNorm > 0.65);
+            }
+          }
         }
       }
     }
@@ -4632,6 +5165,135 @@ function buildLowPolyTownExpansion(parentGroup, mats, rnd, roadsCfg = null) {
     roadMesh.receiveShadow = false;
     roadMesh.frustumCulled = false;
     sprawlGroup.add(roadMesh);
+  }
+
+  // 3. Full-map railway viaduct / ground-tram extension spanning the entire terrain (x = -11800..+11800).
+  // Butt-joints seamlessly into the detailed core viaduct at fromX/toX with identical cross-section & materials,
+  // and keeps frustumCulled=false so the entire track across the whole map always renders without cutoffs.
+  if (railCorridors.length > 0) {
+    const MAP_RAIL_LIMIT_X = 11800;
+    const railConcrete = [];
+    const railRoofConcrete = [];
+    const railParapet = [];
+    const railDarkMetal = [];
+    const railSilver = [];
+    const railBallast = [];
+    const railGold = [];
+    const railGrass = [];
+    const addBoxItem = (list, x, y, z, sx, sy, sz) => {
+      list.push({ x, y, z, sx, sy, sz, ry: 0 });
+    };
+    const roadClearForPier = (px) => {
+      for (let i = 0; i < allXs.length; i++) {
+        if (Math.abs(px - allXs[i]) < 9.5) return false;
+      }
+      return true;
+    };
+
+    for (const rc of railCorridors) {
+      const { z: tz, fromX, toX, deckH, isElevated, isFull4, outerAbs } = rc;
+      const trackCenters = isFull4 ? [-6.10, -2.05, 2.05, 6.10] : [-2.05, 2.05];
+      const halfGauge = 1.435 * 0.5;
+      const wings = [];
+      if (fromX > -MAP_RAIL_LIMIT_X + 20) wings.push([-MAP_RAIL_LIMIT_X, fromX + 0.6]);
+      if (toX < MAP_RAIL_LIMIT_X - 20) wings.push([toX - 0.6, MAP_RAIL_LIMIT_X]);
+
+      for (const [x0, x1] of wings) {
+        const spanLen = x1 - x0;
+        const cx = (x0 + x1) * 0.5;
+        const groundY = terrainHeightAt(cx, tz);
+        const yDeck = groundY + deckH;
+
+        if (isElevated) {
+          // Exact 3-tier concrete box-girder cross-section matching pcg-layers.js
+          addBoxItem(railRoofConcrete, cx, yDeck - 1.52, tz, spanLen, 0.48, (outerAbs + 0.20) * 2);
+          addBoxItem(railConcrete, cx, yDeck - 0.83, tz, spanLen, 0.94, (outerAbs + 1.60) * 2);
+          addBoxItem(railConcrete, cx, yDeck - 0.19, tz, spanLen, 0.38, (outerAbs + 2.42) * 2);
+          for (const side of [-1, 1]) {
+            const pz = tz + side * (outerAbs + 2.29);
+            addBoxItem(railParapet, cx, yDeck + 0.36, pz, spanLen, 1.44, 0.26);
+            addBoxItem(railDarkMetal, cx, yDeck + 1.115, pz, spanLen, 0.07, 0.32);
+            addBoxItem(railGold, cx, yDeck - 0.11, tz + side * (outerAbs + 2.43), spanLen, 0.10, 0.04);
+          }
+        } else {
+          addBoxItem(railGrass, cx, groundY - 0.055, tz, spanLen, 0.33, (outerAbs + 1.90) * 2);
+          for (const side of [-1, 1]) {
+            addBoxItem(railBallast, cx, groundY - 0.01, tz + side * (outerAbs + 2.03), spanLen, 0.38, 0.26);
+          }
+        }
+
+        // Ballast, steel rails, and overhead contact/messenger wires across the full map wing
+        for (const tc of trackCenters) {
+          addBoxItem(railBallast, cx, yDeck + 0.05, tz + tc, spanLen, 0.14, 2.48);
+          for (const rs of [-1, 1]) {
+            addBoxItem(railSilver, cx, yDeck + 0.18, tz + tc + rs * halfGauge, spanLen, 0.14, 0.09);
+          }
+          addBoxItem(railDarkMetal, cx, yDeck + 4.88, tz + tc, spanLen, 0.05, 0.05);
+          addBoxItem(railDarkMetal, cx, yDeck + 5.42, tz + tc, spanLen, 0.05, 0.05);
+        }
+
+        // Hammerhead T-piers (or 4-track twin-column portal piers) & overhead catenary H-portals
+        const isWest = x1 <= fromX + 1.0;
+        const stepDir = isWest ? -1 : 1;
+        const startX = isWest ? (fromX - 28) : (toX + 28);
+        const endX = isWest ? -MAP_RAIL_LIMIT_X : MAP_RAIL_LIMIT_X;
+
+        if (isElevated) {
+          let px = startX;
+          while (isWest ? (px >= endX + 24) : (px <= endX - 24)) {
+            if (roadClearForPier(px)) {
+              const py = terrainHeightAt(px, tz);
+              const colTop = py + deckH - 1.72;
+              const colBot = py - 2.0;
+              const colH = colTop - colBot;
+              if (isFull4) {
+                const colSpanZ = outerAbs - 1.65;
+                for (const sz of [-1, 1]) {
+                  addBoxItem(railConcrete, px, (colBot + colTop) * 0.5, tz + sz * colSpanZ, 1.24, colH, 1.18);
+                }
+                addBoxItem(railConcrete, px, py + deckH - 1.88, tz, 1.48, 0.62, (outerAbs + 1.15) * 2);
+                addBoxItem(railConcrete, px, py + deckH - 1.48, tz, 1.42, 0.44, (outerAbs + 1.85) * 2);
+              } else {
+                addBoxItem(railConcrete, px, (colBot + colTop) * 0.5, tz, 1.24, colH, 1.85);
+                addBoxItem(railConcrete, px, py + deckH - 1.96, tz, 1.48, 0.52, 4.45);
+                addBoxItem(railConcrete, px, py + deckH - 1.52, tz, 1.42, 0.46, 6.95);
+              }
+            }
+            const pierPitch = Math.abs(px) < 2600 ? 32 : (Math.abs(px) < 5600 ? 52 : 120);
+            px += stepDir * pierPitch;
+          }
+        }
+
+        // Overhead catenary H-portals across the urban & suburban sprawl
+        let mx = isWest ? (fromX - 30) : (toX + 30);
+        const mastLimit = 5600;
+        const mastHalfZ = outerAbs + 2.15;
+        while (isWest ? (mx >= -mastLimit) : (mx <= mastLimit)) {
+          const py = terrainHeightAt(mx, tz) + deckH;
+          for (const sz of [-1, 1]) {
+            addBoxItem(railDarkMetal, mx, py + 2.86, tz + sz * mastHalfZ, 0.24, 5.72, 0.24);
+          }
+          addBoxItem(railDarkMetal, mx, py + 5.44, tz, 0.22, 0.24, mastHalfZ * 2 + 0.36);
+          const mastPitch = Math.abs(mx) < 2600 ? 40 : 80;
+          mx += stepDir * mastPitch;
+        }
+      }
+    }
+
+    const railGroup = new THREE.Group();
+    railGroup.name = 'distant_railway_viaduct';
+    const railLayers = [
+      buildInstancedLayer('distant_rail_concrete', railConcrete, mats.concrete.material),
+      buildInstancedLayer('distant_rail_spine', railRoofConcrete, mats.roofConcrete.material),
+      buildInstancedLayer('distant_rail_parapet', railParapet, (mats.ivoryStone ?? mats.concrete).material),
+      buildInstancedLayer('distant_rail_metal', railDarkMetal, mats.darkMetal.material),
+      buildInstancedLayer('distant_rail_silver', railSilver, mats.silverMetal.material),
+      buildInstancedLayer('distant_rail_ballast', railBallast, mats.plazaBorder.material),
+      buildInstancedLayer('distant_rail_gold', railGold, (mats.archGoldTrim ?? mats.darkMetal).material),
+      buildInstancedLayer('distant_rail_grass', railGrass, mats.parkGrass.material),
+    ];
+    for (const m of railLayers) if (m) railGroup.add(m);
+    sprawlGroup.add(railGroup);
   }
   parentGroup.add(sprawlGroup);
 
