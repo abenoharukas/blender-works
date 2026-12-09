@@ -63,8 +63,10 @@ from cycles_realism import (
     enhance_cycles_materials,
     set_world_blue_cinematic,
     set_world_night_cinematic,
+    set_world_web_atmosphere,
     setup_compositor,
 )
+from web_atmosphere import evaluate_atmosphere, lerp, resolve_hour, smoothstep
 ROOT = os.path.dirname(os.path.dirname(HERE))
 OUT = os.path.join(HERE, "out")
 ASSETS = "/Users/raku/repos/others/threert-assets"
@@ -173,9 +175,10 @@ def _parse_vec3(raw):
 def argv():
     args = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else sys.argv[1:]
     opts = {
-        "sky": "day", "view": "street", "model": DEFAULT_MODEL, "samples": None, "width": 1920,
+        "sky": "day", "hour": None, "weather": "clear", "intensity": 0.75,
+        "view": "street", "model": DEFAULT_MODEL, "samples": None, "width": 1920,
         "height": 1080, "tag": None, "pos": None, "target": None, "dir": None, "fov": None,
-        "cinematic": True, "wetness": 0.65, "focus_dist": 32.0, "fstop": 5.6,
+        "cinematic": True, "wetness": None, "focus_dist": 32.0, "fstop": 5.6,
         "mist": 0.36, "bloom": 0.15, "frames": 1, "fps": 24, "glide_dist": 14.0,
         "truck_dist": 0.0, "place": None,
     }
@@ -183,6 +186,12 @@ def argv():
     while i < len(args):
         if args[i] == "--sky":
             opts["sky"] = args[i + 1]; i += 2
+        elif args[i] == "--hour":
+            opts["hour"] = float(args[i + 1]); i += 2
+        elif args[i] == "--weather":
+            opts["weather"] = args[i + 1]; i += 2
+        elif args[i] == "--intensity":
+            opts["intensity"] = float(args[i + 1]); i += 2
         elif args[i] == "--view":
             opts["view"] = args[i + 1]; i += 2
         elif args[i] == "--model":
@@ -371,8 +380,7 @@ STACK_OCCUPANCY = {
 }
 
 
-def _stack_circuit_factor(mat_name, sky):
-    occ = STACK_OCCUPANCY.get(sky, STACK_OCCUPANCY["blue"])
+def _stack_circuit_factor(mat_name, occ):
     for prefix, key, a, b, c, d in (
         ("Stack_Light_Daylight_G", "office", 19, 7, 13, 3),
         ("Stack_Light_Warm_G", "apartment", 23, 11, 17, 5),
@@ -393,8 +401,7 @@ def _stack_circuit_factor(mat_name, sky):
     return 1.0
 
 
-def _house_circuit_factor(mat_name, sky):
-    occ = STACK_OCCUPANCY.get(sky, STACK_OCCUPANCY["blue"])
+def _house_circuit_factor(mat_name, occ):
     for prefix, a, b, c, d in (
         ("CeilingLight_Daylight_G", 19, 7, 13, 3),
         ("CeilingLight_Warm_G", 23, 11, 17, 5),
@@ -440,23 +447,26 @@ def _set_stack_gi_emission(mat_name, bsdf_node, direct_strength, gi_strength):
     nt.links.new(mix_str.outputs[0], em_in)
 
 
-def apply_emission(emissions, street_scale, tower_scale, sky="blue", tower_materials=None):
+def apply_emission(emissions, street_scale, tower_scale, atmo=None, sky="blue", tower_materials=None):
     tower_materials = tower_materials or set()
+    occ = atmo["occupancy"] if atmo is not None else STACK_OCCUPANCY.get(sky, STACK_OCCUPANCY["blue"])
+    blue_w = atmo["blue_hour_factor"] if atmo is not None else (1.0 if sky == "blue" else 0.0)
+    any_tower_on = max(occ["office"], occ["apartment"], occ["mall"], occ["garden"]) > 0.01
     for node, base, mat_name in emissions:
         if mat_name.startswith("Stack_"):
             if base > 20.0:
                 node.inputs["Emission Strength"].default_value = base * tower_scale
-            elif sky == "day":
+            elif not any_tower_on:
                 node.inputs["Emission Strength"].default_value = 0.0
             elif "Ceiling_Slab" in mat_name:
                 # Let Cycles real indirect lighting illuminate only lit suites;
                 # unlit suites and open refuge ceilings stay naturally shaded.
                 node.inputs["Emission Strength"].default_value = 0.0
             elif "Mall_Glow" in mat_name:
-                factor = _stack_circuit_factor(mat_name, sky)
-                node.inputs["Emission Strength"].default_value = base * (1.35 if sky == "blue" else 1.45) * factor
+                factor = _stack_circuit_factor(mat_name, occ)
+                node.inputs["Emission Strength"].default_value = base * lerp(1.45, 1.35, blue_w) * factor
             elif mat_name.startswith(("Stack_Light_Warm_G", "Stack_Light_Daylight_G")):
-                factor = _stack_circuit_factor(mat_name, sky)
+                factor = _stack_circuit_factor(mat_name, occ)
                 _set_stack_gi_emission(
                     mat_name,
                     node,
@@ -464,13 +474,13 @@ def apply_emission(emissions, street_scale, tower_scale, sky="blue", tower_mater
                     gi_strength=base * 18.0 * factor,
                 )
             else:
-                factor = _stack_circuit_factor(mat_name, sky)
+                factor = _stack_circuit_factor(mat_name, occ)
                 node.inputs["Emission Strength"].default_value = base * 3.0 * factor
         elif mat_name in tower_materials:
-            if sky == "day":
+            if not any_tower_on:
                 node.inputs["Emission Strength"].default_value = 0.0
             elif mat_name.startswith(("CeilingLight_Daylight_G", "CeilingLight_Warm_G")):
-                factor = _house_circuit_factor(mat_name, sky)
+                factor = _house_circuit_factor(mat_name, occ)
                 # Separate direct fixture radiance from indirect room GI (as in Stack),
                 # with higher GI to compensate for Highrise House's 0.43 Concrete albedo.
                 _set_stack_gi_emission(
@@ -480,7 +490,7 @@ def apply_emission(emissions, street_scale, tower_scale, sky="blue", tower_mater
                     gi_strength=base * 24.0 * factor,
                 )
             elif mat_name.startswith("PodiumCeilingLight_"):
-                factor = _house_circuit_factor(mat_name, sky)
+                factor = _house_circuit_factor(mat_name, occ)
                 # Keep tiny 14-18 cm starfield globes crisp without blowing out into bloom blobs;
                 # broad mall/pilotis/arcade fill is provided by add_house_podium_lights().
                 _set_stack_gi_emission(
@@ -490,9 +500,9 @@ def apply_emission(emissions, street_scale, tower_scale, sky="blue", tower_mater
                     gi_strength=base * 14.0 * factor,
                 )
             elif base <= 5.0:
-                factor = _house_circuit_factor(mat_name, sky)
+                factor = _house_circuit_factor(mat_name, occ)
                 podium_boost = 2.0 if "Podium" in mat_name else 1.0
-                non_stack_scale = 7.2 if sky == "blue" else 6.0
+                non_stack_scale = lerp(6.0, 7.2, blue_w)
                 node.inputs["Emission Strength"].default_value = base * non_stack_scale * podium_boost * factor
             else:
                 node.inputs["Emission Strength"].default_value = base
@@ -691,7 +701,7 @@ def add_street_lights(data, watt, cam_pos=None):
                 bpy.context.collection.objects.link(obj)
 
 
-def add_house_podium_lights(sky):
+def add_house_podium_lights(mall_factor=1.0, blue_factor=0.0):
     """Restore physical Cycles area-light fill for every Highrise House podium,
     pilotis undercroft, and triumphal arch arcade (GLB exports omit Blender area lights).
 
@@ -699,7 +709,7 @@ def add_house_podium_lights(sky):
     spill onto the sky-garden roof deck and outer stone pier faces, and disable
     camera/glossy/transmission visibility so only the starfield globes read directly.
     """
-    if sky == "day":
+    if mall_factor <= 0.02:
         return
     house_roots = [
         o for o in bpy.data.objects
@@ -711,7 +721,7 @@ def add_house_podium_lights(sky):
     from mathutils import Matrix
 
     bpy.context.view_layer.update()
-    sky_mult = 1.12 if sky == "blue" else 1.0
+    sky_mult = lerp(1.0, 1.12, blue_factor) * mall_factor
     count = 0
 
     def spawn_area(parent_obj, name, local_mat, size_x, size_y, energy, color, spread_deg=155.0):
@@ -908,8 +918,13 @@ def main():
         if obj.type in {"LIGHT", "CAMERA"} and obj.name != "camera":
             bpy.data.objects.remove(obj, do_unlink=True)
 
+    # Evaluate the canonical Web atmosphere (24h time-of-day + weather from `streets/atmosphere_spec.json`)
+    hour = resolve_hour(opts["sky"], opts["hour"])
+    atmo = evaluate_atmosphere(hour, weather=opts["weather"], intensity=opts["intensity"])
+    interior_sky = "day" if atmo["glow_factor"] < 0.15 else ("blue" if atmo["blue_hour_factor"] > 0.3 else "night")
+
     # Upgrade 1F hollow storefronts to true 3D furnished rooms & upper/residential windows to GPU Interior Mapping
-    upgrade_cycles_interiors(opts["sky"])
+    upgrade_cycles_interiors(interior_sky)
     tower_materials = tower_material_names(model_id)
     if model_id == "stack":
         upgrade_stack_glass_for_cycles()
@@ -940,48 +955,42 @@ def main():
     cam_obj = add_camera(base_view)
     emissions = emission_materials()
 
-    if opts["sky"] == "day":
-        set_world_day(0.10)
-        add_sun((0.48, 0.42, -0.77), 6.5, (1.0, 0.92, 0.80))
-        apply_emission(emissions, 0.0, 0.0, sky="day", tower_materials=tower_materials)
-        scene.view_settings.exposure = -1.0
-        samples = opts["samples"] or 48
-    elif opts["sky"] == "blue":
-        if opts["cinematic"]:
-            set_world_blue_cinematic()
-        else:
-            set_world_blue()
-        add_sun((-0.75, 0.30, -0.35), 0.35, (0.58, 0.74, 1.0), angle_deg=8.0)
-        # Clean exposure = 0.0 baseline: deeper blue-hour contrast & warm pools under each streetlamp
-        add_street_lights(data, watt=260.0, cam_pos=cam_obj.location)
-        add_house_podium_lights("blue")
-        tower_scale = 0.0018 if model_id == "stack" else 7.2
-        apply_emission(emissions, 0.0062, tower_scale, sky="blue", tower_materials=tower_materials)
-        scene.view_settings.exposure = 0.25 if opts["cinematic"] else 0.0
-        samples = opts["samples"] or 128
-    else:
-        if opts["cinematic"]:
-            set_world_night_cinematic()
-        else:
-            set_world_night()
-        add_sun((-0.30, 0.42, -0.85), 0.28, (0.58, 0.72, 1.0), angle_deg=4.5)
-        add_street_lights(data, watt=185.0, cam_pos=cam_obj.location)
-        add_house_podium_lights("night")
-        tower_scale = 0.0016 if model_id == "stack" else 6.0
-        apply_emission(emissions, 0.0045, tower_scale, sky="night", tower_materials=tower_materials)
-        scene.view_settings.exposure = 0.25 if opts["cinematic"] else 0.0
-        samples = opts["samples"] or 96
+    # Unified Web-matched exposure, sky dome, directional sun/moon, streetlamps, and emissives
+    base_exposure = lerp(0.25 if opts["cinematic"] else 0.0, -1.0, smoothstep(atmo["sun_up_factor"], 0.15, 0.95))
+    if atmo["weather"] in ("rain", "fog"):
+        base_exposure += 0.15 * atmo["intensity"]
+    scene.view_settings.exposure = base_exposure
+
+    set_world_web_atmosphere(atmo, scene_exposure=base_exposure)
+    kd = atmo["key_dir_blender"]
+    sun_energy = max(0.12, atmo["key_web_intensity"] * (1.22 if atmo["sun_elev_deg"] > -1.5 else 0.52))
+    add_sun((-kd[0], -kd[1], -kd[2]), sun_energy, atmo["key_color"], angle_deg=atmo["key_angle_deg"])
+
+    glow = atmo["glow_factor"]
+    if glow > 0.04:
+        lamp_watt = lerp(185.0, 260.0, atmo["blue_hour_factor"]) * glow
+        add_street_lights(data, watt=lamp_watt, cam_pos=cam_obj.location)
+
+    add_house_podium_lights(mall_factor=atmo["occupancy"]["mall"], blue_factor=atmo["blue_hour_factor"])
+    street_scale = lerp(0.0045, 0.0062, atmo["blue_hour_factor"]) * glow
+    tower_scale = (lerp(0.0016, 0.0018, atmo["blue_hour_factor"]) if model_id == "stack" else lerp(6.0, 7.2, atmo["blue_hour_factor"])) * max(glow, atmo["occupancy"]["office"])
+    apply_emission(emissions, street_scale, tower_scale, atmo=atmo, sky=opts["sky"], tower_materials=tower_materials)
+
+    default_samples = 48 if atmo["sun_up_factor"] > 0.7 and glow < 0.1 else (128 if atmo["blue_hour_factor"] > 0.3 else 96)
+    samples = opts["samples"] or default_samples
 
     configure_render(samples, opts["width"], opts["height"])
     if opts["cinematic"]:
-        enhance_cycles_materials(wetness=opts["wetness"], skip_materials=tower_materials)
+        eff_wetness = opts["wetness"] if opts["wetness"] is not None else atmo["wetness"]
+        enhance_cycles_materials(wetness=eff_wetness, skip_materials=tower_materials, snow_cover=atmo["snow_cover"])
         configure_camera_optics(cam_obj, focus_dist=opts["focus_dist"], fstop=opts["fstop"])
-        setup_compositor(scene, sky=opts["sky"], mist_strength=opts["mist"], bloom_strength=opts["bloom"])
+        setup_compositor(scene, sky=opts["sky"], mist_strength=opts["mist"], bloom_strength=opts["bloom"], atmo=atmo)
     else:
         scene.view_settings.view_transform = "Khronos PBR Neutral"
         scene.view_settings.look = "None"
 
-    tag = opts["tag"] or f"clear-{opts['sky']}"
+    sky_label = f"h{int(hour):02d}{int(round((hour % 1) * 60)):02d}" if opts["hour"] is not None else opts["sky"]
+    tag = opts["tag"] or f"{atmo['weather']}-{sky_label}"
     if opts["tag"] is None and model_id != DEFAULT_MODEL:
         tag += f"-{model_id}"
 

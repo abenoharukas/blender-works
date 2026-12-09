@@ -32,208 +32,16 @@ import {
   vec4,
 } from 'three/tsl';
 import { terrainHeightAt, terrainPitchZAt } from './models.js';
+import ATMO_SPEC from '../atmosphere_spec.json';
 
-export const WEATHER_MODES = [
-  { id: 'clear', label: 'Clear', zh: '晴朗' },
-  { id: 'cloudy', label: 'Cloudy', zh: '多云' },
-  { id: 'rain', label: 'Rain', zh: '下雨' },
-  { id: 'snow', label: 'Snow', zh: '下雪' },
-  { id: 'fog', label: 'Fog', zh: '大雾' },
-];
+export const WEATHER_MODES = ATMO_SPEC.weatherModes;
 
 // Five curated atmospheric presets: Morning Glow (朝霞), Angled Day (白天),
 // Golden Sunset (傍晚), Deep Blue Hour (蓝调), and Luminous Night (夜晚).
-export const TIME_PRESETS = [
-  { id: 'dawn', label: 'Dawn', zh: '朝霞', hour: 6.15 },
-  { id: 'day', label: 'Day', zh: '白天', hour: 13.5 },
-  { id: 'dusk', label: 'Sunset', zh: '傍晚', hour: 17.5 },
-  { id: 'blue', label: 'Blue Hr', zh: '蓝调', hour: 18.75 },
-  { id: 'night', label: 'Night', zh: '夜晚', hour: 22.5 },
-];
+export const TIME_PRESETS = ATMO_SPEC.timePresets;
 
-// Keyframes across a 24-hour cycle (hours 0..24)
-const TIME_KEYFRAMES = [
-  {
-    hour: 0.0, // Deep urban night (low ambient so streetlamps, shops & tower lights pop)
-    zenith: '#070e1c',
-    midSky: '#101b30',
-    horizon: '#1e2c45',
-    glowColor: '#2c3e5e',
-    sunColor: '#a6bad9',
-    hemiSky: '#2d3f60',
-    hemiGround: '#10131a',
-    hemiIntensity: 0.28,
-    fogColor: '#131d2e',
-    exposure: 0.88,
-    envIntensity: 0.18,
-    tyndall: 0.04,
-  },
-  {
-    hour: 4.75,
-    zenith: '#0e1933',
-    midSky: '#202e4d',
-    horizon: '#474a66',
-    glowColor: '#bf7974',
-    sunColor: '#f2a982',
-    hemiSky: '#3d4f70',
-    hemiGround: '#181a22',
-    hemiIntensity: 0.34,
-    fogColor: '#273045',
-    exposure: 0.86,
-    envIntensity: 0.24,
-    tyndall: 0.18,
-  },
-  {
-    hour: 6.15, // Natural Dawn (朝霞 — crisp clear morning blue + glowing salmon-gold horizon)
-    zenith: '#224b88',
-    midSky: '#5280ba',
-    horizon: '#dbe0e6',
-    glowColor: '#ff8447',
-    sunColor: '#ffba6e',
-    hemiSky: '#88b0e0',
-    hemiGround: '#4a3628',
-    hemiIntensity: 0.44,
-    fogColor: '#bec8d6',
-    exposure: 0.78,
-    envIntensity: 0.50,
-    tyndall: 0.95,
-  },
-  {
-    hour: 8.25, // Crisp clear morning daylight (high key-to-fill contrast)
-    zenith: '#2462ad',
-    midSky: '#5d9ed8',
-    horizon: '#cce4f4',
-    glowColor: '#ffedd0',
-    sunColor: '#ffeec9',
-    hemiSky: '#84b8ed',
-    hemiGround: '#322f2b',
-    hemiIntensity: 0.38,
-    fogColor: '#bed8eb',
-    exposure: 0.74,
-    envIntensity: 0.45,
-    tyndall: 0.56,
-  },
-  {
-    hour: 11.5,
-    zenith: '#205ca6',
-    midSky: '#5698d4',
-    horizon: '#cbe3f4',
-    glowColor: '#fff4de',
-    sunColor: '#fff5e0',
-    hemiSky: '#7fb5ec',
-    hemiGround: '#2f2d2a',
-    hemiIntensity: 0.36,
-    fogColor: '#bdd7ea',
-    exposure: 0.73,
-    envIntensity: 0.44,
-    tyndall: 0.44,
-  },
-  {
-    hour: 13.5, // Clear Photographic Daylight (白天 — translucent cyan-azure sky + crisp deep shadows)
-    zenith: '#215ea8',
-    midSky: '#589ad6',
-    horizon: '#cde5f5',
-    glowColor: '#fff2d8',
-    sunColor: '#fff4e0',
-    hemiSky: '#80b6ed',
-    hemiGround: '#2f2d2a',
-    hemiIntensity: 0.36,
-    fogColor: '#bfd9ec',
-    exposure: 0.73,
-    envIntensity: 0.44,
-    tyndall: 0.48,
-  },
-  {
-    hour: 16.0, // Crisp Warm Afternoon (午后斜阳 — warm honey sunlight + cool deep shadows)
-    zenith: '#24589e',
-    midSky: '#5d93cc',
-    horizon: '#e4d8ca',
-    glowColor: '#ffd08f',
-    sunColor: '#ffd79a',
-    hemiSky: '#86b2e3',
-    hemiGround: '#3a3026',
-    hemiIntensity: 0.38,
-    fogColor: '#c9d4e0',
-    exposure: 0.75,
-    envIntensity: 0.46,
-    tyndall: 0.72,
-  },
-  {
-    hour: 16.85, // Golden Hour Afternoon (金色午后 — rich raking amber-gold sun across facades)
-    zenith: '#214e91',
-    midSky: '#5280bd',
-    horizon: '#ecc8a8',
-    glowColor: '#ff9645',
-    sunColor: '#ffb560',
-    hemiSky: '#7ea4db',
-    hemiGround: '#634125',
-    hemiIntensity: 0.42,
-    fogColor: '#cbbeb8',
-    exposure: 0.80,
-    envIntensity: 0.50,
-    tyndall: 0.96,
-  },
-  {
-    hour: 17.5, // Photographic Coastal Sunset (傍晚 — dusk steel-blue aloft + fiery coral-gold horizon & golden city light)
-    zenith: '#1e4480',
-    midSky: '#446fa8',
-    horizon: '#ebb99b',
-    glowColor: '#ff5d2e',
-    sunColor: '#ffa140',
-    hemiSky: '#7d9fd1',
-    hemiGround: '#874f24',
-    hemiIntensity: 0.48,
-    fogColor: '#bda9a6',
-    exposure: 0.85,
-    envIntensity: 0.54,
-    tyndall: 1.08,
-  },
-  {
-    hour: 18.75, // Natural Civil-Twilight Blue Hour (蓝调 — deep calm indigo-slate + glowing coral-amber horizon)
-    zenith: '#0d1b38',
-    midSky: '#1e3561',
-    horizon: '#455c82',
-    glowColor: '#e8683c',
-    sunColor: '#f59a69',
-    hemiSky: '#476294',
-    hemiGround: '#1a1d28',
-    hemiIntensity: 0.42,
-    fogColor: '#263657',
-    exposure: 0.86,
-    envIntensity: 0.30,
-    tyndall: 0.20,
-  },
-  {
-    hour: 20.1, // Deep urban nightfall
-    zenith: '#070e1c',
-    midSky: '#101b30',
-    horizon: '#1e2c45',
-    glowColor: '#2c3e5e',
-    sunColor: '#a6bad9',
-    hemiSky: '#2d3f60',
-    hemiGround: '#10131a',
-    hemiIntensity: 0.28,
-    fogColor: '#131d2e',
-    exposure: 0.88,
-    envIntensity: 0.18,
-    tyndall: 0.05,
-  },
-  {
-    hour: 24.0,
-    zenith: '#070e1c',
-    midSky: '#101b30',
-    horizon: '#1e2c45',
-    glowColor: '#2c3e5e',
-    sunColor: '#a6bad9',
-    hemiSky: '#2d3f60',
-    hemiGround: '#10131a',
-    hemiIntensity: 0.28,
-    fogColor: '#131d2e',
-    exposure: 0.88,
-    envIntensity: 0.18,
-    tyndall: 0.04,
-  },
-];
+// Keyframes across a 24-hour cycle (hours 0..24), shared with Cycles & ThreeRT via `streets/atmosphere_spec.json`.
+const TIME_KEYFRAMES = ATMO_SPEC.timeKeyframes;
 
 const _cA = new THREE.Color();
 const _cB = new THREE.Color();
@@ -289,21 +97,10 @@ export function phaseLabel(hour) {
 }
 
 // Realistic 24-hour grouped skyscraper lighting schedule for The Stack's 64 circuits.
-const STACK_OFFICE_CURVE = [
-  [0.0, 0.16], [4.5, 0.12], [6.0, 0.0], [16.75, 0.0], [17.75, 0.48],
-  [18.75, 0.63], [20.5, 0.48], [22.5, 0.36], [23.5, 0.20], [24.0, 0.16],
-];
-const STACK_APARTMENT_CURVE = [
-  [0.0, 0.20], [2.0, 0.12], [5.25, 0.15], [6.25, 0.0], [17.0, 0.0],
-  [18.0, 0.35], [18.75, 0.50], [21.0, 0.56], [22.5, 0.44], [23.5, 0.28], [24.0, 0.20],
-];
-const STACK_MALL_CURVE = [
-  [0.0, 0.20], [5.25, 0.15], [6.25, 0.0], [16.75, 0.0], [18.0, 0.85],
-  [18.75, 1.0], [22.0, 1.0], [22.5, 0.85], [23.5, 0.25], [24.0, 0.20],
-];
-const STACK_GARDEN_CURVE = [
-  [0.0, 1.0], [5.25, 1.0], [6.0, 0.0], [17.0, 0.0], [18.0, 1.0], [24.0, 1.0],
-];
+const STACK_OFFICE_CURVE = ATMO_SPEC.occupancyCurves.office;
+const STACK_APARTMENT_CURVE = ATMO_SPEC.occupancyCurves.apartment;
+const STACK_MALL_CURVE = ATMO_SPEC.occupancyCurves.mall;
+const STACK_GARDEN_CURVE = ATMO_SPEC.occupancyCurves.garden;
 
 function sampleStackCurve(curve, hour) {
   const h = ((hour % 24) + 24) % 24;

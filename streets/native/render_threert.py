@@ -20,10 +20,14 @@ import sys
 import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+from web_atmosphere import TIME_PRESETS, WEATHER_MODES, evaluate_atmosphere, resolve_hour
 ROOT = os.path.dirname(os.path.dirname(HERE))
 OUT = os.path.join(HERE, "out")
 STREET_GLB = os.path.join(OUT, "playground_street_rt.glb")
 TOWER_GLB = os.path.join(ROOT, "model_viewer", "assets", "the_stack.optimized.glb")
+HOUSE_GLB = os.path.join(ROOT, "model_viewer", "assets", "highrise_house.optimized.glb")
 BUNDLE_JS = os.path.join(OUT, "playground-street.js")
 THREERT_ROOT = os.environ.get("THREERT_ROOT", "/Users/raku/repos/others/ThreeRT")
 THREERT_BIN = os.path.join(THREERT_ROOT, "renderer", "target", "release", "threert-render")
@@ -38,11 +42,7 @@ VIEWS = {
     "ikkodate": {"pos": (38.0, 26.6, 380.0), "target": (108.0, 24.8, 372.0)},
 }
 
-SKY_HOURS = {
-    "day": 12.5,
-    "blue": 18.75,
-    "night": 22.5,
-}
+SKY_HOURS = dict(TIME_PRESETS)
 
 # Physical ThreeRT luminance (nits) for the unified Stack GLB emissive materials
 # (diffused LED ceiling panels & mall atrium seen through coated curtain-wall glass).
@@ -78,8 +78,7 @@ def _stack_circuit_group(name, prefix):
     return int(tail) if tail.isdigit() else None
 
 
-def _stack_emissive_nits(name, sky):
-    occ = STACK_OCCUPANCY.get(sky, STACK_OCCUPANCY["blue"])
+def _stack_emissive_nits(name, occ):
     g_day = _stack_circuit_group(name, "Stack_Light_Daylight_G")
     if g_day is not None:
         rank = ((g_day * 19 + 7) % 32) / 32.0
@@ -101,8 +100,30 @@ def _stack_emissive_nits(name, sky):
     return None
 
 
-def patch_stack_emissives_to_nits(glb_path, sky):
-    """Apply physical ThreeRT nit strengths and grouped occupancy to the decoded GLB."""
+HOUSE_EMISSIVE_NITS = {
+    "CeilingLight_Warm_Web": 2400.0,
+    "CeilingLight_Daylight_Web": 2000.0,
+    "PodiumCeilingLight_Web": 450.0,
+}
+
+
+def _house_emissive_nits(name, occ):
+    for prefix, a, b, c, d, base in (
+        ("CeilingLight_Daylight_G", 19, 7, 13, 3, HOUSE_EMISSIVE_NITS["CeilingLight_Daylight_Web"]),
+        ("CeilingLight_Warm_G", 23, 11, 17, 5, HOUSE_EMISSIVE_NITS["CeilingLight_Warm_Web"]),
+    ):
+        g = _stack_circuit_group(name, prefix)
+        if g is not None:
+            rank = ((g * a + b) % 32) / 32.0
+            bright = 0.70 + 0.60 * (((g * c + d) % 32) / 31.0)
+            return base * bright if rank < occ["apartment"] else 0.0
+    if name.startswith("PodiumCeilingLight_"):
+        return HOUSE_EMISSIVE_NITS["PodiumCeilingLight_Web"] * occ["mall"]
+    return None
+
+
+def patch_emissives_to_nits(glb_path, occ, nits_resolver=_stack_emissive_nits):
+    """Apply physical ThreeRT nit strengths and grouped occupancy to a decoded GLB."""
     with open(glb_path, "rb") as fh:
         data = fh.read()
     j_len = struct.unpack_from("<I", data, 12)[0]
@@ -111,7 +132,7 @@ def patch_stack_emissives_to_nits(glb_path, sky):
 
     for mat in gltf.get("materials", []):
         name = mat.get("name", "")
-        nits = _stack_emissive_nits(name, sky)
+        nits = nits_resolver(name, occ)
         if nits is not None:
             exts = dict(mat.get("extensions") or {})
             exts["KHR_materials_emissive_strength"] = {"emissiveStrength": nits}
@@ -144,8 +165,10 @@ def _parse_vec3(raw):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--sky", choices=("day", "blue", "night"), default="blue")
-    parser.add_argument("--weather", choices=("clear", "cloudy", "rain", "fog"), default="clear")
+    parser.add_argument("--sky", choices=tuple(TIME_PRESETS.keys()), default="blue")
+    parser.add_argument("--hour", type=float, default=None)
+    parser.add_argument("--weather", choices=WEATHER_MODES, default="clear")
+    parser.add_argument("--intensity", type=float, default=0.75)
     parser.add_argument("--view", choices=tuple(VIEWS.keys()), default="street")
     parser.add_argument("--samples", "--spp", dest="samples", type=int, default=128)
     parser.add_argument("--width", type=int, default=1920)
@@ -176,7 +199,10 @@ def main():
     fov = round(args.fov, 4) if args.fov is not None else round(vfov_50mm_deg(args.width, args.height), 4)
     view_label = "custom" if (has_custom_cam and args.view == "street") else args.view
 
-    tag = args.tag or f"{args.weather}-{args.sky}"
+    hour = resolve_hour(args.sky, args.hour)
+    atmo = evaluate_atmosphere(hour, weather=args.weather, intensity=args.intensity)
+    sky_label = f"h{int(hour):02d}{int(round((hour % 1) * 60)):02d}" if args.hour is not None else args.sky
+    tag = args.tag or f"{args.weather}-{sky_label}"
     out_png = os.path.join(OUT, f"threert-{tag}-{view_label}.png")
     out_json = os.path.join(OUT, f"threert-{tag}-{view_label}.json")
     camera = {
@@ -185,7 +211,7 @@ def main():
         "fov": fov,
     }
     state = {
-        "hour": SKY_HOURS[args.sky],
+        "hour": hour,
         "hourSeq": 1,
         "playing": False,
         "speed": 1,
@@ -204,7 +230,15 @@ def main():
             cwd=ROOT,
             check=True,
         )
-        patch_stack_emissives_to_nits(staged_tower, args.sky)
+        patch_emissives_to_nits(staged_tower, atmo["occupancy"], _stack_emissive_nits)
+
+        staged_house = os.path.join(assets_dir, "highrise_house_final.glb")
+        subprocess.run(
+            [GLTF_TRANSFORM, "dequantize", HOUSE_GLB, staged_house],
+            cwd=ROOT,
+            check=True,
+        )
+        patch_emissives_to_nits(staged_house, atmo["occupancy"], _house_emissive_nits)
 
         state_path = os.path.join(tmpdir, "state.json")
         with open(state_path, "w", encoding="utf-8") as fh:

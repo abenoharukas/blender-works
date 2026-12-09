@@ -234,10 +234,32 @@ def _enhance_architecture(mat, bsdf, is_metal=False):
         nt.links.new(bump.outputs["Normal"], norm_sock)
 
 
-def enhance_cycles_materials(wetness=0.55, skip_materials=None):
+def _apply_snow_dusting(mat, bsdf, snow_cover, strength=0.62):
+    """Blend a crisp snow dusting onto roofs, roads, and foliage matching Web `atmosphere.js`."""
+    if snow_cover <= 0.01:
+        return
+    nt = mat.node_tree
+    if any(n.label == "CyclesRealism_Snow" for n in nt.nodes):
+        return
+    bc_sock = bsdf.inputs["Base Color"]
+    mix = nt.nodes.new("ShaderNodeMix")
+    mix.label = "CyclesRealism_Snow"
+    mix.data_type = "RGBA"
+    mix.blend_type = "MIX"
+    mix.inputs[0].default_value = min(0.85, snow_cover * strength)
+    if bc_sock.is_linked:
+        nt.links.new(bc_sock.links[0].from_socket, mix.inputs[6])
+    else:
+        mix.inputs[6].default_value = tuple(bc_sock.default_value)
+    mix.inputs[7].default_value = (0.79, 0.85, 0.91, 1.0)
+    nt.links.new(mix.outputs[2], bc_sock)
+
+
+def enhance_cycles_materials(wetness=0.55, skip_materials=None, snow_cover=0.0):
     """Upgrade imported glTF street materials for photorealistic Cycles rendering."""
     skip_materials = set(skip_materials or ())
     counts = {"road": 0, "arch": 0, "car": 0, "foliage": 0}
+    snow_roof_prefixes = ("kawara_", "galva_", "roof_galva_", "slate_roof", "roof_concrete")
     for mat in bpy.data.materials:
         name = mat.name
         if not name or name.startswith(SKIP_WEATHERING_PREFIXES):
@@ -249,8 +271,11 @@ def enhance_cycles_materials(wetness=0.55, skip_materials=None):
             continue
 
         if name in ROAD_MATERIALS:
-            _enhance_wet_road(mat, bsdf, wetness)
-            counts["road"] += 1
+            if wetness > 0.02:
+                _enhance_wet_road(mat, bsdf, wetness)
+                counts["road"] += 1
+            if snow_cover > 0.01:
+                _apply_snow_dusting(mat, bsdf, snow_cover, strength=0.42)
         elif name.startswith("kei_car_"):
             bsdf.inputs["Metallic"].default_value = 0.30
             bsdf.inputs["Roughness"].default_value = 0.20
@@ -264,10 +289,14 @@ def enhance_cycles_materials(wetness=0.55, skip_materials=None):
                 bsdf.inputs["Subsurface Weight"].default_value = 0.16
             if "Subsurface Scale" in bsdf.inputs:
                 bsdf.inputs["Subsurface Scale"].default_value = 0.04
+            if snow_cover > 0.01:
+                _apply_snow_dusting(mat, bsdf, snow_cover, strength=0.62)
             counts["foliage"] += 1
         elif not name.startswith("Stack_") and name not in skip_materials:
             is_metal = name.startswith(METAL_PREFIXES)
             _enhance_architecture(mat, bsdf, is_metal=is_metal)
+            if snow_cover > 0.01 and name.startswith(snow_roof_prefixes):
+                _apply_snow_dusting(mat, bsdf, snow_cover, strength=0.62)
             counts["arch"] += 1
     print(f"[cycles_realism] enhanced materials: {counts}")
 
@@ -444,15 +473,322 @@ def configure_camera_optics(cam_obj, focus_dist=32.0, fstop=5.6):
     cam.dof.aperture_ratio = 1.0
 
 
-def setup_compositor(scene, sky="blue", mist_strength=0.34, bloom_strength=0.15):
-    """Configure Blender 5.0 compositor: aerial perspective Mist, Fog Glow bloom, subtle lens optics."""
+def set_world_web_atmosphere(atmo, scene_exposure=0.0):
+    """Build a Cycles World shader faithfully matching `streets/web/atmosphere.js`'s
+    24-hour sky dome (vertical zenith/mid/horizon gradient, three-stage sunset/blue-hour
+    afterglow, sun/moon halo, wind-streaked clouds & fire-clouds, and weather overcast)."""
+    world = bpy.data.worlds.new(f"WebAtmo_{atmo['weather']}_{atmo['hour']:.2f}")
+    bpy.context.scene.world = world
+    world.use_nodes = True
+    nt = world.node_tree
+    nt.nodes.clear()
+
+    def _rgba(rgb):
+        return (rgb[0], rgb[1], rgb[2], 1.0)
+
+    def _math(op, a=None, b=None, clamp=False):
+        n = nt.nodes.new("ShaderNodeMath")
+        n.operation = op
+        n.use_clamp = clamp
+        if a is not None:
+            if isinstance(a, (int, float)):
+                n.inputs[0].default_value = float(a)
+            else:
+                nt.links.new(a, n.inputs[0])
+        if b is not None:
+            if isinstance(b, (int, float)):
+                n.inputs[1].default_value = float(b)
+            else:
+                nt.links.new(b, n.inputs[1])
+        return n.outputs[0]
+
+    def _smooth(val, lo, hi):
+        n = nt.nodes.new("ShaderNodeMapRange")
+        n.interpolation_type = "SMOOTHSTEP"
+        n.clamp = True
+        n.inputs["From Min"].default_value = float(lo)
+        n.inputs["From Max"].default_value = float(hi)
+        n.inputs["To Min"].default_value = 0.0
+        n.inputs["To Max"].default_value = 1.0
+        nt.links.new(val, n.inputs["Value"])
+        return n.outputs["Result"]
+
+    def _mix_col(fac, col_a, col_b, blend="MIX"):
+        n = nt.nodes.new("ShaderNodeMix")
+        n.data_type = "RGBA"
+        n.blend_type = blend
+        n.clamp_factor = True
+        if isinstance(fac, (int, float)):
+            n.inputs[0].default_value = float(fac)
+        else:
+            nt.links.new(fac, n.inputs[0])
+        if isinstance(col_a, tuple):
+            n.inputs[6].default_value = _rgba(col_a)
+        else:
+            nt.links.new(col_a, n.inputs[6])
+        if isinstance(col_b, tuple):
+            n.inputs[7].default_value = _rgba(col_b)
+        else:
+            nt.links.new(col_b, n.inputs[7])
+        return n.outputs[2]
+
+    def _scale_col(col_rgb, scalar_sock):
+        n = nt.nodes.new("ShaderNodeVectorMath")
+        n.operation = "SCALE"
+        if isinstance(col_rgb, tuple):
+            n.inputs[0].default_value = col_rgb
+        else:
+            nt.links.new(col_rgb, n.inputs[0])
+        nt.links.new(scalar_sock, n.inputs["Scale"])
+        return n.outputs["Vector"]
+
+    def _add_col(col_a, col_b):
+        n = nt.nodes.new("ShaderNodeVectorMath")
+        n.operation = "ADD"
+        nt.links.new(col_a, n.inputs[0])
+        nt.links.new(col_b, n.inputs[1])
+        return n.outputs["Vector"]
+
+    out = nt.nodes.new("ShaderNodeOutputWorld")
+    tc = nt.nodes.new("ShaderNodeTexCoord")
+
+    # Normalized ray direction in Blender Z-up space (Z = up, X = east, Y = north = -z_gltf)
+    d_norm = nt.nodes.new("ShaderNodeVectorMath")
+    d_norm.operation = "NORMALIZE"
+    nt.links.new(tc.outputs["Generated"], d_norm.inputs[0])
+    dir_sock = d_norm.outputs["Vector"]
+
+    sep = nt.nodes.new("ShaderNodeSeparateXYZ")
+    nt.links.new(dir_sock, sep.inputs["Vector"])
+    dx_sock, dy_sock, dz_sock = sep.outputs["X"], sep.outputs["Y"], sep.outputs["Z"]
+
+    # 1. Exact Web vertical sky gradient (`pow(up, 0.44)`, horizon -> midSky -> zenith)
+    up_sock = _math("MAXIMUM", dz_sock, 0.0, clamp=True)
+    h_curve = _math("POWER", up_sock, 0.44)
+    low_mid = _mix_col(_smooth(h_curve, 0.0, 0.35), atmo["horizon"], atmo["mid_sky"])
+    sky_col = _mix_col(_smooth(h_curve, 0.28, 0.94), low_mid, atmo["zenith"])
+
+    # Horizontal azimuth alignment with Web's `skySunDir`
+    sx, sy, sz = atmo["sky_sun_dir_blender"]
+    sun_dot_node = nt.nodes.new("ShaderNodeVectorMath")
+    sun_dot_node.operation = "DOT_PRODUCT"
+    nt.links.new(dir_sock, sun_dot_node.inputs[0])
+    sun_dot_node.inputs[1].default_value = (sx, sy, sz)
+    sun_dot = _math("MAXIMUM", sun_dot_node.outputs["Value"], 0.0)
+
+    sun_xy_len = math.hypot(sx, sy) or 1.0
+    sun_xy = (sx / sun_xy_len, sy / sun_xy_len, 0.0)
+    dir_xy_comb = nt.nodes.new("ShaderNodeCombineXYZ")
+    nt.links.new(dx_sock, dir_xy_comb.inputs["X"])
+    nt.links.new(dy_sock, dir_xy_comb.inputs["Y"])
+    dir_xy_comb.inputs["Z"].default_value = 0.0
+    dir_xy_norm = nt.nodes.new("ShaderNodeVectorMath")
+    dir_xy_norm.operation = "NORMALIZE"
+    nt.links.new(dir_xy_comb.outputs["Vector"], dir_xy_norm.inputs[0])
+    azim_dot_node = nt.nodes.new("ShaderNodeVectorMath")
+    azim_dot_node.operation = "DOT_PRODUCT"
+    nt.links.new(dir_xy_norm.outputs["Vector"], azim_dot_node.inputs[0])
+    azim_dot_node.inputs[1].default_value = sun_xy
+    azim_raw = _math("MAXIMUM", azim_dot_node.outputs["Value"], 0.0)
+    azim_glow = _math("POWER", azim_raw, 1.35)
+
+    # 2. Exact Web three-stage sunset/dawn/blue-hour afterglow (晚霞 / 朝霞 / 蓝调西天余晖)
+    afterglow = atmo["afterglow_strength"]
+    if afterglow > 0.005:
+        rose_exp = _math("EXPONENT", _math("MULTIPLY", up_sock, -4.2))
+        rose_w = _math("MULTIPLY", rose_exp, _math("ADD", _math("MULTIPLY", azim_raw, 0.55), 0.45))
+        rose_fac = _math("MINIMUM", _math("MULTIPLY", rose_w, afterglow * 0.62), 0.65, clamp=True)
+        sky_col = _mix_col(rose_fac, sky_col, atmo["rose_color"])
+
+        hor_exp = _math("EXPONENT", _math("MULTIPLY", up_sock, -9.5))
+        hor_w = _math("MULTIPLY", hor_exp, _math("ADD", _math("MULTIPLY", azim_glow, 0.68), 0.32))
+        hor_fac = _math("MINIMUM", _math("MULTIPLY", hor_w, afterglow), 0.92, clamp=True)
+        sky_col = _mix_col(hor_fac, sky_col, atmo["glow_color"])
+
+        gold_exp = _math("EXPONENT", _math("MULTIPLY", up_sock, -15.0))
+        gold_w = _math("MULTIPLY", gold_exp, _math("POWER", azim_raw, 2.2))
+        gold_fac = _math("MINIMUM", _math("MULTIPLY", gold_w, afterglow * 0.75), 0.72, clamp=True)
+        sky_col = _mix_col(gold_fac, sky_col, atmo["fire_cloud_gold"])
+
+    # 3. Sun halo & subtle solar disc glow (matching Web's sunTerm)
+    sun_elev = max(0.0, min(1.0, sz * 4.5 + 0.38))
+    cloud_cover = atmo["cloud_cover"]
+    sun_clear = 1.0 - max(0.0, min(1.0, (cloud_cover - 0.72) / 0.26))
+    if sun_elev > 0.01:
+        disc_term = _math("MULTIPLY", _math("POWER", sun_dot, 900.0), 6.0 * sun_clear)
+        halo_a = _math("MULTIPLY", _math("POWER", sun_dot, 14.0), 0.42)
+        halo_b = _math("MULTIPLY", _math("POWER", sun_dot, 3.8), 0.12)
+        sun_term = _math("MULTIPLY", _math("ADD", disc_term, _math("ADD", halo_a, halo_b)), sun_elev)
+        sky_col = _add_col(sky_col, _scale_col(atmo["sun_color"], sun_term))
+
+    # 4. Subtle lunar halo at night
+    moon_vis = atmo["moon_visibility"]
+    if moon_vis > 0.01 and cloud_cover < 0.92:
+        mx, my, mz = atmo["moon_dir_blender"]
+        moon_dot_node = nt.nodes.new("ShaderNodeVectorMath")
+        moon_dot_node.operation = "DOT_PRODUCT"
+        nt.links.new(dir_sock, moon_dot_node.inputs[0])
+        moon_dot_node.inputs[1].default_value = (mx, my, mz)
+        moon_dot = _math("MAXIMUM", moon_dot_node.outputs["Value"], 0.0)
+        moon_clear = 1.0 - max(0.0, min(1.0, (cloud_cover - 0.55) / 0.41))
+        moon_term = _math(
+            "MULTIPLY",
+            _math("ADD", _math("MULTIPLY", _math("POWER", moon_dot, 4000.0), 1.05),
+                  _math("MULTIPLY", _math("POWER", moon_dot, 32.0), 0.05)),
+            moon_vis * moon_clear,
+        )
+        sky_col = _add_col(sky_col, _scale_col((0.82, 0.88, 0.98), moon_term))
+
+    # 5. Web-matched perspective wind-streaked clouds & fire-clouds (霞光云带)
+    if cloud_cover > 0.02:
+        denom = _math("ADD", up_sock, 0.18)
+        u_proj = _math("ADD", _math("MULTIPLY", _math("DIVIDE", dx_sock, denom), 0.46), 7.3)
+        v_proj = _math("ADD", _math("MULTIPLY", _math("DIVIDE", _math("MULTIPLY", dy_sock, -1.0), denom), 0.46), 2.1)
+
+        uv_streak = nt.nodes.new("ShaderNodeCombineXYZ")
+        nt.links.new(_math("MULTIPLY", u_proj, 0.55), uv_streak.inputs["X"])
+        nt.links.new(_math("MULTIPLY", v_proj, 2.45), uv_streak.inputs["Y"])
+        uv_streak.inputs["Z"].default_value = 0.0
+
+        n_streak = nt.nodes.new("ShaderNodeTexNoise")
+        n_streak.inputs["Scale"].default_value = 1.15
+        n_streak.inputs["Detail"].default_value = 6.0
+        n_streak.inputs["Roughness"].default_value = 0.54
+        nt.links.new(uv_streak.outputs["Vector"], n_streak.inputs["Vector"])
+
+        uv_wisp = nt.nodes.new("ShaderNodeCombineXYZ")
+        nt.links.new(_math("ADD", _math("MULTIPLY", u_proj, 1.4), 3.1), uv_wisp.inputs["X"])
+        nt.links.new(_math("ADD", _math("MULTIPLY", v_proj, 3.8), -1.7), uv_wisp.inputs["Y"])
+        uv_wisp.inputs["Z"].default_value = 0.0
+
+        n_wisp = nt.nodes.new("ShaderNodeTexNoise")
+        n_wisp.inputs["Scale"].default_value = 1.2
+        n_wisp.inputs["Detail"].default_value = 4.0
+        n_wisp.inputs["Roughness"].default_value = 0.55
+        nt.links.new(uv_wisp.outputs["Vector"], n_wisp.inputs["Vector"])
+
+        pattern = _math(
+            "ADD",
+            _math("MULTIPLY", n_streak.outputs["Fac"], 0.68),
+            _math("MULTIPLY", n_wisp.outputs["Fac"], 0.32),
+        )
+        thresh = 0.60 + (0.44 - 0.60) * cloud_cover
+        cov_raw = _smooth(pattern, thresh, thresh + 0.16)
+        coverage = _math("MULTIPLY", cov_raw, _smooth(up_sock, 0.012, 0.10))
+        density = _math("DIVIDE", _math("SUBTRACT", pattern, thresh), 0.22, clamp=True)
+
+        day_cloud = _mix_col(
+            0.0,
+            atmo["cloud_tint"],
+            atmo["cloud_tint"],
+        )
+        fire_str = atmo["fire_cloud_strength"]
+        if fire_str > 0.02:
+            fire_t = _math(
+                "ADD",
+                _math("MULTIPLY", _math("SUBTRACT", 1.0, _math("MULTIPLY", density, 0.65)), 0.75),
+                _math("MULTIPLY", _math("POWER", azim_raw, 1.8), 0.45),
+                clamp=True,
+            )
+            fire_ribbon = _mix_col(fire_t, atmo["fire_cloud_color"], atmo["fire_cloud_gold"])
+            lit_cloud = _mix_col(fire_str, day_cloud, fire_ribbon)
+        else:
+            lit_cloud = day_cloud
+
+        dark_cloud = tuple(
+            atmo["mid_sky"][k] * 0.58 * 0.42 + (0.022, 0.033, 0.064)[k] * 0.58
+            for k in range(3)
+        )
+        cloud_col = _mix_col(atmo["cloud_darkness"], lit_cloud, dark_cloud)
+        cloud_alpha = _math("MULTIPLY", coverage, 0.72 + (0.90 - 0.72) * cloud_cover)
+        sky_col = _mix_col(cloud_alpha, sky_col, cloud_col)
+
+        # Foreground silhouette clouds at golden sunset / dawn / blue hour
+        if fire_str > 0.05:
+            fg_den = _math("ADD", up_sock, 0.14)
+            fg_u = _math("ADD", _math("MULTIPLY", _math("DIVIDE", dx_sock, fg_den), 0.34), -4.2)
+            fg_v = _math("ADD", _math("MULTIPLY", _math("DIVIDE", _math("MULTIPLY", dy_sock, -1.0), fg_den), 0.34), 5.8)
+            fg_uv = nt.nodes.new("ShaderNodeCombineXYZ")
+            nt.links.new(_math("MULTIPLY", fg_u, 0.75), fg_uv.inputs["X"])
+            nt.links.new(_math("MULTIPLY", fg_v, 1.65), fg_uv.inputs["Y"])
+            fg_uv.inputs["Z"].default_value = 0.0
+            n_fg = nt.nodes.new("ShaderNodeTexNoise")
+            n_fg.inputs["Scale"].default_value = 1.1
+            n_fg.inputs["Detail"].default_value = 5.0
+            nt.links.new(fg_uv.outputs["Vector"], n_fg.inputs["Vector"])
+            fg_mask = _math(
+                "MULTIPLY",
+                _smooth(n_fg.outputs["Fac"], 0.57, 0.69),
+                _math("MULTIPLY", _smooth(up_sock, 0.015, 0.08), _math("SUBTRACT", 1.0, _smooth(up_sock, 0.32, 0.62))),
+            )
+            sky_col = _mix_col(_math("MULTIPLY", fg_mask, fire_str * 0.78), sky_col, atmo["cloud_shadow_color"])
+
+    # 6. Split Camera-ray display strength (compensating for scene exposure so sky colors match Web 1:1)
+    #    vs Indirect GI ambient strength (physically calibrated for Cycles lighting contrast).
+    cam_strength = (2.0 ** (-scene_exposure)) * 0.96
+    gi_strength = 0.45 + 1.05 * atmo["env_intensity"]
+    if atmo["deep_night_factor"] > 0.5:
+        cam_strength = 1.35
+        gi_strength = 1.15
+    elif atmo["blue_hour_factor"] > 0.3:
+        cam_strength = 1.18
+        gi_strength = 0.95
+
+    bg_cam = nt.nodes.new("ShaderNodeBackground")
+    bg_cam.inputs["Strength"].default_value = cam_strength
+    nt.links.new(sky_col, bg_cam.inputs["Color"])
+
+    bg_gi = nt.nodes.new("ShaderNodeBackground")
+    bg_gi.inputs["Strength"].default_value = gi_strength
+    nt.links.new(sky_col, bg_gi.inputs["Color"])
+
+    lp = nt.nodes.new("ShaderNodeLightPath")
+    mix_bg = nt.nodes.new("ShaderNodeMixShader")
+    nt.links.new(lp.outputs["Is Camera Ray"], mix_bg.inputs[0])
+    nt.links.new(bg_gi.outputs["Background"], mix_bg.inputs[1])
+    nt.links.new(bg_cam.outputs["Background"], mix_bg.inputs[2])
+    nt.links.new(mix_bg.outputs[0], out.inputs["Surface"])
+
+
+def setup_compositor(scene, sky="blue", mist_strength=0.34, bloom_strength=0.15, atmo=None):
+    """Configure Blender 5.0 compositor: aerial perspective Mist matching Web fog, Fog Glow bloom, lens optics."""
     view_layer = scene.view_layers[0]
     view_layer.use_pass_mist = True
 
+    if atmo is not None:
+        w = atmo["weather"]
+        inten = atmo["intensity"]
+        haze_color = (*atmo["fog_color"], 1.0)
+        if w == "fog":
+            mist_start = max(12.0, atmo["fog_near"])
+            mist_depth = max(160.0, atmo["fog_far"] * 0.85)
+            eff_mist = max(mist_strength, 0.65 + 0.25 * inten)
+        elif w in ("rain", "snow"):
+            mist_start = 24.0
+            mist_depth = max(280.0, atmo["fog_far"] * 0.45)
+            eff_mist = max(mist_strength, 0.42 + 0.20 * inten)
+        elif w == "cloudy":
+            mist_start = 28.0
+            mist_depth = 620.0
+            eff_mist = mist_strength
+        else:
+            mist_start = 32.0
+            mist_depth = 720.0
+            eff_mist = mist_strength * (0.72 if atmo["sun_up_factor"] > 0.5 else 0.90)
+    else:
+        mist_start = 24.0
+        mist_depth = 560.0
+        eff_mist = mist_strength
+        haze_color = {
+            "day": (0.48, 0.58, 0.76, 1.0),
+            "blue": (0.055, 0.085, 0.19, 1.0),
+            "night": (0.015, 0.024, 0.052, 1.0),
+        }.get(sky, (0.055, 0.085, 0.19, 1.0))
+
     if scene.world:
         scene.world.mist_settings.use_mist = True
-        scene.world.mist_settings.start = 24.0
-        scene.world.mist_settings.depth = 560.0
+        scene.world.mist_settings.start = mist_start
+        scene.world.mist_settings.depth = mist_depth
         scene.world.mist_settings.falloff = "QUADRATIC"
 
     ng = bpy.data.node_groups.new("CyclesRealismComp", "CompositorNodeTree")
@@ -463,16 +799,10 @@ def setup_compositor(scene, sky="blue", mist_strength=0.34, bloom_strength=0.15)
     out = ng.nodes.new("NodeGroupOutput")
 
     # 1. Atmospheric aerial perspective (Mist pass)
-    haze_color = {
-        "day": (0.48, 0.58, 0.76, 1.0),
-        "blue": (0.055, 0.085, 0.19, 1.0),
-        "night": (0.015, 0.024, 0.052, 1.0),
-    }.get(sky, (0.055, 0.085, 0.19, 1.0))
-
     mist_mul = ng.nodes.new("ShaderNodeMath")
     mist_mul.operation = "MULTIPLY"
     mist_mul.use_clamp = True
-    mist_mul.inputs[1].default_value = mist_strength
+    mist_mul.inputs[1].default_value = eff_mist
     ng.links.new(rl.outputs["Mist"], mist_mul.inputs[0])
 
     mist_mix = ng.nodes.new("ShaderNodeMix")

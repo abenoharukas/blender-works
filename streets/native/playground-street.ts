@@ -22,9 +22,10 @@ import {
 import { defineGame, host, hud, type FrameContext } from "@threert/gameplay";
 import { windowInterior } from "./rt-interior-mapping.ts";
 import tape from "./playground-scene.json";
+import atmoSpec from "../atmosphere_spec.json";
 
 type Tape = typeof tape;
-type WeatherId = "clear" | "cloudy" | "rain" | "fog";
+type WeatherId = "clear" | "cloudy" | "rain" | "snow" | "fog";
 type ViewId = "street" | "shotengai" | "ikkodate" | "overview";
 
 interface State {
@@ -37,20 +38,18 @@ interface State {
   viewSeq: number;
 }
 
-const TIME_PRESETS = [
-  { id: "dawn", label: "朝阳 06:00", hour: 6.0 },
-  { id: "morning", label: "上午 09:30", hour: 9.5 },
-  { id: "noon", label: "正午 12:30", hour: 12.5 },
-  { id: "dusk", label: "傍晚 17:45", hour: 17.75 },
-  { id: "blue", label: "蓝调 18:45", hour: 18.75 },
-  { id: "night", label: "黑夜 22:30", hour: 22.5 },
-] as const;
+const TIME_PRESETS = atmoSpec.timePresets.map((p) => ({
+  id: p.id,
+  label: `${p.zh} ${formatHour(p.hour)}`,
+  hour: p.hour,
+}));
 
 const WEATHERS: { id: WeatherId; label: string; cloud: number; rain: number; wetness: number; fogDensity: number; fogIntensity: number }[] = [
-  { id: "clear", label: "晴朗 Clear", cloud: 0.12, rain: 0.0, wetness: 0.0, fogDensity: 0.00002, fogIntensity: 4 },
-  { id: "cloudy", label: "多云 Cloudy", cloud: 0.78, rain: 0.0, wetness: 0.0, fogDensity: 0.00005, fogIntensity: 8 },
-  { id: "rain", label: "下雨 Rain", cloud: 0.52, rain: 0.85, wetness: 1.0, fogDensity: 0.00038, fogIntensity: 24 },
-  { id: "fog", label: "大雾 Fog", cloud: 0.58, rain: 0.0, wetness: 0.25, fogDensity: 0.0014, fogIntensity: 28 },
+  { id: "clear", label: "晴朗 Clear", cloud: 0.24, rain: 0.0, wetness: 0.0, fogDensity: 0.00002, fogIntensity: 4 },
+  { id: "cloudy", label: "多云 Cloudy", cloud: 0.60, rain: 0.0, wetness: 0.0, fogDensity: 0.00005, fogIntensity: 8 },
+  { id: "rain", label: "下雨 Rain", cloud: 0.94, rain: 0.85, wetness: 0.92, fogDensity: 0.00038, fogIntensity: 24 },
+  { id: "snow", label: "下雪 Snow", cloud: 0.90, rain: 0.0, wetness: 0.15, fogDensity: 0.00045, fogIntensity: 22 },
+  { id: "fog", label: "大雾 Fog", cloud: 0.70, rain: 0.0, wetness: 0.18, fogDensity: 0.0014, fogIntensity: 28 },
 ];
 
 const VIEWS: Record<ViewId, { label: string; pos: [number, number, number]; target: [number, number, number] }> = {
@@ -96,38 +95,69 @@ function lerpKeys(x: number, keys: [number, number][]): number {
   return keys[keys.length - 1][1];
 }
 
-// Physically-paced solar arc: 06:00 sunrise (+1.8°), 12:30 noon (+52°),
-// 17:45 golden sunset (+1.6° in the west), 18:45 civil twilight blue hour (-3.2°), 22:30 night (-28°).
+function srgbCh(c: number): number {
+  return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+}
+function hexToLin(hex: string): [number, number, number] {
+  const s = hex.startsWith("#") ? hex.slice(1) : hex;
+  return [
+    srgbCh(parseInt(s.slice(0, 2), 16) / 255),
+    srgbCh(parseInt(s.slice(2, 4), 16) / 255),
+    srgbCh(parseInt(s.slice(4, 6), 16) / 255),
+  ];
+}
+function lerpRgb(a: [number, number, number], b: [number, number, number], t: number): [number, number, number] {
+  return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+}
+
+function sampleWebKeyframe(hour: number) {
+  const h = ((hour % 24) + 24) % 24;
+  const kfs = atmoSpec.timeKeyframes;
+  let k0 = kfs[0];
+  let k1 = kfs[kfs.length - 1];
+  for (let i = 0; i < kfs.length - 1; i++) {
+    if (h >= kfs[i].hour && h <= kfs[i + 1].hour) {
+      k0 = kfs[i];
+      k1 = kfs[i + 1];
+      break;
+    }
+  }
+  const t = smoothstep(0, 1, (h - k0.hour) / Math.max(1e-4, k1.hour - k0.hour));
+  return {
+    zenith: lerpRgb(hexToLin(k0.zenith), hexToLin(k1.zenith), t),
+    midSky: lerpRgb(hexToLin(k0.midSky), hexToLin(k1.midSky), t),
+    horizon: lerpRgb(hexToLin(k0.horizon), hexToLin(k1.horizon), t),
+    glowColor: lerpRgb(hexToLin(k0.glowColor), hexToLin(k1.glowColor), t),
+    fogColor: lerpRgb(hexToLin(k0.fogColor), hexToLin(k1.fogColor), t),
+  };
+}
+
+// Exact Web solar arc (`streets/web/atmosphere.js`):
+// 06:15 Dawn (+12.5° ENE), 13:30 Day (+36° WSW), 17:30 Sunset (+12.5° W), 18:45 Blue Hr (-3.2°), 22:30 Night.
 function sunAnglesAt(hour: number): { elevation: number; azimuth: number } {
   const h = ((hour % 24) + 24) % 24;
-  const elevation = lerpKeys(h, [
-    [0.0, -30.0],
-    [5.25, -3.5],
-    [6.0, 1.8],
-    [9.5, 34.0],
-    [12.5, 52.0],
-    [16.0, 22.0],
-    [17.75, 1.6],
-    [18.75, -3.2],
-    [20.0, -14.0],
-    [22.5, -28.0],
-    [24.0, -30.0],
-  ]);
-  const azimuth = lerpKeys(h, [
-    [0.0, 180.0],
-    [6.0, 105.0],
-    [9.5, 55.0],
-    [12.5, 8.0],
-    [16.0, -60.0],
-    [17.75, -110.0],
-    [18.75, -122.0],
-    [24.0, -180.0],
-  ]);
+  const dayProgress = (h - 5.45) / 12.77;
+  const rawSin = Math.sin(dayProgress * Math.PI);
+  const elevation = rawSin >= 0
+    ? Math.pow(rawSin, 0.66) * 39.0
+    : -Math.pow(-rawSin, 0.85) * 48.0;
+  let azimuth: number;
+  if (dayProgress <= 0.46) {
+    const u = Math.max(0, Math.min(1, dayProgress / 0.46));
+    azimuth = 116 + (58 - 116) * u;
+  } else if (dayProgress <= 0.60) {
+    const tMid = (dayProgress - 0.46) / 0.14;
+    const s = tMid * tMid * (3 - 2 * tMid);
+    azimuth = 58 + (-58 - 58) * s;
+  } else {
+    const u = Math.max(0, Math.min(1, (dayProgress - 0.60) / 0.40));
+    azimuth = -58 + (-98 - -58) * u;
+  }
   return { elevation, azimuth };
 }
 
 // Physically-calibrated EV100 curve (ISO 100) for SkyAtmosphere + 100,000 lux sun:
-// Noon ~14.0, Golden sunset (+1.6°) ~10.8, Civil-twilight blue hour (-3.2°) ~8.0, Night (-28°) ~7.5.
+// Noon ~14.0, Golden sunset ~10.8, Civil-twilight blue hour ~8.0, Night ~7.5.
 function evAt(elevation: number): number {
   return lerpKeys(elevation, [
     [-14, 7.5],
@@ -148,8 +178,8 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
 
 function nightGlowFactor(hour: number, weather: WeatherId): number {
   const h = ((hour % 24) + 24) % 24;
-  const morningFade = h < 6.5 ? 1.0 - smoothstep(5.0, 6.0, h) : 0.0;
-  const eveningRamp = h >= 16.5 ? smoothstep(16.75, 18.5, h) : 0.0;
+  const morningFade = h < 6.6 ? 1.0 - smoothstep(5.2, 6.35, h) : 0.0;
+  const eveningRamp = h >= 16.6 ? smoothstep(16.85, 18.25, h) : 0.0;
   const schedule = Math.max(morningFade, eveningRamp);
   return Math.max(schedule, weather === "rain" || weather === "fog" ? 0.35 : 0);
 }
@@ -292,28 +322,35 @@ function applyLighting(
   // Keep sun at physical 100 klx above atmosphere; SkyAtmosphere attenuates & reddens it naturally at low elevation.
   sun.intensity = 100000;
 
-  // Summer civil-twilight blue hour (~18:10–19:30): shift SkyAtmosphere from warm sunset peach
-  // to luminous Japanese cobalt twilight blue so facades and sky read cleanly against warm shopfronts.
+  // Align SkyAtmosphere glow, horizonGlow, and fog hue to the exact Web `atmosphere_spec.json` palette!
   const h = ((hour % 24) + 24) % 24;
-  const blueHour = smoothstep(18.0, 18.6, h) * (1.0 - smoothstep(19.1, 20.0, h));
+  const kf = sampleWebKeyframe(h);
+  const blueHour = smoothstep(18.0, 18.55, h) * (1.0 - smoothstep(19.15, 20.05, h));
+  const deepNight = (h < 5.2 ? 1.0 - smoothstep(4.2, 5.1, h) : 0.0) + (h > 19.2 ? smoothstep(19.3, 20.3, h) : 0.0);
+  const dawnDusk =
+    smoothstep(5.1, 6.0, h) * (1.0 - smoothstep(6.6, 8.2, h)) +
+    smoothstep(16.4, 17.35, h) * (1.0 - smoothstep(18.85, 19.65, h));
+
   if (sky) {
-    // Keep heavy Mie haze (10x) for golden sunset scattering, taper to clean twilight air (~1.5x) at blue hour.
+    // Keep rich Mie haze during dawn/sunset, clean twilight air at blue hour
     sky.mieScale = 10.0 * (1.0 - 0.85 * blueHour);
-    // Real civil-twilight sky luminance is ~40-80 nits (matching Cycles' cobalt BlueHourSky dome);
-    // boost blue-hour sky glow under rain clouds so the twilight sky stays luminous cobalt instead of muddy brown.
     const rainSkyBoost = weather === "rain" ? 1.85 : 1.0;
-    sky.glow.setRGB(
-      0.85 * (1 - blueHour) + 0.08 * blueHour,
-      0.95 * (1 - blueHour) + 0.26 * blueHour,
-      1.45 * (1 - blueHour) + 0.92 * blueHour,
-    );
-    sky.glowIntensity = 0.08 * (1 - blueHour) + 52.0 * rainSkyBoost * blueHour;
-    sky.horizonGlow.setRGB(
-      1.25 * (1 - blueHour) + 0.16 * blueHour,
-      0.90 * (1 - blueHour) + 0.34 * blueHour,
-      0.82 * (1 - blueHour) + 0.88 * blueHour,
-    );
-    sky.horizonGlowIntensity = 0.55 * (1 - blueHour) + 28.0 * rainSkyBoost * blueHour;
+
+    // Normalize Web midSky / horizon / glowColor hues for SkyAtmosphere tint channels
+    const normCol = (c: [number, number, number]): [number, number, number] => {
+      const mx = Math.max(c[0], c[1], c[2], 1e-4);
+      return [c[0] / mx, c[1] / mx, c[2] / mx];
+    };
+    const skyHue = normCol(kf.midSky);
+    const horSrc = dawnDusk > 0.1 || blueHour > 0.1
+      ? lerpRgb(kf.horizon, kf.glowColor, Math.min(0.85, dawnDusk * 0.85 + blueHour * 0.45))
+      : kf.horizon;
+    const horHue = normCol(horSrc);
+
+    sky.glow.setRGB(skyHue[0], skyHue[1], skyHue[2]);
+    sky.glowIntensity = (0.08 + 5.5 * Math.min(1, deepNight) + 52.0 * blueHour) * rainSkyBoost;
+    sky.horizonGlow.setRGB(horHue[0], horHue[1], horHue[2]);
+    sky.horizonGlowIntensity = (0.55 + 10.0 * Math.min(1, deepNight) + 28.0 * blueHour + 18.0 * dawnDusk) * rainSkyBoost;
   }
 
   if (moon) {
@@ -324,7 +361,7 @@ function applyLighting(
     moon.intensity = elevation < -5 ? 0.6 : (blueHour > 0.05 ? 6.0 * blueHour : 0);
   }
 
-  const weatherEvShift = weather === "rain" ? -0.7 : weather === "cloudy" ? -0.35 : 0;
+  const weatherEvShift = weather === "rain" ? -0.7 : (weather === "cloudy" || weather === "snow") ? -0.35 : 0;
   camera.setManualExposure(evAt(elevation) + weatherEvShift);
 
   const glow = nightGlowFactor(hour, weather);
@@ -466,6 +503,13 @@ export default defineGame<State>({
     tower.rotation.y = data.tower.yaw;
     scene.add(tower);
 
+    // Default secondary plot placement matching Cycles (`house@A2` at plot (-321, 22) with centerOffset (56.7, -23.5) and yaw=PI).
+    const house = new GLTFModel("assets/highrise_house_final.glb");
+    house.name = "highrise_house";
+    house.position.set(-264.3, 0.14, -1.5);
+    house.rotation.y = Math.PI;
+    scene.add(house);
+
     const sun = new DirectionalLight(0xfff4e8, 95000);
     sun.name = "sun";
     scene.add(sun);
@@ -578,6 +622,9 @@ export default defineGame<State>({
     weatherRain(tx) {
       tx.state.weather = "rain";
     },
+    weatherSnow(tx) {
+      tx.state.weather = "snow";
+    },
     weatherFog(tx) {
       tx.state.weather = "fog";
     },
@@ -639,13 +686,16 @@ export default defineGame<State>({
     if (f.scene.fog) {
       f.scene.fog.density = currentFogDensity;
       f.scene.fog.intensity = currentFogIntensity;
-      const hh = ((liveHour % 24) + 24) % 24;
-      const bh = smoothstep(18.0, 18.6, hh) * (1.0 - smoothstep(19.1, 20.0, hh));
-      if (bh > 0.05) {
-        f.scene.fog.color.setRGB(0.16, 0.27, 0.48);
-      } else {
-        f.scene.fog.color.setHex(parseInt(data.fog.color, 16));
+      const kf = sampleWebKeyframe(liveHour);
+      let fc = kf.fogColor;
+      const nightF = 1.0 - smoothstep(-6, 8, sunAnglesAt(liveHour).elevation);
+      if (f.state.weather === "rain") {
+        fc = lerpRgb(fc, hexToLin("#4a5562"), 0.45 * (1 - nightF * 0.7));
+      } else if (f.state.weather === "snow" || f.state.weather === "fog") {
+        const tint = nightF > 0.5 ? hexToLin("#223048") : hexToLin("#cbd5df");
+        fc = lerpRgb(fc, tint, 0.55 * 0.75);
       }
+      f.scene.fog.color.setRGB(fc[0], fc[1], fc[2]);
     }
 
     if (f.state.viewSeq !== syncedViewSeq) {
