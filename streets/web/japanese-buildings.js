@@ -61,6 +61,90 @@ function loadMeshyNBox() {
             geo.scale(sx, sy, sz);
             geo.computeBoundingBox();
             geo.computeBoundingSphere();
+            if (mat && typeof document !== 'undefined' && geo.attributes.uv && mat.map?.image) {
+              const sz = 1024;
+              const canvas = document.createElement('canvas');
+              canvas.width = sz;
+              canvas.height = sz;
+              const ctx = canvas.getContext('2d');
+              ctx.fillStyle = '#000000';
+              ctx.fillRect(0, 0, sz, sz);
+
+              // Coarse UV region mask for rear taillights (filtered per-pixel by dark smoked lens in mat.map)
+              const tailMaskCanvas = document.createElement('canvas');
+              tailMaskCanvas.width = sz;
+              tailMaskCanvas.height = sz;
+              const tCtx = tailMaskCanvas.getContext('2d');
+              tCtx.fillStyle = '#000000';
+              tCtx.fillRect(0, 0, sz, sz);
+
+              const pos = geo.attributes.position;
+              const uv = geo.attributes.uv;
+              const idx = geo.index;
+              const triCount = idx ? Math.floor(idx.count / 3) : Math.floor(pos.count / 3);
+              const drawTri = (targetCtx, i0, i1, i2, color, pad = 0) => {
+                targetCtx.fillStyle = color;
+                targetCtx.beginPath();
+                targetCtx.moveTo(uv.getX(i0) * sz, uv.getY(i0) * sz);
+                targetCtx.lineTo(uv.getX(i1) * sz, uv.getY(i1) * sz);
+                targetCtx.lineTo(uv.getX(i2) * sz, uv.getY(i2) * sz);
+                targetCtx.closePath();
+                targetCtx.fill();
+                if (pad > 0) {
+                  targetCtx.strokeStyle = color;
+                  targetCtx.lineWidth = pad;
+                  targetCtx.stroke();
+                }
+              };
+              for (let t = 0; t < triCount; t++) {
+                const i0 = idx ? idx.getX(t * 3) : t * 3;
+                const i1 = idx ? idx.getX(t * 3 + 1) : t * 3 + 1;
+                const i2 = idx ? idx.getX(t * 3 + 2) : t * 3 + 2;
+                const cx = (pos.getX(i0) + pos.getX(i1) + pos.getX(i2)) / 3;
+                const cy = (pos.getY(i0) + pos.getY(i1) + pos.getY(i2)) / 3;
+                const cz = (pos.getZ(i0) + pos.getZ(i1) + pos.getZ(i2)) / 3;
+                const ax = Math.abs(cx);
+                if (cz > 1.43 && ax >= 0.41 && ax <= 0.60 && cy >= 0.76 && cy <= 0.95) {
+                  drawTri(ctx, i0, i1, i2, '#fff4d6', 0.8);
+                } else if (cz < -1.40 && ax >= 0.52 && ax <= 0.67 && cy >= 0.74 && cy <= 1.09) {
+                  drawTri(tCtx, i0, i1, i2, '#ffffff', 2.0);
+                }
+              }
+
+              // Read base diffuse texture to clip taillights strictly to the dark smoked lamp housing
+              const diffCanvas = document.createElement('canvas');
+              diffCanvas.width = sz;
+              diffCanvas.height = sz;
+              const dCtx = diffCanvas.getContext('2d');
+              dCtx.drawImage(mat.map.image, 0, 0, sz, sz);
+              const diffData = dCtx.getImageData(0, 0, sz, sz).data;
+              const maskData = tCtx.getImageData(0, 0, sz, sz).data;
+              const outImg = ctx.getImageData(0, 0, sz, sz);
+              const outData = outImg.data;
+              for (let p = 0; p < sz * sz; p++) {
+                const off = p * 4;
+                if (maskData[off] > 128) {
+                  const lum = (diffData[off] + diffData[off + 1] + diffData[off + 2]) / 3;
+                  // Keep dark smoked taillight lens (lum < 125), exclude white/grey body & bumper
+                  if (lum < 125) {
+                    const w = Math.min(1, Math.max(0, (125 - lum) / 35));
+                    outData[off] = Math.max(outData[off], Math.round(165 * w));
+                    outData[off + 1] = Math.max(outData[off + 1], Math.round(10 * w));
+                    outData[off + 2] = Math.max(outData[off + 2], Math.round(6 * w));
+                    outData[off + 3] = 255;
+                  }
+                }
+              }
+              ctx.putImageData(outImg, 0, 0);
+              const emissiveTex = new THREE.CanvasTexture(canvas);
+              emissiveTex.flipY = false;
+              emissiveTex.colorSpace = THREE.SRGBColorSpace;
+              emissiveTex.needsUpdate = true;
+              mat.emissive.setHex(0xffffff);
+              mat.emissiveMap = emissiveTex;
+              mat.emissiveIntensity = 1.0;
+              mat.needsUpdate = true;
+            }
             found = { geometry: geo, material: mat };
           }
         });
@@ -1942,6 +2026,12 @@ export function buildKeiCarInstances(parent, mats, {
     inst.castShadow = true;
     inst.receiveShadow = true;
     inst.frustumCulled = true;
+    inst.onBeforeRender = () => {
+      if (meshy.material) {
+        const hm = matOf(mats.carHeadlampOn);
+        meshy.material.emissiveIntensity = hm?.emissiveIntensity ?? 1.0;
+      }
+    };
     const _tint = new THREE.Color();
     for (let i = 0; i < list.length; i++) {
       const p = list[i];
