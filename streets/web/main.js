@@ -1197,7 +1197,13 @@ function bindPanelCollapse(panelEl, toggleBtn) {
     setPanelCollapsed(panelEl, toggleBtn, next);
   });
 }
-bindPanelCollapse(mainPanelEl, panelToggleBtn);
+const isDevBuild = Boolean(import.meta.env?.DEV);
+if (mainPanelEl && !isDevBuild) {
+  mainPanelEl.hidden = true;
+  mainPanelEl.style.display = 'none';
+} else {
+  bindPanelCollapse(mainPanelEl, panelToggleBtn);
+}
 bindPanelCollapse(envPanelEl, envToggleBtn);
 
 // Start collapsed when embedded inside a ComfyUI node so the 3D canvas gets full breathing room
