@@ -26,12 +26,18 @@ import json
 import math
 import os
 import struct
+import sys
 
 import bpy
 import bmesh
 from mathutils import Vector
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+
+from build_nbox import build_honda_nbox_channels
+
 STREETS_DIR = os.path.dirname(HERE)
 RAW_ALTO = os.path.join(STREETS_DIR, "vehicles_raw", "suzuki_alto_realistic_3d_car_model_0f.glb")
 SOURCE_BLEND = os.path.join(STREETS_DIR, "web", "vehicles", "suzuki_alto_source.blend")
@@ -194,7 +200,7 @@ def build_kei_wheel_meshes(wheel_positions_three, radius=0.285, width=0.165, spo
         (0.89, 0.49),
         (0.58, 0.46),
     ]
-    segs = 16
+    segs = 32
 
     def add_quad_tris(dst, p0, p1, p2, p3, n0=None, n1=None, n2=None, n3=None):
         if n0 is None:
@@ -249,7 +255,7 @@ def build_kei_wheel_meshes(wheel_positions_three, radius=0.285, width=0.165, spo
             (r_lip * 0.95, x_lip),
             (r_lip, x_lip - sgn * 0.015),
         ]
-        r_segs = 14
+        r_segs = 24
         rr_p, rr_n = [], []
         for i in range(r_segs):
             a = (i / r_segs) * math.tau
@@ -416,38 +422,35 @@ def build_alto_and_wagon_variant(tall_wagon=False):
 
     for base_orig, mat_base, obj in split_items:
         if base_orig in glass_names and mat_base == "Material.003":
-            clean_automotive_part(obj, planar_deg=4.5, max_tris=240, sharp_deg=45.0)
+            clean_automotive_part(obj, planar_deg=3.5, max_tris=None, sharp_deg=45.0)
             ensure_outward_glass_normals(obj, cabin_center_bl)
             ch = "glass"
         elif base_orig in clear_lens_names:
-            clean_automotive_part(obj, planar_deg=7.5, max_tris=180, sharp_deg=38.0)
+            clean_automotive_part(obj, planar_deg=5.0, max_tris=None, sharp_deg=38.0)
             ensure_outward_glass_normals(obj, Vector((0.0, -1.50, 0.76)))
             ch = "clearLens"
         elif base_orig in headlamp_names:
-            clean_automotive_part(obj, planar_deg=7.5, max_tris=160, sharp_deg=32.0)
+            clean_automotive_part(obj, planar_deg=5.0, max_tris=None, sharp_deg=32.0)
             ch = "headlamp"
         elif base_orig in taillamp_names:
-            clean_automotive_part(obj, planar_deg=7.5, max_tris=140, sharp_deg=30.0)
+            clean_automotive_part(obj, planar_deg=5.0, max_tris=None, sharp_deg=30.0)
             ch = "taillamp"
         elif base_orig in amber_names:
-            clean_automotive_part(obj, planar_deg=9.0, max_tris=48, sharp_deg=35.0)
+            clean_automotive_part(obj, planar_deg=6.0, max_tris=None, sharp_deg=35.0)
             ch = "amber"
         elif base_orig in silver_names:
-            clean_automotive_part(obj, planar_deg=8.0, max_tris=64, sharp_deg=30.0)
+            clean_automotive_part(obj, planar_deg=6.0, max_tris=None, sharp_deg=30.0)
             ch = "silver"
         elif base_orig in undercarriage_names:
-            clean_automotive_part(obj, planar_deg=9.0, max_tris=72, sharp_deg=35.0)
+            clean_automotive_part(obj, planar_deg=7.5, max_tris=120, sharp_deg=35.0)
             ch = "undercarriage"
         elif mat_base == "Material" and base_orig not in {"Cylinder", "Cylinder.001"}:
-            # Outer painted sheet metal: Planar Dissolve + crisp 18-deg automotive feature creases
-            p_deg = 9.0 if base_orig in {"Cube.021", "Cube.044", "Cube.008"} else 7.5
-            max_t = 1100 if base_orig in {"Cube.021", "Cube.044"} else None
-            clean_automotive_part(obj, planar_deg=p_deg, max_tris=max_t, sharp_deg=18.0)
+            # Outer painted sheet metal: Planar Dissolve only (no Collapse, avoids panel clipping)
+            clean_automotive_part(obj, planar_deg=4.5, max_tris=None, sharp_deg=18.0)
             ch = "body"
         else:
-            # Trim, grille, wipers & interior parts -> crisp lightweight silhouette (~55..130 tris/part)
-            max_t = 125 if base_orig in {"Cube", "Cube.021", "Cube.022", "Cube.023", "Circle", "Cube.027"} else 55
-            clean_automotive_part(obj, planar_deg=9.5, max_tris=max_t, sharp_deg=24.0)
+            # Trim, grille, wipers & interior parts -> gentle planar dissolve without aggressive Collapse
+            clean_automotive_part(obj, planar_deg=6.5, max_tris=320, sharp_deg=24.0)
             ch = "trimBlack"
 
         me = obj.data
@@ -698,8 +701,8 @@ export const KEI_VEHICLE_PROTOS = decodeProtos();
 
 
 def main():
-    alto_channels = build_alto_and_wagon_variant(tall_wagon=False)
-    wagon_channels = build_alto_and_wagon_variant(tall_wagon=True)
+    alto_channels = build_honda_nbox_channels(build_kei_wheel_meshes, custom=True)
+    wagon_channels = build_honda_nbox_channels(build_kei_wheel_meshes, custom=False)
 
     alto_glb = os.path.join(VEH_OUT_DIR, "suzuki_alto_kei.glb")
     wagon_glb = os.path.join(VEH_OUT_DIR, "kei_tall_wagon.glb")

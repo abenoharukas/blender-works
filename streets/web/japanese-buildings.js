@@ -12,7 +12,67 @@
 //   Shotengai entrance arches with brushed-gold sign bezels and gooseneck floodlights.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { KEI_VEHICLE_PROTOS } from './kei-vehicles.js';
+
+let _meshyNBoxCache = null;
+let _meshyNBoxPromise = null;
+function loadMeshyNBox() {
+  if (_meshyNBoxCache) return Promise.resolve(_meshyNBoxCache);
+  if (_meshyNBoxPromise) return _meshyNBoxPromise;
+  if (typeof window === 'undefined') return Promise.resolve(null);
+  const loader = new GLTFLoader();
+  loader.setMeshoptDecoder(MeshoptDecoder);
+  const url = new URL('./vehicles/honda_nbox_meshy.glb', import.meta.url).href;
+  _meshyNBoxPromise = new Promise((resolve) => {
+    loader.load(
+      url,
+      (gltf) => {
+        gltf.scene.updateMatrixWorld(true);
+        let found = null;
+        gltf.scene.traverse((obj) => {
+          if (!found && obj.isMesh && obj.geometry) {
+            const mat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
+            const geo = obj.geometry.clone();
+            // De-quantize Meshopt/KHR_mesh_quantization Int16 interleaved attributes to Float32
+            // before applying transforms, otherwise setXYZ clamps/writes into normalized Int16Array.
+            for (const attrName of ['position', 'normal']) {
+              const attr = geo.attributes[attrName];
+              if (attr && (attr.isInterleavedBufferAttribute || attr.normalized || !(attr.array instanceof Float32Array))) {
+                const f32 = new Float32Array(attr.count * 3);
+                for (let i = 0; i < attr.count; i++) {
+                  f32[i * 3] = attr.getX(i);
+                  f32[i * 3 + 1] = attr.getY(i);
+                  f32[i * 3 + 2] = attr.getZ(i);
+                }
+                geo.setAttribute(attrName, new THREE.BufferAttribute(f32, 3));
+              }
+            }
+            geo.applyMatrix4(obj.matrixWorld);
+            geo.computeBoundingBox();
+            const b = geo.boundingBox;
+            const sx = 1.54 / Math.max(1e-4, b.max.x - b.min.x);
+            const sy = 1.79 / Math.max(1e-4, b.max.y - b.min.y);
+            const sz = 3.395 / Math.max(1e-4, b.max.z - b.min.z);
+            const cx = (b.min.x + b.max.x) * 0.5;
+            const cz = (b.min.z + b.max.z) * 0.5;
+            geo.translate(-cx, -b.min.y, -cz);
+            geo.scale(sx, sy, sz);
+            geo.computeBoundingBox();
+            geo.computeBoundingSphere();
+            found = { geometry: geo, material: mat };
+          }
+        });
+        _meshyNBoxCache = found;
+        resolve(found);
+      },
+      undefined,
+      () => resolve(null),
+    );
+  });
+  return _meshyNBoxPromise;
+}
 
 const _mat4 = new THREE.Matrix4();
 const _localMat = new THREE.Matrix4();
@@ -1876,6 +1936,55 @@ export function buildKeiCarInstances(parent, mats, {
     }
   }
 
+  const buildMeshyInstForGroup = (targetGroup, chunkKey, list, meshy) => {
+    const inst = new THREE.InstancedMesh(meshy.geometry, meshy.material, list.length);
+    inst.name = useChunks ? `kei_inst_meshy_nbox_${chunkKey}__t1` : `kei_inst_meshy_nbox`;
+    inst.castShadow = true;
+    inst.receiveShadow = true;
+    inst.frustumCulled = true;
+    const _tint = new THREE.Color();
+    for (let i = 0; i < list.length; i++) {
+      const p = list[i];
+      _euler.set(p.pitch || 0, p.yaw, p.roll || 0, 'YXZ');
+      _quat.setFromEuler(_euler);
+      _pos.set(p.x, p.y, p.z);
+      _mat4.compose(_pos, _quat, _one);
+      inst.setMatrixAt(i, _mat4);
+      // Subtle natural paint variations over the cream base texture
+      const tintHex = p.isVan ? 0xffffff : (i % 3 === 0 ? 0xe8edf4 : (i % 3 === 1 ? 0xffffff : 0xd2d8e0));
+      inst.setColorAt(i, _tint.setHex(tintHex));
+    }
+    inst.instanceMatrix.needsUpdate = true;
+    if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+    inst.computeBoundingBox();
+    inst.computeBoundingSphere();
+    const chunkBox = targetGroup?.parent?.userData?.boundingBox ?? targetGroup?.userData?.boundingBox ?? null;
+    if (useChunks && chunkBox && inst.boundingBox) {
+      chunkBox.union(inst.boundingBox);
+    }
+    targetGroup.add(inst);
+    return inst;
+  };
+
+  if (typeof window !== 'undefined' && _meshyNBoxCache) {
+    const byChunk = new Map();
+    for (const p of placements) {
+      const ck = useChunks ? `${Math.floor(p.x / chunkSize)},${Math.floor(p.z / chunkSize)}` : 'global';
+      if (!byChunk.has(ck)) byChunk.set(ck, []);
+      byChunk.get(ck).push(p);
+    }
+    for (const [ck, list] of byChunk.entries()) {
+      const targetGroup = useChunks ? getChunkTierGroup(ck, 1) : carsGroup;
+      buildMeshyInstForGroup(targetGroup, ck, list, _meshyNBoxCache);
+    }
+    if (!useChunks) {
+      parent.add(carsGroup);
+      return carsGroup;
+    }
+    return null;
+  }
+
+  const spawnedByChunk = new Map();
   for (const { chunkKey, tier, parts } of chunkBuckets.values()) {
     const targetGroup = useChunks ? getChunkTierGroup(chunkKey, tier) : carsGroup;
     const chunkBox = targetGroup?.parent?.userData?.boundingBox ?? targetGroup?.userData?.boundingBox ?? null;
@@ -1900,7 +2009,30 @@ export function buildKeiCarInstances(parent, mats, {
         chunkBox.union(inst.boundingBox);
       }
       targetGroup.add(inst);
+      if (!spawnedByChunk.has(chunkKey)) spawnedByChunk.set(chunkKey, []);
+      spawnedByChunk.get(chunkKey).push({ targetGroup, inst });
     }
+  }
+
+  if (typeof window !== 'undefined') {
+    loadMeshyNBox().then((meshy) => {
+      if (!meshy) return;
+      for (const list of spawnedByChunk.values()) {
+        for (const { targetGroup, inst } of list) {
+          targetGroup.remove(inst);
+        }
+      }
+      const byChunk = new Map();
+      for (const p of placements) {
+        const ck = useChunks ? `${Math.floor(p.x / chunkSize)},${Math.floor(p.z / chunkSize)}` : 'global';
+        if (!byChunk.has(ck)) byChunk.set(ck, []);
+        byChunk.get(ck).push(p);
+      }
+      for (const [ck, list] of byChunk.entries()) {
+        const targetGroup = useChunks ? getChunkTierGroup(ck, 1) : carsGroup;
+        buildMeshyInstForGroup(targetGroup, ck, list, meshy);
+      }
+    });
   }
 
   if (!useChunks) {
@@ -5425,6 +5557,7 @@ export function buildMonthlyParkingLot(lot, mats, rnd, {
   d = 11.2,
   signSeed = 0,
   surfaceY = 0.05,
+  fillAll = false,
 } = {}) {
   const pw = Math.max(9.0, w - 0.6);
   const pd = Math.max(7.6, d - 0.8);
@@ -5477,8 +5610,8 @@ export function buildMonthlyParkingLot(lot, mats, rnd, {
       lot.addBox(mats.tactileYellow, 0.16, 0.04, 0.17, cx - 0.55, surfaceY + 0.07, backZ + 1.15);
       lot.addBox(mats.tactileYellow, 0.16, 0.04, 0.17, cx + 0.55, surfaceY + 0.07, backZ + 1.15);
 
-      // Park a Kei-car or Kei-van in ~62% of stalls
-      if (rnd() < 0.64) {
+      // Park a Kei-car or Kei-van in ~62% of stalls (or every stall when fillAll is set)
+      if (fillAll || rnd() < 0.64) {
         const carSub = lot.subContext(cx, stallCenterZ + 0.12, (rnd() - 0.5) * 0.04, surfaceY);
         const bodyMat = mats.carPalette[Math.floor(rnd() * mats.carPalette.length)];
         addKeiCar(carSub, mats, 0, 0, 0, bodyMat, rnd() < 0.35, true, false);

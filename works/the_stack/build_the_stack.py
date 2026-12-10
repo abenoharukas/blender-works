@@ -1048,7 +1048,7 @@ def _append_escalator_newel(name, point, out_dir, side, normal, half_w, deck_t,
     u_bot = (normal * (deck_t / 2.0)).dot(out_dir)
     u_top = (normal * (deck_t / 2.0 + rail_h)).dot(out_dir)
     u_arc = max(u_bot, u_top) + 0.55
-    segs = 12
+    segs = 6
 
     # 1. Rounded balustrade newel (4 mm thinner & 5 mm inset to avoid coplanar z-fighting)
     u_bot_in = u_bot - 0.005
@@ -2205,7 +2205,7 @@ def office_furniture(mats):
                 if not (in_core_band or in_shaft_lobby or in_outrigger):
                     _append_cylinder(
                         desk_verts, desk_faces, (x, y), r_desk,
-                        z_floor + desk_h, z_floor + desk_h + desk_t, segs=16,
+                        z_floor + desk_h, z_floor + desk_h + desk_t, segs=10,
                     )
                     leg_boxes.append((
                         (x, y, z_floor + desk_h / 2.0),

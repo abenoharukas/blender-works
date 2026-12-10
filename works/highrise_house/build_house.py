@@ -299,7 +299,7 @@ COL_MARGIN = COL_CLEAR_INSET + COL_SIZE / 2.0
 # Its piers bridge the original inset column line to the exterior plane, while
 # each half-round arch spans precisely between the inner faces of its piers.
 PILOTIS_ARCADE_PIER_DEPTH = COL_CLEAR_INSET + COL_SIZE
-PILOTIS_ARCADE_SEGMENTS = 16
+PILOTIS_ARCADE_SEGMENTS = 10
 # Small recessed fixtures in the arcade soffits. They are deliberately kept
 # separate from the arcade mesh so the fixtures can be replaced locally without
 # touching the arches themselves. These are emissive mesh globes only, matching
@@ -720,35 +720,37 @@ def beam_between(name, start, end, width, mat):
 def lamp_mesh(name, centers, radius, mat):
     """Create the small emissive ceiling lamps as one low-poly part.
 
-    Each lamp is a six-vertex octahedron instead of the old 42-vertex, 50-face
-    UV sphere. The globes are 0.14 m across and sit on a 4 m ceiling, so from
-    the facade and from the podium floor their facets stay well under a pixel,
-    while the sphere cost 0.5 M vertices and 0.5 M faces in the saved scene and
-    over half of the exported GLB.
+    Each lamp is a four-vertex tetrahedron (with smooth normals when joined)
+    instead of an octahedron or UV sphere. The globes are 0.14 m across and
+    sit on a 4 m ceiling, so from the facade and from the podium floor their
+    facets stay well under a pixel while halving triangle count and cutting
+    vertex count by ~6x.
     """
     if not centers:
         return None
     vertices, faces = [], []
+    rx = radius * 0.942809
+    hx = radius * 0.471405
+    hy = radius * 0.816497
+    hz = radius * 0.333333
     for x, y, z in centers:
         base = len(vertices)
         vertices.extend((
             (x, y, z + radius),
-            (x + radius, y, z),
-            (x, y + radius, z),
-            (x - radius, y, z),
-            (x, y - radius, z),
-            (x, y, z - radius),
+            (x + rx, y, z - hz),
+            (x - hx, y + hy, z - hz),
+            (x - hx, y - hy, z - hz),
         ))
         faces.extend((
-            (base, base + 1, base + 2), (base, base + 2, base + 3),
-            (base, base + 3, base + 4), (base, base + 4, base + 1),
-            (base + 5, base + 2, base + 1), (base + 5, base + 3, base + 2),
-            (base + 5, base + 4, base + 3), (base + 5, base + 1, base + 4),
+            (base, base + 1, base + 2),
+            (base, base + 2, base + 3),
+            (base, base + 3, base + 1),
+            (base + 1, base + 3, base + 2),
         ))
     return Part(name, vertices, faces, mat)
 
 
-def join(parts, name):
+def join(parts, name, smooth=False):
     """Merge a group of parts into one mesh object.
 
     One pass over the parts' vertex and face lists, one mesh datablock, one
@@ -815,6 +817,9 @@ def join(parts, name):
     # Face materials go in before validate(): validate drops invalid faces, and
     # indices written afterwards could no longer line up with the survivors.
     merged_mesh.polygons.foreach_set("material_index", face_mats)
+    if smooth and len(merged_mesh.polygons) > 0:
+        merged_mesh.polygons.foreach_set(
+            "use_smooth", [True] * len(merged_mesh.polygons))
     merged_mesh.validate()
     merged_mesh.update()
 
@@ -1978,7 +1983,7 @@ def pilotis_arcade_lights(mats):
                   PILOTIS_ARCADE_LIGHT_RADIUS,
                   mats["podium_ceiling_light_warm"]),
     ]
-    bulbs_mesh = join(bulbs, "Pilotis_Arcade_Lights")
+    bulbs_mesh = join(bulbs, "Pilotis_Arcade_Lights", smooth=True)
     return bulbs_mesh
 
 
@@ -2761,7 +2766,7 @@ def build_podium(mats, base_rectangles, diamond_grid_only=False):
         "Podium_Glass": join(glass_parts, "Podium_Glass"),
         "Podium_Diamond_Grid": join(diamond_parts, "Podium_Diamond_Grid"),
         "Podium_Ceiling_Lights": join(ceiling_light_parts,
-                                        "Podium_Ceiling_Lights"),
+                                        "Podium_Ceiling_Lights", smooth=True),
         "Podium_Mullions": join(rail_parts, "Podium_Mullions"),
         "Podium_Floor_Plates": join(slab_parts, "Podium_Floor_Plates"),
         "Podium_Structure": join(column_parts, "Podium_Structure"),

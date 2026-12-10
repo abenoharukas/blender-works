@@ -50,6 +50,7 @@ import {
   addJapanesePostbox,
   addJapaneseBusStop,
   addCommunityNoticeboard,
+  buildMonthlyParkingLot,
 } from './japanese-buildings.js';
 import { addRealisticTramCarBody } from './tram-models.js';
 
@@ -1362,6 +1363,24 @@ function buildTramStation(mats, st, lampSpots) {
         addJapaneseBusStop(mats, wpBus.x, wpBus.z, st.groundY + 0.02, st.yaw + Math.PI, lampSpots);
       }
     }
+  }
+
+  // 6. Compact 4-stall station-side parking lot (`駅前駐車場`) for vehicle scale & proportion comparison
+  {
+    const lotW = 13.2;
+    const lotD = 9.4;
+    const wpPark = localToWorld(st, -(platOuter + lotD * 0.5 + 1.0), -14.5);
+    const parkLot = new LotContext(wpPark.x, wpPark.z, st.yaw - Math.PI * 0.5, st.groundY);
+    const seq = [0.05, 0.25, 0.55, 0.85, 0.15, 0.45, 0.75, 0.95];
+    let idx = 0;
+    const detRnd = () => seq[(idx++) % seq.length];
+    buildMonthlyParkingLot(parkLot, mats, detRnd, {
+      w: lotW,
+      d: lotD,
+      signSeed: 7,
+      surfaceY: 0.14,
+      fillAll: true,
+    });
   }
 }
 
