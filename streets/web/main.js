@@ -28,6 +28,7 @@ import {
 import { createWalkController } from './walk.js';
 import {
   createAtmosphereSystem,
+  classifyEmissiveMaterial,
   TIME_PRESETS,
   WEATHER_MODES,
   formatHour,
@@ -432,7 +433,7 @@ async function addModel(id, { focus = true, plotIndex = null, yawRad = null } = 
           ((m.transmission ?? 0) > 0 ||
             m.transparent ||
             (m.emissiveIntensity ?? 0) > 1 ||
-            /^(Stack_(Light_|Mall_Glow)|CeilingLight_(Warm|Daylight)_G|PodiumCeilingLight_)/.test(m.name || '')),
+            Boolean(classifyEmissiveMaterial(m.name || ''))),
       );
       const isInteriorSlab =
         /slab/i.test(object.name) ||

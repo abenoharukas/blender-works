@@ -380,7 +380,7 @@ function buildHillsideTerrainGeometry() {
   for (let x = -680; x <= 680; x += 8) xs.push(x);
   xs.push(820, 1080, 1420, 2100, 4800, 12000);
 
-  const zs = [-12000, -4800, -1800, -820, -360, 0, 112, 132];
+  const zs = [-12000, -4800, -1800, -820, -360, 0, 124, 132];
   for (let z = 136; z <= 688; z += 6) zs.push(z);
   zs.push(730, 790, 890, 1040, 1320, 1750, 2300, 5200, 12000);
 
@@ -3836,7 +3836,7 @@ export function buildStreet(scene, {
     [-445, -380, -452, -362],
     [-354, -205, -362, -198],
     [-191, -140, -198, -122],
-    [-114, Math.min(134, HILL.toeZ - 2), -122, ewCrossZs[0] ?? 144],
+    [-114, Math.min(92, HILL.toeZ - 42), -122, ewCrossZs[0] ?? 144],
   ];
   const northXBands = [
     [-595, -468],
@@ -4652,13 +4652,11 @@ function buildLowPolyTownExpansion(parentGroup, mats, rnd, roadsCfg = null, pcgL
       }
     };
 
-    // Compose front, back, and restrained side facades
+    // Compose front, back, and side facades so every wall has windows
     addArtisticFace(w, d, rotY, false);
     addArtisticFace(w, d, rotY + Math.PI, false);
-    if (!farRing || isMidRise) {
-      addArtisticFace(d, w, rotY + Math.PI * 0.5, true);
-      addArtisticFace(d, w, rotY - Math.PI * 0.5, true);
-    }
+    addArtisticFace(d, w, rotY + Math.PI * 0.5, true);
+    addArtisticFace(d, w, rotY - Math.PI * 0.5, true);
   };
 
   const buildInstancedLayer = (name, list, mat, { useColor = false, receiveShadow = false, geo = unitBox } = {}) => {
@@ -5026,7 +5024,7 @@ function buildLowPolyTownExpansion(parentGroup, mats, rnd, roadsCfg = null, pcgL
     const outerAbs = isFull4 ? 6.10 : 2.05;
     return {
       layer,
-      z: layer.alongZ ?? 112,
+      z: layer.alongZ ?? 124,
       fromX: Math.min(layer.fromX ?? -604, layer.toX ?? 604),
       toX: Math.max(layer.fromX ?? -604, layer.toX ?? 604),
       deckH: isElevated ? (layer.deckHeight ?? 8.2) : 0.14,

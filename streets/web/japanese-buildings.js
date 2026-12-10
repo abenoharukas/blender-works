@@ -2266,7 +2266,6 @@ function addGenkanAndBalcony(lot, mats, {
 function addIkkodateWindows(lot, mats, rnd, {
   x, z, w, d, twoStorey = true, woodFrame = false, style = 'sliding', gx = null, tier = 2,
 }) {
-  if (tier < 1) return;
   const rich = tier >= 2;
   const fMat = woodFrame ? mats.woodDark : mats.darkMetal;
   const zFront = z + d * 0.5;
@@ -2274,10 +2273,10 @@ function addIkkodateWindows(lot, mats, rnd, {
 
   // 1F street-facing living room window (positioned away from Genkan door `gx`)
   const win1X = gx !== null ? (gx > x ? x - w * 0.24 : x + w * 0.24) : x - w * 0.2;
-  if (w >= 3.2) {
+  if (w >= 2.6) {
     addWindowAssembly(lot, mats, rnd, {
       x: win1X, y: 1.56, z: zFront, w: Math.min(1.86, w * 0.42), h: 1.38,
-      frameMat: fMat, style, hasShutter: style === 'sliding', litProb: 0.58, rich,
+      frameMat: fMat, style, hasShutter: rich && style === 'sliding', litProb: 0.58, rich,
     });
   }
 
@@ -2286,31 +2285,40 @@ function addIkkodateWindows(lot, mats, rnd, {
     for (const dx of offsets) {
       addWindowAssembly(lot, mats, rnd, {
         x: x + dx, y: 4.38, z: zFront, w: Math.min(1.56, w * 0.36), h: 1.18,
-        frameMat: fMat, style, hasShutter: style === 'sliding' && rnd() < 0.65, litProb: 0.52, rich,
+        frameMat: fMat, style, hasShutter: rich && style === 'sliding' && rnd() < 0.65, litProb: 0.52, rich,
       });
     }
   }
 
-  // Side & rear elevation 3D windows so side lanes and backyards read with full architectural depth!
-  if (tier >= 2 && d >= 4.5) {
+  // Side & rear elevation windows on every exterior wall across all tiers
+  if (d >= 3.0) {
+    const sideW1 = Math.min(1.18, d * 0.32);
+    const sideW2 = Math.min(1.24, d * 0.34);
     for (const sx of [-1, 1]) {
       const sideX = x + sx * w * 0.5;
       const sideRot = sx * Math.PI * 0.5;
       addWindowAssembly(lot, mats, rnd, {
-        x: sideX, y: 1.62, z: z + d * 0.14, w: 1.18, h: 0.92, rotY: sideRot,
-        frameMat: fMat, style: style === 'koshido' ? 'koshido' : 'sliding', hasShutter: false, litProb: 0.45,
+        x: sideX, y: 1.62, z: z + d * 0.14, w: sideW1, h: 0.92, rotY: sideRot,
+        frameMat: fMat, style: style === 'koshido' ? 'koshido' : 'sliding', hasShutter: false, litProb: 0.45, rich,
       });
-      if (twoStorey) {
+      if (twoStorey && tier >= 1) {
         addWindowAssembly(lot, mats, rnd, {
-          x: sideX, y: 4.38, z: z - d * 0.16, w: 1.24, h: 1.04, rotY: sideRot,
-          frameMat: fMat, style: 'sliding', hasShutter: false, litProb: 0.48,
+          x: sideX, y: 4.38, z: z - d * 0.16, w: sideW2, h: 1.04, rotY: sideRot,
+          frameMat: fMat, style: 'sliding', hasShutter: false, litProb: 0.48, rich,
         });
       }
     }
-    if (twoStorey && w >= 4.4) {
+  }
+  if (w >= 2.6) {
+    const backW = Math.min(1.38, w * 0.36);
+    addWindowAssembly(lot, mats, rnd, {
+      x: x + w * 0.16, y: 1.58, z: zBack, w: backW, h: 1.02, rotY: Math.PI,
+      frameMat: fMat, style: style === 'koshido' ? 'koshido' : 'sliding', hasShutter: false, litProb: 0.40, rich,
+    });
+    if (twoStorey) {
       addWindowAssembly(lot, mats, rnd, {
-        x: x - w * 0.2, y: 4.35, z: zBack, w: 1.38, h: 1.05, rotY: Math.PI,
-        frameMat: fMat, style: 'sliding', hasShutter: false, litProb: 0.42,
+        x: x - w * 0.2, y: 4.35, z: zBack, w: backW, h: 1.05, rotY: Math.PI,
+        frameMat: fMat, style: 'sliding', hasShutter: false, litProb: 0.42, rich,
       });
     }
   }
@@ -2426,15 +2434,24 @@ export function buildKatanagareHouse(lot, mats, rnd, { lotW, lotD, tier = 2 }) {
   addFoundationPlinth(lot, mats, { x: xB, z: hz - 0.15, w: wB, d: d * 0.88, tier });
   lot.add(secondaryWall, box(wB, hB, d * 0.88, 3.2, 2.85), xB, 0.24 + hB * 0.5, hz - 0.15);
   lot.add(roof, box(wB + 0.4, 0.16, d * 0.88 + 0.4, 1.8, 1.8), xB, 0.24 + hB + 0.08, hz - 0.15);
-  // Modern vertical slit window triplets on secondary wing!
-  if (tier >= 1) {
-    for (const dy of [4.1, 4.65]) {
-      addWindowAssembly(lot, mats, rnd, {
-        x: xB, y: dy, z: hz - 0.15 + d * 0.44, w: Math.min(1.5, wB * 0.65), h: 0.36,
-        frameMat: mats.silverMetal, style: 'slit', hasShutter: false, litProb: 0.55,
-      });
-    }
+  // Modern vertical slit & side/rear windows on secondary wing!
+  const rich = tier >= 2;
+  const dB = d * 0.88;
+  const zB = hz - 0.15;
+  for (const dy of [4.1, 4.65]) {
+    addWindowAssembly(lot, mats, rnd, {
+      x: xB, y: dy, z: zB + dB * 0.5, w: Math.min(1.5, wB * 0.65), h: 0.36,
+      frameMat: mats.silverMetal, style: 'slit', hasShutter: false, litProb: 0.55, rich,
+    });
   }
+  addWindowAssembly(lot, mats, rnd, {
+    x: xB, y: 4.12, z: zB - dB * 0.5, w: Math.min(1.25, wB * 0.52), h: 0.96, rotY: Math.PI,
+    frameMat: mats.silverMetal, style: 'sliding', hasShutter: false, litProb: 0.42, rich,
+  });
+  addWindowAssembly(lot, mats, rnd, {
+    x: xB + driveSide * wB * 0.5, y: 4.12, z: zB, w: 1.15, h: 0.96, rotY: driveSide * Math.PI * 0.5,
+    frameMat: mats.silverMetal, style: 'sliding', hasShutter: false, litProb: 0.44, rich,
+  });
   lot.addBox(mats.woodWarm, 1.85, 2.75, 0.26, xB, 1.54, hz + d * 0.44 - 0.12);
 
   addGenkanAndBalcony(lot, mats, {
@@ -2531,16 +2548,26 @@ export function buildKyoshoHouse(lot, mats, rnd, { lotW, lotD, tier = 2 }) {
 
   lot.add(wall, box(w, hUpper, d, 3.0, 2.92), 0, h1 + hUpper * 0.5, hz);
 
-  if (tier >= 1) {
-    const zFront = hz + d * 0.5;
-    for (const wy of [h1 + 1.45, h1 + 4.35]) {
+  const rich = tier >= 2;
+  const zFront = hz + d * 0.5;
+  const zBack = hz - d * 0.5;
+  for (const wy of [h1 + 1.45, h1 + 4.35]) {
+    addWindowAssembly(lot, mats, rnd, {
+      x: -w * 0.22, y: wy, z: zFront, w: 1.42, h: 1.24,
+      frameMat: mats.darkMetal, style: 'sliding', hasShutter: rich && wy < h1 + 2.5, litProb: 0.56, rich,
+    });
+    addWindowAssembly(lot, mats, rnd, {
+      x: w * 0.26, y: wy + 0.18, z: zFront, w: 0.72, h: 0.92,
+      frameMat: mats.silverMetal, style: 'slit', hasShutter: false, litProb: 0.48, rich,
+    });
+    addWindowAssembly(lot, mats, rnd, {
+      x: 0, y: wy, z: zBack, w: Math.min(1.36, w * 0.38), h: 1.04, rotY: Math.PI,
+      frameMat: mats.darkMetal, style: 'sliding', hasShutter: false, litProb: 0.42, rich,
+    });
+    for (const sx of [-1, 1]) {
       addWindowAssembly(lot, mats, rnd, {
-        x: -w * 0.22, y: wy, z: zFront, w: 1.42, h: 1.24,
-        frameMat: mats.darkMetal, style: 'sliding', hasShutter: wy < h1 + 2.5, litProb: 0.56,
-      });
-      addWindowAssembly(lot, mats, rnd, {
-        x: w * 0.26, y: wy + 0.18, z: zFront, w: 0.72, h: 0.92,
-        frameMat: mats.silverMetal, style: 'slit', hasShutter: false, litProb: 0.48,
+        x: sx * w * 0.5, y: wy, z: hz, w: 1.12, h: 0.96, rotY: sx * Math.PI * 0.5,
+        frameMat: mats.darkMetal, style: 'sliding', hasShutter: false, litProb: 0.44, rich,
       });
     }
   }
@@ -2596,12 +2623,13 @@ export function buildMachiyaHouse(lot, mats, rnd, { lotW, lotD, tier = 2 }) {
   lot.add(mats.washikiLower, box(w, h1, d, 3.2, 2.85), 0, 0.22 + h1 * 0.5, hz);
   lot.add(mats.shikkuiWall, box(w - 0.3, h2, d - 0.5, 3.2, 2.65), 0, 0.22 + h1 + h2 * 0.5, hz - 0.12);
 
-  // Traditional wooden lattice windows (木製出格子・虫籠窓) on 1F & 2F!
+  // Traditional wooden lattice windows (木製出格子・虫籠窓) on all 4 elevations!
+  const rich = tier >= 2;
+  addWindowAssembly(lot, mats, rnd, {
+    x: -driveSide * (w * 0.22), y: 1.56, z: hz + d * 0.5, w: 2.05, h: 1.38,
+    frameMat: mats.woodDark, style: 'koshido', hasShutter: false, litProb: 0.62, rich,
+  });
   if (tier >= 1) {
-    addWindowAssembly(lot, mats, rnd, {
-      x: -driveSide * (w * 0.22), y: 1.56, z: hz + d * 0.5, w: 2.05, h: 1.38,
-      frameMat: mats.woodDark, style: 'koshido', hasShutter: false, litProb: 0.62,
-    });
     // Sliding hikido timber entrance door
     lot.addBox(mats.woodDark, 1.48, 2.15, 0.08, driveSide * (w * 0.24), 1.29, hz + d * 0.5 + 0.03);
     const doorSeed = Math.abs(Math.imul(Math.round(lot.cx * 17), 73856093) ^ Math.imul(Math.round(lot.cz * 29), 19349663)) & 127;
@@ -2609,13 +2637,32 @@ export function buildMachiyaHouse(lot, mats, rnd, { lotW, lotD, tier = 2 }) {
     for (let kx = -0.52; kx <= 0.52; kx += 0.17) {
       lot.addBox(mats.woodWarm, 0.025, 1.9, 0.04, driveSide * (w * 0.24) + kx, 1.32, hz + d * 0.5 + 0.075);
     }
-    // 2F Koshido shoji windows
-    for (const dx of [-w * 0.24, w * 0.24]) {
-      addWindowAssembly(lot, mats, rnd, {
-        x: dx, y: 0.22 + h1 + 1.28, z: hz - 0.12 + (d - 0.5) * 0.5, w: 1.58, h: 1.05,
-        frameMat: mats.woodDark, style: 'koshido', hasShutter: false, litProb: 0.52,
-      });
-    }
+  }
+  // 2F Koshido shoji windows
+  for (const dx of [-w * 0.24, w * 0.24]) {
+    addWindowAssembly(lot, mats, rnd, {
+      x: dx, y: 0.22 + h1 + 1.28, z: hz - 0.12 + (d - 0.5) * 0.5, w: 1.58, h: 1.05,
+      frameMat: mats.woodDark, style: 'koshido', hasShutter: false, litProb: 0.52, rich,
+    });
+  }
+  // Rear & side windows on Machiya
+  addWindowAssembly(lot, mats, rnd, {
+    x: 0, y: 1.56, z: hz - d * 0.5, w: 1.48, h: 1.08, rotY: Math.PI,
+    frameMat: mats.woodDark, style: 'koshido', hasShutter: false, litProb: 0.42, rich,
+  });
+  addWindowAssembly(lot, mats, rnd, {
+    x: 0, y: 0.22 + h1 + 1.28, z: hz - 0.12 - (d - 0.5) * 0.5, w: 1.38, h: 0.98, rotY: Math.PI,
+    frameMat: mats.woodDark, style: 'koshido', hasShutter: false, litProb: 0.44, rich,
+  });
+  for (const sx of [-1, 1]) {
+    addWindowAssembly(lot, mats, rnd, {
+      x: sx * w * 0.5, y: 1.62, z: hz, w: 1.15, h: 0.94, rotY: sx * Math.PI * 0.5,
+      frameMat: mats.woodDark, style: 'koshido', hasShutter: false, litProb: 0.42, rich,
+    });
+    addWindowAssembly(lot, mats, rnd, {
+      x: sx * (w - 0.3) * 0.5, y: 0.22 + h1 + 1.28, z: hz - 0.12, w: 1.12, h: 0.92, rotY: sx * Math.PI * 0.5,
+      frameMat: mats.woodDark, style: 'koshido', hasShutter: false, litProb: 0.44, rich,
+    });
   }
 
   buildLeanToEave(lot, mats, {
@@ -2671,23 +2718,40 @@ export function buildCourtyardHouse(lot, mats, rnd, { lotW, lotD, tier = 2 }) {
   lot.add(mats.woodAccentWall, box(legW, legH, legD, 3.2, 3.15), legX, 0.24 + legH * 0.5, legZ);
   lot.add(roof, box(legW + 0.36, 0.16, legD + 0.36, 1.8, 1.8), legX, 0.24 + legH + 0.08, legZ);
 
-  if (tier >= 1) {
-    // Architectural slit windows on front wing + wide courtyard terrace glazing on main block!
+  // Architectural windows on front wing, courtyard terrace, and all side/rear walls!
+  const rich = tier >= 2;
+  addWindowAssembly(lot, mats, rnd, {
+    x: legX, y: 2.15, z: legZ + legD * 0.5, w: Math.min(2.1, legW * 0.72), h: 0.48,
+    frameMat: mats.darkMetal, style: 'slit', hasShutter: false, litProb: 0.58, rich,
+  });
+  addWindowAssembly(lot, mats, rnd, {
+    x: legX - driveSide * legW * 0.5, y: 1.75, z: legZ, w: Math.min(1.18, legD * 0.45), h: 0.96, rotY: -driveSide * Math.PI * 0.5,
+    frameMat: mats.darkMetal, style: 'sliding', hasShutter: false, litProb: 0.46, rich,
+  });
+  const terraceX = driveSide * (w * 0.18);
+  addWindowAssembly(lot, mats, rnd, {
+    x: terraceX, y: 1.58, z: backZ + backD * 0.5, w: Math.min(2.2, w * 0.36), h: 1.85,
+    frameMat: mats.darkMetal, style: 'sliding', hasShutter: rich, litProb: 0.65, rich,
+  });
+  for (const dx of [-w * 0.25, w * 0.25]) {
     addWindowAssembly(lot, mats, rnd, {
-      x: legX, y: 2.15, z: legZ + legD * 0.5, w: Math.min(2.1, legW * 0.72), h: 0.48,
-      frameMat: mats.darkMetal, style: 'slit', hasShutter: false, litProb: 0.58,
+      x: dx, y: 4.42, z: backZ + backD * 0.5, w: 1.54, h: 1.12,
+      frameMat: mats.darkMetal, style: 'sliding', hasShutter: false, litProb: 0.5, rich,
     });
-    const deckX = driveSide * (w * 0.18);
+  }
+  addWindowAssembly(lot, mats, rnd, {
+    x: 0, y: 1.62, z: backZ - backD * 0.5, w: Math.min(1.42, w * 0.32), h: 1.04, rotY: Math.PI,
+    frameMat: mats.darkMetal, style: 'sliding', hasShutter: false, litProb: 0.42, rich,
+  });
+  addWindowAssembly(lot, mats, rnd, {
+    x: 0, y: 4.42, z: backZ - backD * 0.5, w: Math.min(1.42, w * 0.32), h: 1.04, rotY: Math.PI,
+    frameMat: mats.darkMetal, style: 'sliding', hasShutter: false, litProb: 0.44, rich,
+  });
+  for (const sx of [-1, 1]) {
     addWindowAssembly(lot, mats, rnd, {
-      x: deckX, y: 1.58, z: backZ + backD * 0.5, w: Math.min(2.2, w * 0.36), h: 1.85,
-      frameMat: mats.darkMetal, style: 'sliding', hasShutter: true, litProb: 0.65,
+      x: sx * w * 0.5, y: 4.42, z: backZ, w: Math.min(1.24, backD * 0.42), h: 1.02, rotY: sx * Math.PI * 0.5,
+      frameMat: mats.darkMetal, style: 'sliding', hasShutter: false, litProb: 0.44, rich,
     });
-    for (const dx of [-w * 0.25, w * 0.25]) {
-      addWindowAssembly(lot, mats, rnd, {
-        x: dx, y: 4.42, z: backZ + backD * 0.5, w: 1.54, h: 1.12,
-        frameMat: mats.darkMetal, style: 'sliding', hasShutter: false, litProb: 0.5,
-      });
-    }
   }
 
   const deckX = driveSide * (w * 0.14);

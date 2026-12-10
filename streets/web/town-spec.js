@@ -68,9 +68,9 @@ export const DEFAULT_TOWN_SPEC = Object.freeze({
       enabled: true,
       anchor: 'stack_forecourt',
       mode: 'elevated_viaduct',
-      trackLayout: 'passing_4track',
+      trackLayout: 'full_4track',
       passingLoopLength: 264,
-      alongZ: 112,
+      alongZ: 124,
       fromX: -604,
       toX: 604,
       deckHeight: 8.2,
@@ -249,7 +249,7 @@ function normalizePcgLayer(raw, idx) {
   if (kind === 'tram') {
     const anchor = VALID_TRAM_ANCHORS.has(raw.anchor) ? raw.anchor : 'stack_forecourt';
     const mode = VALID_TRAM_MODES.has(raw.mode) ? raw.mode : 'elevated_viaduct';
-    const trackLayout = VALID_TRAM_LAYOUTS.has(raw.trackLayout) ? raw.trackLayout : 'passing_4track';
+    const trackLayout = VALID_TRAM_LAYOUTS.has(raw.trackLayout) ? raw.trackLayout : 'full_4track';
     const carScheme = VALID_TRAM_SCHEMES.has(raw.carScheme) ? raw.carScheme : 'retro_cream_green';
     const fromX = num(raw.fromX, -604, -1200, 1200);
     const toX = num(raw.toX, 604, -1200, 1200);
@@ -261,7 +261,7 @@ function normalizePcgLayer(raw, idx) {
       mode,
       trackLayout,
       passingLoopLength: num(raw.passingLoopLength, 264, 140, 800),
-      alongZ: num(raw.alongZ, 112, -700, 700),
+      alongZ: num(raw.alongZ, 124, -700, 700),
       fromX: Math.min(fromX, toX - 40),
       toX: Math.max(toX, fromX + 40),
       deckHeight: num(raw.deckHeight, 8.2, 0.0, 22.0),

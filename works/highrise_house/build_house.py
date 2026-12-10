@@ -266,6 +266,11 @@ PODIUM_GARDEN_SOIL_RADIUS = 3.50
 PODIUM_GARDEN_ISLANDS_PER_SIDE = 5
 PODIUM_GARDEN_ISLAND_Y = 25.0
 TALL_ROOF_TREES_PER_FACE = 11
+GARDEN_LAMP_H = 3.0
+GARDEN_LAMP_POLE_R = 0.06
+GARDEN_LAMP_HEAD_R = 0.18
+PLANTER_RING_LAMP_R = 0.11
+PLANTER_RING_LAMP_COUNT = 20
 
 # An opening is exactly N panes wide; the mullions cap the joints without
 # consuming any of it.
@@ -750,6 +755,58 @@ def lamp_mesh(name, centers, radius, mat):
     return Part(name, vertices, faces, mat)
 
 
+def uv_sphere(name, center, radius, mat, rings=6, segments=10):
+    """Create a UV-sphere Part centered at `center`."""
+    cx, cy, cz = center
+    vertices = [(cx, cy, cz + radius)]
+    for r in range(1, rings):
+        phi = math.pi * r / rings
+        sin_p = math.sin(phi)
+        cos_p = math.cos(phi)
+        for s in range(segments):
+            theta = 2.0 * math.pi * s / segments
+            vertices.append((
+                cx + radius * sin_p * math.cos(theta),
+                cy + radius * sin_p * math.sin(theta),
+                cz + radius * cos_p,
+            ))
+    vertices.append((cx, cy, cz - radius))
+    south = len(vertices) - 1
+    faces = []
+    for s in range(segments):
+        s_next = (s + 1) % segments
+        faces.append((0, 1 + s, 1 + s_next))
+    for r in range(rings - 2):
+        row0 = 1 + r * segments
+        row1 = 1 + (r + 1) * segments
+        for s in range(segments):
+            s_next = (s + 1) % segments
+            faces.append((row0 + s, row1 + s, row1 + s_next, row0 + s_next))
+    last_row = 1 + (rings - 2) * segments
+    for s in range(segments):
+        s_next = (s + 1) % segments
+        faces.append((last_row + s, south, last_row + s_next))
+    return Part(name, vertices, faces, mat)
+
+
+def street_lamp_parts(name, base_xy, base_z, pole_mat, head_mat,
+                      height=GARDEN_LAMP_H, pole_r=GARDEN_LAMP_POLE_R,
+                      head_r=GARDEN_LAMP_HEAD_R):
+    """Return [pole, emissive_head] for a vertical streetlamp matching the_stack."""
+    px, py = base_xy
+    pole = tapered_cylinder(
+        f"{name}_Pole",
+        (px, py, base_z + height / 2.0 - 0.05),
+        pole_r, pole_r, height + 0.1, pole_mat, vertices=10,
+    )
+    head = uv_sphere(
+        f"{name}_Head",
+        (px, py, base_z + height),
+        head_r, head_mat, rings=6, segments=10,
+    )
+    return [pole, head]
+
+
 def join(parts, name, smooth=False):
     """Merge a group of parts into one mesh object.
 
@@ -926,9 +983,14 @@ def podium_point(spec, local_x, local_y):
 
 def podium_roof_garden(podium_specs, deck_z, mats):
     """Turn the highest podium deck into a spacious planted sky garden."""
-    planters, foliage, trunks = [], [], []
+    planters, foliage, trunks, lights = [], [], [], []
     concrete, foliage_mat, trunk_mat = (mats["concrete"], mats["foliage"],
                                         mats["trunk"])
+    dark_mat = mats["dark"]
+    rim_light_mat = mats["emissive_baked_warm_garden"]
+    lamp_light_mat = mats["emissive_realtime_warm_garden"]
+    ring_r = PODIUM_GARDEN_ISLAND_RADIUS - 0.15
+    ring_z = deck_z + PLANTER_H + 0.07
     for lobe_index, spec in enumerate(podium_specs):
         # Place five separate green islands along each outer side of a wing.
         # The two bands sit beyond the 40 m tower depth, leaving the centre of
@@ -959,10 +1021,26 @@ def podium_roof_garden(podium_specs, deck_z, mats):
                     f"{island_name}_Tree", position,
                     deck_z + PLANTER_H + 0.20, foliage_mat, trunk_mat,
                     tall=True)
+                for k in range(PLANTER_RING_LAMP_COUNT):
+                    ang = 2.0 * math.pi * k / PLANTER_RING_LAMP_COUNT
+                    lx = position.x + ring_r * math.cos(ang)
+                    ly = position.y + ring_r * math.sin(ang)
+                    lights.append(uv_sphere(
+                        f"{island_name}_RimLight_{k}",
+                        (lx, ly, ring_z),
+                        PLANTER_RING_LAMP_R, rim_light_mat, rings=5, segments=8,
+                    ))
                 planters.append(planter)
                 foliage.extend((planting, canopy))
                 trunks.append(trunk)
-    return planters, foliage, trunks
+            for k in range(len(island_xs) - 1):
+                mid_x = 0.5 * (island_xs[k] + island_xs[k + 1])
+                lamp_pos = podium_point(spec, mid_x, local_y)
+                lights.extend(street_lamp_parts(
+                    f"PodiumRoof_Lobe{lobe_index}_Lamp_{side}_{k}",
+                    (lamp_pos.x, lamp_pos.y), deck_z, dark_mat, lamp_light_mat,
+                ))
+    return planters, foliage, trunks, lights
 
 
 def col_grid(span):
@@ -1241,7 +1319,7 @@ def ensure_grouped_light_materials(mats):
         key = f"ceiling_light_daylight_g{g:02d}"
         if key not in mats:
             mats[key] = make_house_light(
-                f"CeilingLight_Daylight_G{g:02d}",
+                f"Emissive_Baked_Daylight_Apt_G{g:02d}",
                 materials.CEILING_LIGHT_DAYLIGHT,
                 materials.CEILING_LIGHT_STRENGTH,
                 web_roughness=0.400 + 0.002 * g,
@@ -1250,19 +1328,50 @@ def ensure_grouped_light_materials(mats):
         key = f"ceiling_light_warm_g{g:02d}"
         if key not in mats:
             mats[key] = make_house_light(
-                f"CeilingLight_Warm_G{g:02d}",
+                f"Emissive_Baked_Warm_Apt_G{g:02d}",
                 materials.CEILING_LIGHT_WARM,
                 materials.CEILING_LIGHT_STRENGTH,
                 web_roughness=0.400 + 0.002 * g,
             )
-    for podium_key, rough in (("podium_ceiling_light_cool", 0.49),
-                              ("podium_ceiling_light_warm", 0.50)):
+    for podium_key, new_name, rough in (
+        ("podium_ceiling_light_cool", "Emissive_Baked_Cool_Podium", 0.49),
+        ("podium_ceiling_light_warm", "Emissive_Baked_Warm_Podium", 0.50),
+    ):
         pmat = mats.get(podium_key)
         if pmat is not None:
+            pmat.name = new_name
             bsdf = materials._bsdf(pmat)
             materials._set(bsdf, "Base Color", (*CEILING_LIGHT_DIFFUSER_BASE, 1.0))
             pmat.diffuse_color = (*CEILING_LIGHT_DIFFUSER_BASE, 1.0)
             pmat["web_roughness"] = rough
+    if "emissive_baked_warm_garden" not in mats:
+        mats["emissive_baked_warm_garden"] = make_house_light(
+            "Emissive_Baked_Warm_Garden",
+            materials.CEILING_LIGHT_WARM,
+            materials.CEILING_LIGHT_STRENGTH,
+            web_roughness=0.47,
+        )
+    if "emissive_realtime_warm_garden" not in mats:
+        mats["emissive_realtime_warm_garden"] = make_house_light(
+            "Emissive_Realtime_Warm_Garden",
+            materials.CEILING_LIGHT_WARM,
+            materials.CEILING_LIGHT_STRENGTH,
+            web_roughness=0.48,
+        )
+    if "emissive_realtime_cool_arcade" not in mats:
+        mats["emissive_realtime_cool_arcade"] = make_house_light(
+            "Emissive_Realtime_Cool_Arcade",
+            materials.PODIUM_CEILING_LIGHT_COOL,
+            materials.CEILING_LIGHT_STRENGTH,
+            web_roughness=0.51,
+        )
+    if "emissive_realtime_warm_arcade" not in mats:
+        mats["emissive_realtime_warm_arcade"] = make_house_light(
+            "Emissive_Realtime_Warm_Arcade",
+            materials.PODIUM_CEILING_LIGHT_WARM,
+            materials.CEILING_LIGHT_STRENGTH,
+            web_roughness=0.52,
+        )
     return mats
 
 
@@ -1590,7 +1699,7 @@ def grille(name, z0, height, mat, style=None, cell=None, full_corners=False):
 
 
 def sky_garden(name, z0, slab_mat, plant_mat, trunk_mat, metal_mat,
-               tall_trees=False):
+               dark_mat=None, light_mat=None, tall_trees=False):
     """Planted refuge level, open on all four sides.
 
     Laid out as a perimeter walk: planters set just inside the balustrade, trees
@@ -1598,7 +1707,7 @@ def sky_garden(name, z0, slab_mat, plant_mat, trunk_mat, metal_mat,
     refuge area itself. Everything sits on the garden slab, which is thicker than
     a normal plate because it carries soil.
     """
-    parts_struct, parts_plant, parts_trunk = [], [], []
+    parts_struct, parts_plant, parts_trunk, parts_light = [], [], [], []
 
     # Garden floor slab, spanning the full footprint inside the piers.
     parts_struct.append(box(
@@ -1632,11 +1741,23 @@ def sky_garden(name, z0, slab_mat, plant_mat, trunk_mat, metal_mat,
             parts_plant.append(canopy)
             parts_trunk.append(trunk)
 
+    if not tall_trees and dark_mat is not None and light_mat is not None:
+        n_lamps = 6
+        lamp_y_offset = D / 2 - inset - PLANTER_W - 0.85
+        for i in range(n_lamps):
+            lx = -span / 2 + i * span / (n_lamps - 1)
+            for sy in (-1, 1):
+                parts_light.extend(street_lamp_parts(
+                    f"{name}_Lamp_{i}_{sy}",
+                    (lx, sy * lamp_y_offset),
+                    z0, dark_mat, light_mat,
+                ))
+
     # No separate posts here: the grille's verticals sit on the facade line at the
     # pane pitch and read as the structure carrying the floors above. Adding posts
     # too would double up members in the same plane.
 
-    return parts_struct, parts_plant, parts_trunk
+    return parts_struct, parts_plant, parts_trunk, parts_light
 
 
 def vent_strip(name, z0, louver_mat, back_mat):
@@ -1978,10 +2099,10 @@ def pilotis_arcade_lights(mats):
     bulbs = [
         lamp_mesh("Pilotis_Arcade_LightCool", cool,
                   PILOTIS_ARCADE_LIGHT_RADIUS,
-                  mats["podium_ceiling_light_cool"]),
+                  mats["emissive_realtime_cool_arcade"]),
         lamp_mesh("Pilotis_Arcade_LightWarm", warm,
                   PILOTIS_ARCADE_LIGHT_RADIUS,
-                  mats["podium_ceiling_light_warm"]),
+                  mats["emissive_realtime_warm_arcade"]),
     ]
     bulbs_mesh = join(bulbs, "Pilotis_Arcade_Lights", smooth=True)
     return bulbs_mesh
@@ -2136,7 +2257,7 @@ def build(reset=True, mats=None, add_trusses=False,
     partitions = []
     trusses = []
     ceiling_lights_mesh = []
-    plants, trunks, grilles = [], [], []
+    plants, trunks, grilles, garden_lights = [], [], [], []
     foliage_mat = mats["foliage"]
     trunk_mat = mats["trunk"]
 
@@ -2208,12 +2329,14 @@ def build(reset=True, mats=None, add_trusses=False,
                                   REFUGE_GRILLE_Z0S[refuge_index],
                                   REFUGE_GRILLE_Z1S[refuge_index] - REFUGE_GRILLE_Z0S[refuge_index],
                                   spandrel)
-                g_struct, g_plant, g_trunk = sky_garden(
+                g_struct, g_plant, g_trunk, g_light = sky_garden(
                     f"SkyGarden_{refuge_index}", z0, concrete,
-                    foliage_mat, trunk_mat, metal)
+                    foliage_mat, trunk_mat, metal,
+                    dark_mat=dark, light_mat=mats["emissive_baked_warm_garden"])
                 structure += g_struct
                 plants += g_plant
                 trunks += g_trunk
+                garden_lights += g_light
             if f in REFUGE_END_BY_FLOOR:
                 # Slabs are added at the TOP of each floor, so skipping the refuge
                 # storeys would leave the void with no ceiling and the floor above
@@ -2278,7 +2401,7 @@ def build(reset=True, mats=None, add_trusses=False,
         # as one consistent facade language, while the roof stays uncovered.
         grilles += grille("RoofGarden_Grille", ROOF_GARDEN_Z0,
                           ROOF_GARDEN_GRILLE_H, spandrel, full_corners=True)
-        g_struct, g_plant, g_trunk = sky_garden(
+        g_struct, g_plant, g_trunk, _ = sky_garden(
             "RoofGarden", ROOF_GARDEN_Z0, concrete, foliage_mat, trunk_mat, metal,
             tall_trees=True)
         structure += g_struct
@@ -2324,6 +2447,7 @@ def build(reset=True, mats=None, add_trusses=False,
         "Sky_Garden_Grille": join(grilles, "Sky_Garden_Grille"),
         "Sky_Garden_Planting": join(plants, "Sky_Garden_Planting"),
         "Sky_Garden_Trunks": join(trunks, "Sky_Garden_Trunks"),
+        "Sky_Garden_Lights": join(garden_lights, "Sky_Garden_Lights", smooth=True),
         "Window_Mullions": join(frames, "Window_Mullions"),
         "Vent_Louvres": join(louvres, "Vent_Louvres"),
         "Vent_Shadowboxes": join(backs, "Vent_Shadowboxes"),
@@ -2759,7 +2883,7 @@ def build_podium(mats, base_rectangles, diamond_grid_only=False):
         return {"Podium_Diamond_Grid": join(diamond_parts,
                                                "Podium_Diamond_Grid")}
 
-    garden_planters, garden_foliage, garden_trunks = podium_roof_garden(
+    garden_planters, garden_foliage, garden_trunks, garden_lights = podium_roof_garden(
         base_rectangles, PODIUM_TOP_Z, mats)
 
     return {
@@ -2773,6 +2897,7 @@ def build_podium(mats, base_rectangles, diamond_grid_only=False):
         "Podium_Garden_Planters": join(garden_planters, "Podium_Garden_Planters"),
         "Podium_Garden_Foliage": join(garden_foliage, "Podium_Garden_Foliage"),
         "Podium_Garden_Trunks": join(garden_trunks, "Podium_Garden_Trunks"),
+        "Podium_Garden_Lights": join(garden_lights, "Podium_Garden_Lights", smooth=True),
     }
 
 

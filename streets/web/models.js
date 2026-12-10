@@ -201,7 +201,7 @@ export function resolveTramPath(layer) {
   if (layer.anchor === 'spline' && Array.isArray(layer.points) && layer.points.length >= 2) {
     controlPts = layer.points;
   } else {
-    const z = layer.anchor === 'stack_forecourt' ? (layer.alongZ ?? 112) : (layer.alongZ ?? 112);
+    const z = layer.anchor === 'stack_forecourt' ? (layer.alongZ ?? 124) : (layer.alongZ ?? 124);
     const x0 = Math.min(layer.fromX ?? -604, layer.toX ?? 604);
     const x1 = Math.max(layer.fromX ?? -604, layer.toX ?? 604);
     controlPts = [
@@ -212,10 +212,10 @@ export function resolveTramPath(layer) {
 
   const samples = sampleCatmullRom2D(controlPts, 4.0);
   if (samples.length < 2) {
-    return { samples: [], totalLength: 0, centerArc: 0, trackLayout: 'passing_4track', isQuad: true, passingHalfLen: 132, station: null };
+    return { samples: [], totalLength: 0, centerArc: 0, trackLayout: 'full_4track', isQuad: true, passingHalfLen: 132, station: null };
   }
   const totalLength = samples[samples.length - 1].arc;
-  const trackLayout = layer.trackLayout ?? 'passing_4track';
+  const trackLayout = layer.trackLayout ?? 'full_4track';
   const isQuad = trackLayout !== 'double_2track';
   const passingHalfLen = Math.max(70, Math.min(totalLength * 0.46, (layer.passingLoopLength ?? 264) * 0.5));
 

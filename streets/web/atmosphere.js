@@ -115,63 +115,111 @@ function sampleStackCurve(curve, hour) {
   return curve[0][1];
 }
 
-function stackLampIntensity(matName, hour, sunUpFactor, weatherOfficeFloor = 0) {
+const EMISSIVE_TEMP_COLORS = Object.freeze({
+  warm: 0xffb969,
+  daylight: 0xdbeafe,
+  cool: 0xeef6ff,
+});
+
+/**
+ * Unified building-agnostic emissive material classifier.
+ * Canonical naming: `Emissive_<Baked|Realtime>_<Warm|Daylight|Cool>[_<Office|Apt|Mall|Podium|Garden>][_G<NN>]`
+ * Also maps legacy `Stack_*`, `CeilingLight_*`, and `PodiumCeilingLight_*` names into the same schema.
+ */
+export function classifyEmissiveMaterial(matName) {
   if (!matName) return null;
+
+  // 1. Canonical unified naming: Emissive_<Baked|Realtime>_<Warm|Daylight|Cool>[_<Role>][_G<NN>]
+  let m = matName.match(
+    /^Emissive_(Baked|Realtime)_(Warm|Daylight|Cool)(?:_(Office|Apt|Mall|Podium|Garden|Arcade))?(?:_G(\d+))?/i,
+  );
+  if (m) {
+    const mode = m[1].toLowerCase();
+    const temp = m[2].toLowerCase();
+    const role = m[3] ? m[3].toLowerCase() : null;
+    const group = m[4] ? parseInt(m[4], 10) : null;
+    const isPodium = role === 'mall' || role === 'podium';
+    let schedule = 'garden';
+    if (isPodium) schedule = 'mall';
+    else if (role === 'office') schedule = 'office';
+    else if (role === 'apt') schedule = 'apartment';
+    else if (group !== null) schedule = temp === 'daylight' ? 'office' : 'apartment';
+    else if (mode === 'baked') schedule = 'mall';
+    const peak = mode === 'realtime' ? 3.2 : (isPodium ? 2.2 : (temp === 'warm' ? 2.7 : 2.5));
+    return {
+      mode,
+      temp,
+      schedule,
+      group,
+      isPodium,
+      peak,
+      colorHex: EMISSIVE_TEMP_COLORS[temp] ?? 0xffb969,
+    };
+  }
+
+  // 2. Legacy aliases (The Stack & Highrise House) mapped into the same two-mode schema
   if (matName.startsWith('Stack_')) {
-    let m = matName.match(/^Stack_Light_Daylight_G(\d+)/);
+    m = matName.match(/^Stack_Light_Daylight_G(\d+)/);
     if (m) {
-      const g = parseInt(m[1], 10);
-      const rank = ((g * 19 + 7) % 32) / 32;
-      const bright = 0.72 + 0.56 * (((g * 13 + 3) % 32) / 31);
-      const occ = Math.max(sampleStackCurve(STACK_OFFICE_CURVE, hour), weatherOfficeFloor);
-      if (occ <= 0.001) return 0;
-      return THREE.MathUtils.smoothstep(occ, rank - 0.015, rank + 0.015) * 2.4 * bright;
+      return { mode: 'baked', temp: 'daylight', schedule: 'office', group: parseInt(m[1], 10), isPodium: false, peak: 2.4, colorHex: EMISSIVE_TEMP_COLORS.daylight };
     }
     m = matName.match(/^Stack_Light_Warm_G(\d+)/);
     if (m) {
-      const g = parseInt(m[1], 10);
-      const rank = ((g * 23 + 11) % 32) / 32;
-      const bright = 0.70 + 0.60 * (((g * 17 + 5) % 32) / 31);
-      const occ = sampleStackCurve(STACK_APARTMENT_CURVE, hour);
-      if (occ <= 0.001) return 0;
-      return THREE.MathUtils.smoothstep(occ, rank - 0.015, rank + 0.015) * 2.7 * bright;
+      return { mode: 'baked', temp: 'warm', schedule: 'apartment', group: parseInt(m[1], 10), isPodium: false, peak: 2.7, colorHex: EMISSIVE_TEMP_COLORS.warm };
     }
     if (matName.startsWith('Stack_Mall_Glow')) {
-      return Math.max(sampleStackCurve(STACK_MALL_CURVE, hour), weatherOfficeFloor * 0.6) * 2.0;
+      return { mode: 'baked', temp: 'daylight', schedule: 'mall', group: null, isPodium: true, peak: 2.0, colorHex: EMISSIVE_TEMP_COLORS.daylight };
     }
     if (matName.startsWith('Stack_Light_Warm')) {
-      return sampleStackCurve(STACK_GARDEN_CURVE, hour) * 3.2;
-    }
-    if (matName === 'Stack_Ceiling_Slab') {
-      // Keep cream ceiling bounce only in daylight; at night unlit floors and
-      // open refuge slabs must stay dark so lit office/apartment suites pop.
-      return 0.32 * sunUpFactor;
+      return { mode: 'realtime', temp: 'warm', schedule: 'garden', group: null, isPodium: false, peak: 3.2, colorHex: EMISSIVE_TEMP_COLORS.warm };
     }
     return null;
   }
-  // Highrise House 64-circuit grouped apartment lighting (same curve as Stack apartments).
-  let m = matName.match(/^CeilingLight_Daylight_G(\d+)/);
+
+  m = matName.match(/^CeilingLight_Daylight_G(\d+)/);
   if (m) {
-    const g = parseInt(m[1], 10);
-    const rank = ((g * 19 + 7) % 32) / 32;
-    const bright = 0.70 + 0.60 * (((g * 13 + 3) % 32) / 31);
-    const occ = sampleStackCurve(STACK_APARTMENT_CURVE, hour);
-    if (occ <= 0.001) return 0;
-    return THREE.MathUtils.smoothstep(occ, rank - 0.015, rank + 0.015) * 2.5 * bright;
+    return { mode: 'baked', temp: 'daylight', schedule: 'apartment', group: parseInt(m[1], 10), isPodium: false, peak: 2.5, colorHex: EMISSIVE_TEMP_COLORS.daylight };
   }
   m = matName.match(/^CeilingLight_Warm_G(\d+)/);
   if (m) {
-    const g = parseInt(m[1], 10);
-    const rank = ((g * 23 + 11) % 32) / 32;
-    const bright = 0.70 + 0.60 * (((g * 17 + 5) % 32) / 31);
-    const occ = sampleStackCurve(STACK_APARTMENT_CURVE, hour);
-    if (occ <= 0.001) return 0;
-    return THREE.MathUtils.smoothstep(occ, rank - 0.015, rank + 0.015) * 2.7 * bright;
+    return { mode: 'baked', temp: 'warm', schedule: 'apartment', group: parseInt(m[1], 10), isPodium: false, peak: 2.7, colorHex: EMISSIVE_TEMP_COLORS.warm };
   }
-  if (matName.startsWith('PodiumCeilingLight_')) {
-    return Math.max(sampleStackCurve(STACK_MALL_CURVE, hour), weatherOfficeFloor * 0.6) * 2.2;
+  m = matName.match(/^PodiumCeilingLight_(Cool|Warm)/);
+  if (m) {
+    const temp = m[1].toLowerCase();
+    return { mode: 'baked', temp, schedule: 'mall', group: null, isPodium: true, peak: 2.2, colorHex: EMISSIVE_TEMP_COLORS[temp] ?? EMISSIVE_TEMP_COLORS.warm };
   }
   return null;
+}
+
+function emissiveLampIntensity(matName, hour, sunUpFactor, weatherOfficeFloor = 0) {
+  if (!matName) return null;
+  if (matName === 'Stack_Ceiling_Slab') {
+    // Keep cream ceiling bounce only in daylight; at night unlit floors and
+    // open refuge slabs must stay dark so lit office/apartment suites pop.
+    return 0.32 * sunUpFactor;
+  }
+  const info = classifyEmissiveMaterial(matName);
+  if (!info) return null;
+
+  if (info.group !== null) {
+    const g = info.group;
+    const isWarm = info.temp === 'warm';
+    const rank = isWarm ? ((g * 23 + 11) % 32) / 32 : ((g * 19 + 7) % 32) / 32;
+    const bright = isWarm
+      ? 0.70 + 0.60 * (((g * 17 + 5) % 32) / 31)
+      : 0.72 + 0.56 * (((g * 13 + 3) % 32) / 31);
+    const curve = info.schedule === 'office' ? STACK_OFFICE_CURVE : STACK_APARTMENT_CURVE;
+    const occ = info.schedule === 'office'
+      ? Math.max(sampleStackCurve(curve, hour), weatherOfficeFloor)
+      : sampleStackCurve(curve, hour);
+    if (occ <= 0.001) return 0;
+    return THREE.MathUtils.smoothstep(occ, rank - 0.015, rank + 0.015) * info.peak * bright;
+  }
+  if (info.schedule === 'mall') {
+    return Math.max(sampleStackCurve(STACK_MALL_CURVE, hour), weatherOfficeFloor * 0.6) * info.peak;
+  }
+  return sampleStackCurve(STACK_GARDEN_CURVE, hour) * info.peak;
 }
 
 function createSnowflakeTexture() {
@@ -427,8 +475,10 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
     /^Stack_(Interior_Wall|Ceiling_Slab|Slabs|Core|Core_Steel|Desk_Wood|Desk_Metal|Desk_Partition)$/;
   const STACK_WALL_OCCLUDER_RE = /^Stack_(Interior_Wall|Core)$/;
   const STACK_SLAB_OCCLUDER_RE = /^Stack_(Slabs|Ceiling_Slab)$/;
-  const STACK_EMITTER_RE =
-    /^Stack_(Light_(Daylight|Warm)_G\d+|Mall_Glow|Light_Warm)/;
+  const isBakedInteriorEmitter = (name) => {
+    const info = classifyEmissiveMaterial(name);
+    return Boolean(info && info.mode === 'baked');
+  };
   // Exact 1.25 m X/Z and 2.0 m Y voxel pitch aligned to The Stack's 1.25 m
   // curtain-wall mullions, mullion-aligned apartment walls (N/S & E/W), |z| = 12.5 m
   // corridor walls, and 4 m apartment slabs (y = 175 + 4f).
@@ -540,7 +590,7 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
       const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
       _toLocal.multiplyMatrices(invMat, obj.matrixWorld);
       for (const mat of mats) {
-        if (!mat || !STACK_EMITTER_RE.test(mat.name || '')) continue;
+        if (!mat || !isBakedInteriorEmitter(mat.name || '')) continue;
         const step = Math.max(1, Math.floor(pos.count / 2400));
         for (let vi = 0; vi < pos.count; vi += step) {
           _v0.fromBufferAttribute(pos, vi).applyMatrix4(_toLocal);
@@ -752,8 +802,18 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
   const HOUSE_INTERIOR_WALL_RE = /^House_Interior_Wall$/;
   const HOUSE_CONCRETE_RE = /^Concrete$/;
   const HOUSE_SPANDREL_RE = /^Spandrel$/;
-  const HOUSE_TOWER_EMITTER_RE = /^CeilingLight_(Daylight|Warm)_G\d+/;
-  const HOUSE_PODIUM_EMITTER_RE = /^PodiumCeilingLight_/;
+  const isHouseTowerEmitter = (name) => {
+    const info = classifyEmissiveMaterial(name);
+    return Boolean(info && info.mode === 'baked' && info.group !== null);
+  };
+  const isHousePodiumEmitter = (name) => {
+    const info = classifyEmissiveMaterial(name);
+    return Boolean(info && info.mode === 'baked' && info.isPodium);
+  };
+  const isHouseSkyGardenEmitter = (name) => {
+    const info = classifyEmissiveMaterial(name);
+    return Boolean(info && info.mode === 'baked' && !info.isPodium && info.group === null);
+  };
   const HOUSE_TEX_W = 64;
   const HOUSE_TEX_H = 128;
 
@@ -826,7 +886,7 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
       if (Array.isArray(obj.material) && groups && groups.length > 0) {
         for (const g of groups) {
           const mat = mats[g.materialIndex];
-          if (!mat || !HOUSE_TOWER_EMITTER_RE.test(mat.name || '')) continue;
+          if (!mat || !isHouseTowerEmitter(mat.name || '')) continue;
           const step = g.count > 8000 ? 4 : 1;
           if (idx) {
             const end = Math.min(idx.count, g.start + g.count);
@@ -838,7 +898,7 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
         }
       } else {
         for (const mat of mats) {
-          if (!mat || !HOUSE_TOWER_EMITTER_RE.test(mat.name || '')) continue;
+          if (!mat || !isHouseTowerEmitter(mat.name || '')) continue;
           const step = pos.count > 8000 ? 4 : 1;
           for (let vi = 0; vi < pos.count; vi += step) registerVertex(mat, pos, vi);
         }
@@ -858,6 +918,7 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
     const uInvT1 = uniform(invT1);
     const uInvT2 = uniform(invT2);
     const uPodiumGlow = uniform(new THREE.Color(0x000000));
+    const uSkyGardenGlow = uniform(new THREE.Color(0x000000));
 
     // build_house.py constructs boxes with inward-wound faces (_BOX_FACES), so
     // raw vertex normalWorld points INTO the wall/slab rather than into the room.
@@ -922,6 +983,17 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
     const podiumLight = uPodiumGlow.mul(podiumFactor);
     const arcadeSpandrelLight = inArcade.and(isSoffit).select(uPodiumGlow.mul(arcadeGrad).mul(0.85), vec3(0.0));
 
+    // Pre-baked warm bounce for Tower 1 & Tower 2 open sky-garden refuge decks (f = 19..20, 38..39)
+    const fT1 = floor(lp1.y.sub(34.0).div(4.0));
+    const fT2 = floor(lp2.y.sub(34.0).div(4.0));
+    const inT1Refuge = abs(lp1.x).lessThan(38.0).and(abs(lp1.z).lessThan(20.0)).and(
+      fT1.equal(19.0).or(fT1.equal(20.0)),
+    );
+    const inT2Refuge = abs(lp2.x).lessThan(42.0).and(abs(lp2.z).lessThan(20.0)).and(
+      fT2.equal(19.0).or(fT2.equal(20.0)).or(fT2.equal(38.0)).or(fT2.equal(39.0)),
+    );
+    const skyGardenLight = inT1Refuge.or(inT2Refuge).select(uSkyGardenGlow.mul(isHorizSurf.select(float(0.95), float(0.45))), vec3(0.0));
+
     // House_Interior_Wall has bright cream albedo (~0.88); Concrete slabs have
     // darker albedo (~0.43), so Concrete gets a compensating multiplier so lit
     // ceilings and walls read together as a crisp luminous room behind the glass.
@@ -929,7 +1001,7 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
     const uConcreteStrength = uniform(1.65);
     const wallEmissiveNode = materialColor.rgb.mul(towerLight.mul(uWallStrength)).add(materialEmissive);
     const concreteEmissiveNode = materialColor.rgb
-      .mul(towerLight.mul(uConcreteStrength).add(podiumLight))
+      .mul(towerLight.mul(uConcreteStrength).add(podiumLight).add(skyGardenLight))
       .add(materialEmissive);
     const spandrelEmissiveNode = materialColor.rgb.mul(arcadeSpandrelLight).add(materialEmissive);
 
@@ -965,6 +1037,7 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
       uInvT1,
       uInvT2,
       uPodiumGlow,
+      uSkyGardenGlow,
       roomCells: [...roomMap.values()],
       lastSig: undefined,
     };
@@ -1010,13 +1083,17 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
     }
     tex.needsUpdate = true;
 
-    // Gentle warm soffit bounce for the continuous podium arcade when podium lights are on
+    // Gentle warm soffit bounce for the continuous podium arcade & sky-garden refuge levels
     let podiumInten = 0;
+    let skyGardenInten = 0;
     if (entry.lampMaterials) {
       for (let i = 0; i < entry.lampMaterials.length; i++) {
         const m = entry.lampMaterials[i];
-        if (HOUSE_PODIUM_EMITTER_RE.test(m.name || '')) {
+        const mName = m.name || '';
+        if (isHousePodiumEmitter(mName)) {
           podiumInten = Math.max(podiumInten, m.emissiveIntensity ?? 0);
+        } else if (isHouseSkyGardenEmitter(mName)) {
+          skyGardenInten = Math.max(skyGardenInten, m.emissiveIntensity ?? 0);
         }
       }
     }
@@ -1025,6 +1102,12 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
       vol.uPodiumGlow.value.setRGB(1.0 * ps, 0.93 * ps, 0.82 * ps);
     } else {
       vol.uPodiumGlow.value.setRGB(0, 0, 0);
+    }
+    if (skyGardenInten > 0.04) {
+      const gs = Math.min(1.05, (skyGardenInten / 3.2) * 0.92);
+      vol.uSkyGardenGlow.value.setRGB(1.0 * gs, 0.88 * gs, 0.72 * gs);
+    } else {
+      vol.uSkyGardenGlow.value.setRGB(0, 0, 0);
     }
   }
 
@@ -1084,11 +1167,21 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
     if (!force && _lampFocus.distanceToSquared(lastPoolSortPos) < 64) return;
     lastPoolSortPos.copy(_lampFocus);
 
-    const ranked = allLampSpots
+    const combined = [];
+    for (let i = 0; i < allLampSpots.length; i++) combined.push(allLampSpots[i]);
+    for (let e = 0; e < placed.length; e++) {
+      const entry = placed[e];
+      if (entry.hidden || !entry.realtimeLampSpots?.length) continue;
+      for (let j = 0; j < entry.realtimeLampSpots.length; j++) {
+        combined.push(entry.realtimeLampSpots[j]);
+      }
+    }
+    const ranked = combined
       .map((spot) => {
         const dx = spot.x - _lampFocus.x;
+        const dy = (spot.y - _lampFocus.y) * 0.5;
         const dz = spot.z - _lampFocus.z;
-        return { spot, d2: dx * dx + dz * dz };
+        return { spot, d2: dx * dx + dy * dy + dz * dz };
       })
       .sort((a, b) => a.d2 - b.d2);
 
@@ -1100,7 +1193,8 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
         continue;
       }
       pt.position.set(item.spot.x, item.spot.y, item.spot.z);
-      pt.intensity = currentGlowFactor * 26.0;
+      pt.color.setHex(item.spot.colorHex ?? 0xffb969);
+      pt.intensity = currentGlowFactor * (item.spot.intensityScale ?? 26.0);
     }
   }
 
@@ -1542,13 +1636,41 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
     for (const entry of placed) {
       if (!entry.lampMaterials) {
         entry.lampMaterials = [];
+        entry.realtimeLampSpots = [];
+        entry.group.updateMatrixWorld(true);
+        const rtBuckets = new Map();
+        const _rtV = new THREE.Vector3();
         entry.group.traverse((obj) => {
           if (!obj.isMesh) return;
           const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-          for (const mat of mats) {
+          const pos = obj.geometry?.attributes?.position;
+          const groups = obj.geometry?.groups;
+          const idx = obj.geometry?.index;
+          const collectRealtimeVertices = (matInfo, start, count) => {
+            if (!pos) return;
+            const step = Math.max(1, Math.floor(count / 600));
+            for (let k = start; k < start + count; k += step) {
+              const vi = idx ? idx.getX(k) : k;
+              if (vi >= pos.count) continue;
+              _rtV.fromBufferAttribute(pos, vi).applyMatrix4(obj.matrixWorld);
+              const cellKey = `${Math.round(_rtV.x / 4)}|${Math.round(_rtV.y / 4)}|${Math.round(_rtV.z / 4)}|${matInfo.colorHex}`;
+              if (!rtBuckets.has(cellKey)) {
+                rtBuckets.set(cellKey, {
+                  x: _rtV.x,
+                  y: _rtV.y,
+                  z: _rtV.z,
+                  colorHex: matInfo.colorHex,
+                  intensityScale: 20.0,
+                });
+              }
+            }
+          };
+          for (let mi = 0; mi < mats.length; mi++) {
+            const mat = mats[mi];
             if (!mat) continue;
-            const isGroupedFixture = /^(Stack_(Light_|Mall_Glow|Ceiling_Slab)|CeilingLight_(Warm|Daylight)_G|PodiumCeilingLight_)/.test(mat.name || '');
-            if (!isGroupedFixture && mat.userData.lampBase === undefined && (mat.emissiveIntensity ?? 0) <= 1) {
+            const info = classifyEmissiveMaterial(mat.name || '');
+            const isTracked = Boolean(info) || mat.name === 'Stack_Ceiling_Slab';
+            if (!isTracked && mat.userData.lampBase === undefined && (mat.emissiveIntensity ?? 0) <= 1) {
               continue;
             }
             if (mat.userData.lampBase === undefined) {
@@ -1557,13 +1679,24 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
             if (!entry.lampMaterials.includes(mat)) {
               entry.lampMaterials.push(mat);
             }
+            if (info && info.mode === 'realtime' && pos) {
+              if (Array.isArray(obj.material) && groups && groups.length > 0) {
+                for (const g of groups) {
+                  if (g.materialIndex === mi) collectRealtimeVertices(info, g.start, g.count);
+                }
+              } else {
+                collectRealtimeVertices(info, 0, idx ? idx.count : pos.count);
+              }
+            }
           }
         });
+        entry.realtimeLampSpots = Array.from(rtBuckets.values());
+        if (entry.realtimeLampSpots.length) lastPoolSortPos.set(1e9, 1e9, 1e9);
       }
       for (const mat of entry.lampMaterials) {
-        const stackIntensity = stackLampIntensity(mat.name, h, sunUpFactor, weatherOfficeFloor);
-        if (stackIntensity !== null) {
-          mat.emissiveIntensity = stackIntensity;
+        const lampIntensity = emissiveLampIntensity(mat.name, h, sunUpFactor, weatherOfficeFloor);
+        if (lampIntensity !== null) {
+          mat.emissiveIntensity = lampIntensity;
         } else {
           mat.emissiveIntensity = mat.userData.lampBase * lampBoost;
         }
