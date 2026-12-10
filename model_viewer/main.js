@@ -223,8 +223,36 @@ function sampleStackCurve(curve, hour) {
 }
 
 function stackLampIntensity(matName, hour, daylight) {
-  if (!matName || !matName.startsWith('Stack_')) return null;
-  let m = matName.match(/^Stack_Light_Daylight_G(\d+)/);
+  if (!matName) return null;
+  if (matName === 'Stack_Ceiling_Slab') return 0.32 * daylight;
+
+  let m = matName.match(
+    /^Emissive_(Baked|Realtime)_(Warm|Daylight|Cool)(?:_(Office|Apt|Mall|Podium|Garden|Arcade))?(?:_G(\d+))?/i,
+  );
+  if (m) {
+    const mode = m[1].toLowerCase();
+    const temp = m[2].toLowerCase();
+    const role = m[3] ? m[3].toLowerCase() : null;
+    const g = m[4] ? parseInt(m[4], 10) : null;
+    if (g !== null) {
+      const isWarm = temp === 'warm';
+      const rank = isWarm ? ((g * 23 + 11) % 32) / 32 : ((g * 19 + 7) % 32) / 32;
+      const bright = isWarm
+        ? 0.70 + 0.60 * (((g * 17 + 5) % 32) / 31)
+        : 0.72 + 0.56 * (((g * 13 + 3) % 32) / 31);
+      const curve = role === 'office' || (!role && temp === 'daylight') ? STACK_OFFICE_CURVE : STACK_APARTMENT_CURVE;
+      const occ = sampleStackCurve(curve, hour);
+      if (occ <= 0.001) return 0;
+      return smoothstep(rank - 0.015, rank + 0.015, occ) * (isWarm ? 2.7 : 2.5) * bright;
+    }
+    if (role === 'mall' || role === 'podium') {
+      return sampleStackCurve(STACK_MALL_CURVE, hour) * 2.2;
+    }
+    return sampleStackCurve(STACK_GARDEN_CURVE, hour) * (mode === 'realtime' ? 3.2 : 2.6);
+  }
+
+  if (!matName.startsWith('Stack_')) return null;
+  m = matName.match(/^Stack_Light_Daylight_G(\d+)/);
   if (m) {
     const g = parseInt(m[1], 10);
     const rank = ((g * 19 + 7) % 32) / 32;
@@ -248,9 +276,6 @@ function stackLampIntensity(matName, hour, daylight) {
   if (matName.startsWith('Stack_Light_Warm')) {
     return sampleStackCurve(STACK_GARDEN_CURVE, hour) * 3.2;
   }
-  if (matName === 'Stack_Ceiling_Slab') {
-    return 0.32 * daylight;
-  }
   return null;
 }
 
@@ -264,7 +289,7 @@ function collectLampMaterials() {
     const materials = Array.isArray(object.material) ? object.material : [object.material];
     for (const material of materials) {
       if (!material) continue;
-      const isStackFixture = /^Stack_(Light_|Mall_Glow|Ceiling_Slab)/.test(material.name || '');
+      const isStackFixture = /^(Emissive_(Baked|Realtime)_|Stack_(Light_|Mall_Glow|Ceiling_Slab))/i.test(material.name || '');
       if (!isStackFixture && material.userData.lampBase === undefined && (material.emissiveIntensity ?? 0) <= 0.5) {
         continue;
       }

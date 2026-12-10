@@ -141,7 +141,7 @@ blender --background --factory-startup --python-exit-code 1 \
 npm run gltf:optimize -- \
   model_viewer/assets/the_stack.glb \
   model_viewer/assets/the_stack.optimized.glb \
-  --compress meshopt
+  --compress meshopt --palette false
 ```
 
 The browser loads `model_viewer/assets/the_stack.optimized.glb`. Material merging is enabled by default because browser performance is more sensitive to draw calls than to this model's triangle count. It preserves the geometry, floor slabs, and triangle count; it only reduces the number of independent mesh primitives. Blender EEVEE glass node graphs are translated on the in-memory export copy to glTF transmission/IOR/specular/clearcoat properties so the browser keeps the source glass's transparency and reflection semantics. The `.blend` file is never saved by the exporter. To export without this web optimization:

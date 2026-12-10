@@ -2620,10 +2620,10 @@ def make_stack_light(name, emission_color, strength, web_roughness=0.45):
 
 def build_materials():
     mall_glow = make_stack_light(
-        "Stack_Mall_Glow", materials.CEILING_LIGHT_DAYLIGHT, strength=16.0,
+        "Emissive_Baked_Daylight_Mall", materials.CEILING_LIGHT_DAYLIGHT, strength=16.0,
         web_roughness=0.50)
     garden_lamp = make_stack_light(
-        "Stack_Light_Warm", materials.CEILING_LIGHT_WARM,
+        "Emissive_Realtime_Warm_Garden", materials.CEILING_LIGHT_WARM,
         strength=ROOM_LIGHT_STRENGTH, web_roughness=0.48)
     mats = {
         "glass_cool": make_oneway_glass_outer(
@@ -2700,14 +2700,14 @@ def build_materials():
     }
     for g in range(1, OFFICE_LIGHT_GROUPS + 1):
         mats[f"light_daylight_g{g:02d}"] = make_stack_light(
-            f"Stack_Light_Daylight_G{g:02d}",
+            f"Emissive_Baked_Daylight_Office_G{g:02d}",
             materials.CEILING_LIGHT_DAYLIGHT,
             ROOM_LIGHT_STRENGTH,
             web_roughness=0.400 + 0.002 * g,
         )
     for g in range(1, APARTMENT_LIGHT_GROUPS + 1):
         mats[f"light_warm_g{g:02d}"] = make_stack_light(
-            f"Stack_Light_Warm_G{g:02d}",
+            f"Emissive_Baked_Warm_Apt_G{g:02d}",
             materials.CEILING_LIGHT_WARM,
             ROOM_LIGHT_STRENGTH,
             web_roughness=0.400 + 0.002 * g,
