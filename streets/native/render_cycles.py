@@ -56,6 +56,12 @@ except ModuleNotFoundError:
 HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
+from cycles_anime import (
+    configure_anime_render,
+    enhance_cycles_anime_materials,
+    set_world_anime_atmosphere,
+    setup_anime_compositor,
+)
 from cycles_interiors import upgrade_cycles_interiors
 from cycles_realism import (
     animate_camera_walk,
@@ -178,7 +184,7 @@ def argv():
         "sky": "day", "hour": None, "weather": "clear", "intensity": 0.75,
         "view": "street", "model": DEFAULT_MODEL, "samples": None, "width": 1920,
         "height": 1080, "tag": None, "pos": None, "target": None, "dir": None, "fov": None,
-        "cinematic": True, "wetness": None, "focus_dist": 32.0, "fstop": 5.6,
+        "cinematic": True, "anime": False, "wetness": None, "focus_dist": 32.0, "fstop": 5.6,
         "mist": 0.36, "bloom": 0.15, "frames": 1, "fps": 24, "glide_dist": 14.0,
         "truck_dist": 0.0, "place": None,
     }
@@ -212,6 +218,10 @@ def argv():
             opts["dir"] = _parse_vec3(args[i + 1]); i += 2
         elif args[i] == "--fov":
             opts["fov"] = float(args[i + 1]); i += 2
+        elif args[i] == "--anime":
+            opts["anime"] = True; i += 1
+        elif args[i] in ("--no-anime", "--realistic"):
+            opts["anime"] = False; i += 1
         elif args[i] == "--no-cinematic":
             opts["cinematic"] = False; i += 1
         elif args[i] == "--wetness":
@@ -380,20 +390,64 @@ STACK_OCCUPANCY = {
 }
 
 
+def _parse_unified_emissive(mat_name):
+    """Parse canonical `Emissive_<Baked|Realtime>_<Warm|Daylight|Cool>[_<Role>][_G<NN>]`
+    (with optional `_Web`, `_glTF`, or `.001` suffixes) as well as legacy aliases."""
+    import re
+
+    clean = re.sub(r"\.\d+$", "", mat_name or "")
+    clean = re.sub(r"_(?:Web|glTF)$", "", clean, flags=re.IGNORECASE)
+    m = re.match(
+        r"^Emissive_(Baked|Realtime)_(Warm|Daylight|Cool)(?:_(Office|Apt|Mall|Podium|Garden|Arcade))?(?:_G(\d+))?$",
+        clean,
+        flags=re.IGNORECASE,
+    )
+    if m:
+        mode = m.group(1).lower()
+        temp = m.group(2).lower()
+        role = (m.group(3) or "").lower()
+        grp = int(m.group(4)) if m.group(4) else None
+        if role in ("mall", "podium"):
+            sched = "mall"
+        elif role == "office":
+            sched = "office"
+        elif role == "apt":
+            sched = "apartment"
+        elif grp is not None:
+            sched = "office" if temp == "daylight" else "apartment"
+        elif mode == "baked":
+            sched = "mall"
+        else:
+            sched = "garden"
+        return {"mode": mode, "temp": temp, "role": role, "schedule": sched, "group": grp}
+    return None
+
+
+def _circuit_group_factor(group_idx, schedule, temp, occ):
+    is_warm = temp == "warm"
+    a, b, c, d = (23, 11, 17, 5) if is_warm else (19, 7, 13, 3)
+    rank = ((group_idx * a + b) % 32) / 32.0
+    target_occ = occ.get(schedule, 0.0)
+    if rank >= target_occ:
+        return 0.0
+    lo, span = (0.70, 0.60) if is_warm else (0.72, 0.56)
+    return lo + span * (((group_idx * c + d) % 32) / 31.0)
+
+
 def _stack_circuit_factor(mat_name, occ):
-    for prefix, key, a, b, c, d in (
-        ("Stack_Light_Daylight_G", "office", 19, 7, 13, 3),
-        ("Stack_Light_Warm_G", "apartment", 23, 11, 17, 5),
+    info = _parse_unified_emissive(mat_name)
+    if info is not None:
+        if info["group"] is not None:
+            return _circuit_group_factor(info["group"], info["schedule"], info["temp"], occ)
+        return occ.get(info["schedule"], 1.0)
+    for prefix, key, temp in (
+        ("Stack_Light_Daylight_G", "office", "daylight"),
+        ("Stack_Light_Warm_G", "apartment", "warm"),
     ):
         if mat_name.startswith(prefix):
             tail = mat_name[len(prefix):].split("_", 1)[0]
             if tail.isdigit():
-                g = int(tail)
-                rank = ((g * a + b) % 32) / 32.0
-                if rank >= occ[key]:
-                    return 0.0
-                lo, span = (0.72, 0.56) if key == "office" else (0.70, 0.60)
-                return lo + span * (((g * c + d) % 32) / 31.0)
+                return _circuit_group_factor(int(tail), key, temp, occ)
     if "Mall_Glow" in mat_name:
         return occ["mall"]
     if mat_name.startswith("Stack_Light_Warm"):
@@ -402,18 +456,19 @@ def _stack_circuit_factor(mat_name, occ):
 
 
 def _house_circuit_factor(mat_name, occ):
-    for prefix, a, b, c, d in (
-        ("CeilingLight_Daylight_G", 19, 7, 13, 3),
-        ("CeilingLight_Warm_G", 23, 11, 17, 5),
+    info = _parse_unified_emissive(mat_name)
+    if info is not None:
+        if info["group"] is not None:
+            return _circuit_group_factor(info["group"], info["schedule"], info["temp"], occ)
+        return occ.get(info["schedule"], 1.0)
+    for prefix, temp in (
+        ("CeilingLight_Daylight_G", "daylight"),
+        ("CeilingLight_Warm_G", "warm"),
     ):
         if mat_name.startswith(prefix):
             tail = mat_name[len(prefix):].split("_", 1)[0]
             if tail.isdigit():
-                g = int(tail)
-                rank = ((g * a + b) % 32) / 32.0
-                if rank >= occ["apartment"]:
-                    return 0.0
-                return 0.70 + 0.60 * (((g * c + d) % 32) / 31.0)
+                return _circuit_group_factor(int(tail), "apartment", temp, occ)
     if mat_name.startswith("PodiumCeilingLight_"):
         return occ["mall"]
     return 1.0
@@ -453,52 +508,51 @@ def apply_emission(emissions, street_scale, tower_scale, atmo=None, sky="blue", 
     blue_w = atmo["blue_hour_factor"] if atmo is not None else (1.0 if sky == "blue" else 0.0)
     any_tower_on = max(occ["office"], occ["apartment"], occ["mall"], occ["garden"]) > 0.01
     for node, base, mat_name in emissions:
-        if mat_name.startswith("Stack_"):
+        uinfo = _parse_unified_emissive(mat_name)
+        is_stack_mat = mat_name.startswith("Stack_") or (uinfo is not None and "_Web" in mat_name)
+        if is_stack_mat:
             if base > 20.0:
                 node.inputs["Emission Strength"].default_value = base * tower_scale
             elif not any_tower_on:
                 node.inputs["Emission Strength"].default_value = 0.0
             elif "Ceiling_Slab" in mat_name:
-                # Let Cycles real indirect lighting illuminate only lit suites;
-                # unlit suites and open refuge ceilings stay naturally shaded.
                 node.inputs["Emission Strength"].default_value = 0.0
-            elif "Mall_Glow" in mat_name:
+            elif "Mall_Glow" in mat_name or (uinfo and uinfo["role"] == "mall"):
                 factor = _stack_circuit_factor(mat_name, occ)
-                node.inputs["Emission Strength"].default_value = base * lerp(1.45, 1.35, blue_w) * factor
-            elif mat_name.startswith(("Stack_Light_Warm_G", "Stack_Light_Daylight_G")):
+                node.inputs["Emission Strength"].default_value = base * lerp(1.35, 1.25, blue_w) * factor
+            elif mat_name.startswith(("Stack_Light_Warm_G", "Stack_Light_Daylight_G")) or (uinfo and uinfo["group"] is not None):
                 factor = _stack_circuit_factor(mat_name, occ)
                 _set_stack_gi_emission(
                     mat_name,
                     node,
-                    direct_strength=base * 3.5 * factor,
+                    direct_strength=base * 3.4 * factor,
                     gi_strength=base * 18.0 * factor,
                 )
             else:
                 factor = _stack_circuit_factor(mat_name, occ)
                 node.inputs["Emission Strength"].default_value = base * 3.0 * factor
-        elif mat_name in tower_materials:
+        elif mat_name in tower_materials or uinfo is not None:
             if not any_tower_on:
                 node.inputs["Emission Strength"].default_value = 0.0
-            elif mat_name.startswith(("CeilingLight_Daylight_G", "CeilingLight_Warm_G")):
+            elif mat_name.startswith(("CeilingLight_Daylight_G", "CeilingLight_Warm_G")) or (uinfo and uinfo["group"] is not None):
                 factor = _house_circuit_factor(mat_name, occ)
-                # Separate direct fixture radiance from indirect room GI (as in Stack),
-                # with higher GI to compensate for Highrise House's 0.43 Concrete albedo.
                 _set_stack_gi_emission(
                     mat_name,
                     node,
                     direct_strength=base * 3.4 * factor,
                     gi_strength=base * 24.0 * factor,
                 )
-            elif mat_name.startswith("PodiumCeilingLight_"):
+            elif mat_name.startswith("PodiumCeilingLight_") or (uinfo and uinfo["role"] in ("podium", "mall")):
                 factor = _house_circuit_factor(mat_name, occ)
-                # Keep tiny 14-18 cm starfield globes crisp without blowing out into bloom blobs;
-                # broad mall/pilotis/arcade fill is provided by add_house_podium_lights().
                 _set_stack_gi_emission(
                     mat_name,
                     node,
                     direct_strength=base * 2.6 * factor,
                     gi_strength=base * 14.0 * factor,
                 )
+            elif uinfo and uinfo["mode"] == "realtime":
+                factor = _house_circuit_factor(mat_name, occ)
+                node.inputs["Emission Strength"].default_value = base * 3.2 * factor
             elif base <= 5.0:
                 factor = _house_circuit_factor(mat_name, occ)
                 podium_boost = 2.0 if "Podium" in mat_name else 1.0
@@ -956,15 +1010,19 @@ def main():
     emissions = emission_materials()
 
     # Unified Web-matched exposure, sky dome, directional sun/moon, streetlamps, and emissives
-    base_exposure = lerp(0.25 if opts["cinematic"] else 0.0, -1.0, smoothstep(atmo["sun_up_factor"], 0.15, 0.95))
+    base_exposure = lerp(0.25 if (opts["cinematic"] or opts["anime"]) else 0.0, -1.0, smoothstep(atmo["sun_up_factor"], 0.15, 0.95))
     if atmo["weather"] in ("rain", "fog"):
         base_exposure += 0.15 * atmo["intensity"]
     scene.view_settings.exposure = base_exposure
 
-    set_world_web_atmosphere(atmo, scene_exposure=base_exposure)
+    if opts["anime"]:
+        set_world_anime_atmosphere(atmo, scene_exposure=base_exposure)
+    else:
+        set_world_web_atmosphere(atmo, scene_exposure=base_exposure)
     kd = atmo["key_dir_blender"]
     sun_energy = max(0.12, atmo["key_web_intensity"] * (1.22 if atmo["sun_elev_deg"] > -1.5 else 0.52))
-    add_sun((-kd[0], -kd[1], -kd[2]), sun_energy, atmo["key_color"], angle_deg=atmo["key_angle_deg"])
+    sun_angle = min(atmo["key_angle_deg"], 1.1) if (opts["anime"] and atmo["weather"] == "clear") else atmo["key_angle_deg"]
+    add_sun((-kd[0], -kd[1], -kd[2]), sun_energy, atmo["key_color"], angle_deg=sun_angle)
 
     glow = atmo["glow_factor"]
     if glow > 0.04:
@@ -980,7 +1038,25 @@ def main():
     samples = opts["samples"] or default_samples
 
     configure_render(samples, opts["width"], opts["height"])
-    if opts["cinematic"]:
+    if opts["anime"]:
+        eff_wetness = opts["wetness"] if opts["wetness"] is not None else atmo["wetness"]
+        configure_anime_render(scene, cam_obj=cam_obj)
+        enhance_cycles_anime_materials(
+            atmo,
+            skip_materials=tower_materials,
+            wetness=eff_wetness,
+            snow_cover=atmo["snow_cover"],
+            cam_obj=cam_obj,
+        )
+        setup_anime_compositor(
+            scene,
+            atmo=atmo,
+            scene_exposure=base_exposure,
+            mist_strength=opts["mist"],
+            bloom_strength=opts["bloom"],
+            cam_obj=cam_obj,
+        )
+    elif opts["cinematic"]:
         eff_wetness = opts["wetness"] if opts["wetness"] is not None else atmo["wetness"]
         enhance_cycles_materials(wetness=eff_wetness, skip_materials=tower_materials, snow_cover=atmo["snow_cover"])
         configure_camera_optics(cam_obj, focus_dist=opts["focus_dist"], fstop=opts["fstop"])
@@ -990,7 +1066,8 @@ def main():
         scene.view_settings.look = "None"
 
     sky_label = f"h{int(hour):02d}{int(round((hour % 1) * 60)):02d}" if opts["hour"] is not None else opts["sky"]
-    tag = opts["tag"] or f"{atmo['weather']}-{sky_label}"
+    default_tag = f"anime-{atmo['weather']}-{sky_label}" if opts["anime"] else f"{atmo['weather']}-{sky_label}"
+    tag = opts["tag"] or default_tag
     if opts["tag"] is None and model_id != DEFAULT_MODEL:
         tag += f"-{model_id}"
 

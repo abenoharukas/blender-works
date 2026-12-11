@@ -1158,9 +1158,12 @@ function buildPythonRenderCmd() {
   const fov = camera.fov.toFixed(0);
   const tag = `${weather}-${sky}`;
   const args = `--sky ${sky} --pos ${pos} --dir ${dir} --fov ${fov} --tag ${tag}`;
+  const cyclesArgs = animeStyle.isEnabled()
+    ? `--anime --sky ${sky} --hour ${hour.toFixed(2)} --weather ${weather} --pos ${pos} --dir ${dir} --fov ${fov} --tag anime-${tag}`
+    : args;
   return [
     `python3 streets/native/render_threert.py ${args}`,
-    `python3 streets/native/render_cycles.py ${args}`,
+    `python3 streets/native/render_cycles.py ${cyclesArgs}`,
   ].join('\n');
 }
 
