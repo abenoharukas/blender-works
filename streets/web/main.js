@@ -4,7 +4,7 @@
 // Also serves as the live interactive 3D viewport inside ComfyUI (`?embed=comfy`),
 // receiving declarative `TownSpec` updates via `postMessage` (`bw:applyTownSpec`).
 import * as THREE from 'three/webgpu';
-import { pass } from 'three/tsl';
+import { pass, renderOutput } from 'three/tsl';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -34,6 +34,7 @@ import {
   formatHour,
   phaseLabel,
 } from './atmosphere.js';
+import { createAnimeSharedUniforms, createAnimeStyleSystem } from './anime-style.js';
 
 const urlParams = new URLSearchParams(window.location.search);
 const isComfyEmbed = urlParams.get('embed') === 'comfy';
@@ -84,6 +85,7 @@ const timeSpeedBtn = document.querySelector('#time-speed');
 const weatherIntensityEl = document.querySelector('#weather-intensity');
 const weatherIntensityVal = document.querySelector('#weather-intensity-val');
 const intensityRow = document.querySelector('.intensity-row');
+const toggleAnimeEl = document.querySelector('#toggle-anime');
 const toggleBloomEl = document.querySelector('#toggle-bloom');
 const toggleFogEl = document.querySelector('#toggle-fog');
 const toggleRainEl = document.querySelector('#toggle-rain');
@@ -184,12 +186,20 @@ const DEFAULT_FOV_DEG = 52;
 const camera = new THREE.PerspectiveCamera(DEFAULT_FOV_DEG, 1, 1.5, 24000);
 
 // Subtle HDR light-only bloom (high threshold so only emissive lamps/fixtures glow softly).
+// Manual outputColorTransform lets PostProcessing switch cleanly between Realistic ACES+Bloom
+// and the 4-stage 80s Gouache + Cel-Anime Rostrum Stand & Film Halation pipeline.
 const postProcessing = new THREE.PostProcessing(renderer);
+postProcessing.outputColorTransform = false;
 const scenePass = pass(scene, camera);
 const scenePassColor = scenePass.getTextureNode('output');
 const bloomPass = bloom(scenePassColor, 0.15, 0.35, 1.15);
 bloomPass.smoothWidth.value = 0.25;
-postProcessing.outputNode = scenePassColor.add(bloomPass);
+const realisticOutputNode = renderOutput(
+  scenePassColor.add(bloomPass),
+  THREE.ACESFilmicToneMapping,
+  THREE.SRGBColorSpace,
+);
+postProcessing.outputNode = realisticOutputNode;
 
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
@@ -313,11 +323,27 @@ function syncPlotFillers() {
     fillerGroup.visible = !reservedPlots.has(plotIdx);
   }
 }
-const atmosphere = createAtmosphereSystem({ scene, renderer, camera, controls, placed });
+const animeUniforms = createAnimeSharedUniforms();
+const atmosphere = createAtmosphereSystem({
+  scene,
+  renderer,
+  camera,
+  controls,
+  placed,
+  animeUniforms,
+});
+const animeStyle = createAnimeStyleSystem({
+  scene,
+  camera,
+  scenePassColor,
+  placed,
+  sharedUniforms: animeUniforms,
+});
 atmosphere.registerStreetMaterials(streetGroup.userData.mats);
 atmosphere.registerLampSpots(streetGroup.userData.lampSpots);
+animeStyle.registerStreetGroup(streetGroup);
 syncPlotFillers();
-window.__playground = { THREE, scene, camera, controls, renderer, placed, atmosphere };
+window.__playground = { THREE, scene, camera, controls, renderer, placed, atmosphere, animeStyle };
 let nextTicket = 1;
 let loadDepth = 0;
 
@@ -520,6 +546,7 @@ async function _runApplyTownSpec(rawSpec, { animateCamera = false, forceRebuild 
     currentGeomSig = nextGeomSig;
     atmosphere.registerStreetMaterials(streetGroup.userData.mats);
     atmosphere.registerLampSpots(streetGroup.userData.lampSpots);
+    animeStyle.registerStreetGroup(streetGroup);
     syncPlotFillers();
     rebuiltGeometry = true;
 
@@ -701,6 +728,7 @@ window.addEventListener('keydown', (event) => {
   if (key === 'h') applyView('mall');
   if (key === 'o') applyView('overview');
   if (key === 'p') togglePlay();
+  if (key === 'c') setAnimeMode(!animeStyle.isEnabled(), { announce: true });
   if (event.key === '[') {
     atmosphere.setTime(atmosphere.state.hour - 1);
     syncEnvUI();
@@ -941,9 +969,22 @@ function syncEnvUI() {
   weatherIntensityVal.textContent = `${Math.round(intensity * 100)}%`;
   intensityRow.classList.toggle('is-disabled', weather === 'clear');
 
+  if (toggleAnimeEl) toggleAnimeEl.checked = animeStyle.isEnabled();
   if (toggleBloomEl) toggleBloomEl.checked = bloomEnabled;
   if (toggleFogEl) toggleFogEl.checked = fogEnabled;
   if (toggleRainEl) toggleRainEl.checked = weather === 'rain';
+}
+
+function setAnimeMode(next, { announce = false } = {}) {
+  const active = animeStyle.setEnabled(next);
+  postProcessing.outputNode = active ? animeStyle.postNode : realisticOutputNode;
+  postProcessing.needsUpdate = true;
+  if (toggleAnimeEl) toggleAnimeEl.checked = active;
+  markDirty(3);
+  if (announce) {
+    showToast(active ? 'Cel-Anime style · 赛璐璐风格已开启' : 'Realistic PBR · 写实渲染已恢复');
+  }
+  return active;
 }
 
 function togglePlay() {
@@ -1024,15 +1065,22 @@ weatherIntensityEl.addEventListener('change', () => {
   syncEnvUI();
   scheduleAtmosUpdate({ final: true });
 });
+if (toggleAnimeEl) {
+  toggleAnimeEl.addEventListener('change', () => {
+    setAnimeMode(toggleAnimeEl.checked);
+  });
+}
 if (toggleBloomEl) {
   toggleBloomEl.addEventListener('change', () => {
     bloomEnabled = toggleBloomEl.checked;
+    animeStyle.setHalationEnabled(bloomEnabled);
     markDirty(2);
   });
 }
 if (toggleFogEl) {
   toggleFogEl.addEventListener('change', () => {
     fogEnabled = toggleFogEl.checked;
+    animeStyle.setFogEnabled(fogEnabled);
     scheduleAtmosUpdate({ final: false });
   });
 }
@@ -1468,9 +1516,15 @@ Object.assign(window.__playground, {
   applyView,
   applyTownSpec,
   getCameraTelemetry,
+  setAnimeMode,
   walk,
 });
 renderEnvControls();
+const wantRealistic =
+  urlParams.get('anime') === '0' ||
+  urlParams.get('style') === 'pbr' ||
+  urlParams.get('style') === 'realistic';
+setAnimeMode(!wantRealistic);
 atmosphere.applyAtmosphere({ forceEnv: true });
 syncEnvUI();
 atmosphere.requestShadowUpdate();

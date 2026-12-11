@@ -67,6 +67,7 @@ const LIVERELOAD_SNIPPET = `<script type="module" data-bw-livereload>
         hour: app.atmosphere?.state?.hour,
         weather: app.atmosphere?.state?.weather,
         intensity: app.atmosphere?.state?.intensity,
+        anime: Boolean(app.animeStyle?.isEnabled?.()),
       };
       sessionStorage.setItem(STORAGE_KEY, JSON.stringify(snap));
     } catch {}
@@ -112,6 +113,9 @@ const LIVERELOAD_SNIPPET = `<script type="module" data-bw-livereload>
         } else {
           app.atmosphere?.setIntensity?.(snap.intensity);
         }
+      }
+      if (typeof snap.anime === 'boolean') {
+        app.setAnimeMode?.(snap.anime);
       }
       app.camera.position.fromArray(snap.pos);
       app.camera.quaternion.fromArray(snap.quat);

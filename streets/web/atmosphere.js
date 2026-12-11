@@ -7,6 +7,7 @@ import {
   abs,
   cameraPosition,
   clamp,
+  cos,
   dot,
   exp,
   float,
@@ -17,6 +18,7 @@ import {
   materialColor,
   materialEmissive,
   max,
+  min,
   mix,
   normalWorld,
   normalize,
@@ -24,6 +26,7 @@ import {
   pow,
   sin,
   smoothstep,
+  sqrt,
   texture,
   texture3D,
   uniform,
@@ -255,7 +258,7 @@ function createLampPoolTexture() {
   return tex;
 }
 
-export function createAtmosphereSystem({ scene, renderer, camera, controls, placed }) {
+export function createAtmosphereSystem({ scene, renderer, camera, controls, placed, animeUniforms = null }) {
   // ------------------------------------------------------------------ sky dome (TSL)
   const skyUniforms = {
     uZenith: uniform(new THREE.Color('#06348c')),
@@ -278,6 +281,8 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
     uCloudTint: uniform(new THREE.Color('#ffffff')),
     uAfterglowStrength: uniform(0.0),
     uTime: uniform(0.0),
+    uAnimeMode: animeUniforms ? animeUniforms.uAnimeMode : uniform(0.0),
+    uNightT: animeUniforms ? animeUniforms.uNightT : uniform(0.0),
   };
 
   const tslHash2 = (p) => fract(sin(dot(p, vec2(127.1, 311.7))).mul(43758.5453));
@@ -292,7 +297,7 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
     const c = tslHash2(i.add(vec2(0.0, 1.0)));
     const d = tslHash2(i.add(vec2(1.0, 1.0)));
     return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
-  });
+  }, { p: 'vec2', return: 'float' });
 
   const tslFbm = Fn(([pIn]) => {
     let value = float(0.0);
@@ -304,15 +309,338 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
       amplitude *= 0.5;
     }
     return value;
+  }, { pIn: 'vec2', return: 'float' });
+
+  // Studio Ghibli / 1980s OVA 3D L4-Smooth Cumulus & Cirrus Noise Helpers (ported from street-nsgo/sky_atmosphere.go)
+  const skyValHash2 = Fn(([p]) => {
+    const p3 = fract(vec3(p.x, p.y, p.x).mul(vec3(0.1031, 0.1030, 0.0973))).toVar();
+    p3.addAssign(dot(p3, p3.yzx.add(33.33)));
+    return fract(p3.x.add(p3.y).mul(p3.z));
+  }, { p: 'vec2', return: 'float' });
+
+  const skyVNoise2 = Fn(([p]) => {
+    const i = floor(p);
+    const f = fract(p);
+    const u = f.mul(f).mul(float(3.0).sub(f.mul(2.0)));
+    const a = skyValHash2(i);
+    const b = skyValHash2(i.add(vec2(1.0, 0.0)));
+    const c = skyValHash2(i.add(vec2(0.0, 1.0)));
+    const d = skyValHash2(i.add(vec2(1.0, 1.0)));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+  }, { p: 'vec2', return: 'float' });
+
+  const skyValHash3 = Fn(([p]) => {
+    const p3 = fract(p.mul(vec3(0.1031, 0.1030, 0.0973))).toVar();
+    p3.addAssign(dot(p3, p3.yxz.add(33.33)));
+    return fract(p3.x.add(p3.y).mul(p3.z));
+  }, { p: 'vec3', return: 'float' });
+
+  const skyHash43 = Fn(([p]) => {
+    const p4 = fract(vec4(p.x, p.y, p.z, p.x.add(p.y)).mul(vec4(0.1031, 0.1030, 0.0973, 0.1099))).toVar();
+    p4.addAssign(dot(p4, p4.wzxy.add(33.33)));
+    return fract(p4.xxyz.add(p4.yzzw).mul(p4.zywx));
+  }, { p: 'vec3', return: 'vec4' });
+
+  const skyNoise3 = Fn(([p]) => {
+    const i = floor(p);
+    const f = fract(p);
+    const u = f.mul(f).mul(float(3.0).sub(f.mul(2.0)));
+    const n000 = skyValHash3(i);
+    const n100 = skyValHash3(i.add(vec3(1.0, 0.0, 0.0)));
+    const n010 = skyValHash3(i.add(vec3(0.0, 1.0, 0.0)));
+    const n110 = skyValHash3(i.add(vec3(1.0, 1.0, 0.0)));
+    const n001 = skyValHash3(i.add(vec3(0.0, 0.0, 1.0)));
+    const n101 = skyValHash3(i.add(vec3(1.0, 0.0, 1.0)));
+    const n011 = skyValHash3(i.add(vec3(0.0, 1.0, 1.0)));
+    const n111 = skyValHash3(i.add(vec3(1.0, 1.0, 1.0)));
+    const nx00 = mix(n000, n100, u.x);
+    const nx10 = mix(n010, n110, u.x);
+    const nx01 = mix(n001, n101, u.x);
+    const nx11 = mix(n011, n111, u.x);
+    return mix(mix(nx00, nx10, u.y), mix(nx01, nx11, u.y), u.z);
+  }, { p: 'vec3', return: 'float' });
+
+  const skyPuffs2 = Fn(([p]) => {
+    const v = floor(p.add(vec2(0.5, 0.5)));
+    const sum4 = float(0.0).toVar();
+    for (let dy = -1; dy <= 0; dy++) {
+      for (let dx = -1; dx <= 0; dx++) {
+        const c = v.add(vec2(dx, dy));
+        const h = skyHash43(vec3(c.x, c.y, c.x.mul(0.37).sub(c.y.mul(0.71))));
+        const center = c.add(vec2(0.22, 0.22)).add(h.xy.mul(0.56));
+        const r = float(0.50).add(h.z.mul(0.22));
+        const diff = p.sub(center);
+        const d2 = dot(diff, diff);
+        const r2 = r.mul(r);
+        If(d2.lessThan(r2), () => {
+          const q = float(1.0).sub(d2.div(r2));
+          const amp = float(0.70).add(h.w.mul(0.30));
+          const dome = sqrt(q.add(0.01)).mul(smoothstep(0.0, 0.22, q)).mul(amp);
+          const dm2 = dome.mul(dome);
+          sum4.addAssign(dm2.mul(dm2));
+        });
+      }
+    }
+    return min(sqrt(sqrt(sum4)), 1.04);
+  }, { p: 'vec2', return: 'float' });
+
+  const skyPuffs3 = Fn(([p]) => {
+    const v = floor(p.add(vec3(0.5, 0.5, 0.5)));
+    const sum4 = float(0.0).toVar();
+    for (let dz = -1; dz <= 0; dz++) {
+      for (let dy = -1; dy <= 0; dy++) {
+        for (let dx = -1; dx <= 0; dx++) {
+          const c = v.add(vec3(dx, dy, dz));
+          const h = skyHash43(c);
+          const center = c.add(vec3(0.22, 0.22, 0.22)).add(h.xyz.mul(0.56));
+          const r = float(0.50).add(h.w.mul(0.22));
+          const diff = p.sub(center);
+          const d2 = dot(diff, diff);
+          const r2 = r.mul(r);
+          If(d2.lessThan(r2), () => {
+            const q = float(1.0).sub(d2.div(r2));
+            const amp = float(0.72).add(fract(h.w.mul(13.7)).mul(0.28));
+            const dome = sqrt(q.add(0.01)).mul(smoothstep(0.0, 0.22, q)).mul(amp);
+            const dm2 = dome.mul(dome);
+            sum4.addAssign(dm2.mul(dm2));
+          });
+        }
+      }
+    }
+    return min(sqrt(sqrt(sum4)), 1.04);
+  }, { p: 'vec3', return: 'float' });
+
+  const skyRot2 = Fn(([p]) => vec2(
+    p.x.mul(0.80).sub(p.y.mul(0.60)),
+    p.x.mul(0.60).add(p.y.mul(0.80)),
+  ), { p: 'vec2', return: 'vec2' });
+
+  const skyRot3 = Fn(([p]) => vec3(
+    p.x.mul(0.80).sub(p.y.mul(0.48)).add(p.z.mul(0.36)),
+    p.x.mul(0.48).add(p.y.mul(0.86)).add(p.z.mul(0.17)),
+    p.x.mul(-0.36).add(p.y.mul(0.14)).add(p.z.mul(0.92)),
+  ), { p: 'vec3', return: 'vec3' });
+
+  const skyDomeMacro = Fn(([q]) => {
+    const q1 = skyRot3(q);
+    const q2 = skyRot3(q1);
+    const q3 = skyRot3(q2);
+    const w = vec3(
+      skyNoise3(q1.mul(0.82).add(vec3(1.7, 3.9, -2.3))),
+      skyNoise3(q2.mul(0.82).add(vec3(-4.1, 1.2, 5.4))),
+      skyNoise3(q3.mul(0.82).add(vec3(2.8, -5.1, 1.9))),
+    ).sub(vec3(0.5, 0.5, 0.5));
+    const qw1 = q1.add(w.mul(0.46));
+    const qw2 = skyRot3(qw1);
+    const qw3 = skyRot3(qw2);
+    return skyNoise3(qw1).mul(0.52)
+      .add(skyNoise3(qw2.mul(1.63).add(vec3(4.3, -2.7, 6.1))).mul(0.31))
+      .add(skyNoise3(qw3.mul(2.67).add(vec3(-3.5, 5.8, -1.9))).mul(0.17));
+  }, { q: 'vec3', return: 'float' });
+
+  const skyEvalCumulusRing = Fn(([
+    rd, up, sunNorm, sunXZ, baseUp, maxHeight, freq, coverThresh, windAng, seed,
+  ]) => {
+    const out = vec4(0.0).toVar();
+    const hLen = length(rd.xz);
+    If(
+      hLen.greaterThanEqual(0.22)
+        .and(up.greaterThanEqual(baseUp.sub(0.025)))
+        .and(up.lessThanEqual(baseUp.add(maxHeight.mul(1.45)))),
+      () => {
+        const cs = cos(windAng);
+        const sn = sin(windAng);
+        const rdW = vec3(rd.x.mul(cs).sub(rd.z.mul(sn)), rd.y, rd.x.mul(sn).add(rd.z.mul(cs)));
+        const dirH = rdW.xz.div(hLen);
+        const shearedH = normalize(dirH.sub(vec2(0.06, 0.03).mul(max(up.sub(baseUp), 0.0))));
+        const cPos = shearedH.mul(freq.mul(0.46)).add(seed.xy);
+        const cw = vec2(
+          skyVNoise2(cPos.mul(0.58).add(vec2(2.1, 5.7))),
+          skyVNoise2(cPos.mul(0.58).add(vec2(-4.3, 1.9))),
+        ).sub(vec2(0.5, 0.5));
+
+        const macroN = skyVNoise2(cPos.mul(0.52).add(cw.mul(0.55))).mul(0.58)
+          .add(skyPuffs2(cPos.mul(0.92).add(cw.mul(0.35))).mul(0.42));
+        const rawMound = macroN.sub(coverThresh).div(max(float(0.90).sub(coverThresh), 0.16));
+        If(rawMound.greaterThanEqual(-0.22), () => {
+          const towerBoost = smoothstep(0.48, 0.84, skyVNoise2(cPos.mul(0.66).add(vec2(8.2, -3.4))));
+          const moundCurve = rawMound.greaterThan(0.0).select(pow(max(rawMound, 0.0), 0.76), rawMound.mul(1.18));
+          const envH = moundCurve.mul(maxHeight).mul(float(0.48).add(towerBoost.mul(0.64)));
+          If(up.lessThanEqual(baseUp.add(envH).add(maxHeight.mul(0.22))), () => {
+            const p3 = rdW.mul(freq).add(seed);
+            const b1 = skyPuffs3(p3.mul(1.05));
+            const p3R1 = skyRot3(p3);
+            const b2 = skyPuffs3(p3R1.mul(2.30).add(vec3(7.1, -3.4, 5.9)));
+            const b3 = skyPuffs3(skyRot3(p3R1).mul(5.10).add(vec3(-4.3, 8.7, 2.6)));
+            const b4 = abs(skyNoise3(p3.mul(11.2).add(vec3(3.1, -6.7, 4.9))).mul(2.0).sub(1.0));
+
+            const cauliDisp = b1.sub(0.55).mul(0.44)
+              .add(b2.sub(0.55).mul(0.25))
+              .add(b3.sub(0.55).mul(0.13))
+              .add(b4.sub(0.42).mul(0.055));
+            const topUp = baseUp.add(envH).add(cauliDisp.mul(maxHeight.mul(0.46)));
+            const botWav = skyNoise3(p3.mul(1.5).add(vec3(1.9, 0.0, -3.7))).sub(0.5).mul(maxHeight.mul(0.05));
+            const botUp = baseUp.add(botWav).sub(b1.sub(0.55).mul(maxHeight.mul(0.035)));
+            const thickHere = topUp.sub(botUp);
+
+            If(
+              thickHere.greaterThan(0.001)
+                .and(up.greaterThanEqual(botUp.sub(0.012)))
+                .and(up.lessThanEqual(topUp.add(0.010))),
+              () => {
+                const dFromTop = topUp.sub(up);
+                const dFromBot = up.sub(botUp);
+                const alpha = smoothstep(0.0, 0.0028, dFromTop)
+                  .mul(smoothstep(0.0, 0.0058, dFromBot))
+                  .mul(smoothstep(0.0, 0.008, thickHere));
+                If(alpha.greaterThan(0.002), () => {
+                  const hRel = clamp(up.sub(botUp).div(max(thickHere, 0.018)), 0.0, 1.0);
+                  const sunW = normalize(vec3(
+                    sunNorm.x.mul(cs).sub(sunNorm.z.mul(sn)),
+                    max(sunNorm.y, 0.20),
+                    sunNorm.x.mul(sn).add(sunNorm.z.mul(cs)),
+                  ));
+                  const p3Sun = p3.add(sunW.mul(0.32));
+                  const b1Sun = skyPuffs3(p3Sun.mul(1.05));
+                  const b2Sun = skyPuffs3(skyRot3(p3Sun).mul(2.30).add(vec3(7.1, -3.4, 5.9)));
+                  const lobeHere = b1.mul(0.76).add(b2.mul(0.24));
+                  const lobeSun = b1Sun.mul(0.76).add(b2Sun.mul(0.24));
+                  const domeLit = clamp(float(0.54).add(lobeHere.sub(lobeSun).mul(1.65)), 0.0, 1.0);
+
+                  const sunHRot = vec2(
+                    sunXZ.x.mul(cs).sub(sunXZ.y.mul(sn)),
+                    sunXZ.x.mul(sn).add(sunXZ.y.mul(cs)),
+                  );
+                  const cPosSun = shearedH.add(sunHRot.mul(float(0.24).div(max(freq.mul(0.46), 1.0))))
+                    .mul(freq.mul(0.46))
+                    .add(seed.xy);
+                  const macroSun = skyVNoise2(cPosSun.mul(0.52).add(cw.mul(0.55))).mul(0.58)
+                    .add(skyPuffs2(cPosSun.mul(0.92).add(cw.mul(0.35))).mul(0.42));
+                  const bankLit = clamp(float(0.52).add(macroN.sub(macroSun).mul(1.85)), 0.0, 1.0);
+
+                  const heightLit = smoothstep(0.05, 0.56, hRel);
+                  const illum = heightLit.mul(0.46).add(domeLit.mul(0.34)).add(bankLit.mul(0.20));
+                  const rimGlow = float(1.0).sub(smoothstep(0.001, 0.014, dFromTop))
+                    .mul(smoothstep(0.20, 0.60, hRel))
+                    .mul(float(0.35).add(domeLit.mul(0.65)));
+                  out.assign(vec4(illum, rimGlow, hRel, alpha));
+                });
+              },
+            );
+          });
+        });
+      },
+    );
+    return out;
+  }, {
+    rd: 'vec3',
+    up: 'float',
+    sunNorm: 'vec3',
+    sunXZ: 'vec2',
+    baseUp: 'float',
+    maxHeight: 'float',
+    freq: 'float',
+    coverThresh: 'float',
+    windAng: 'float',
+    seed: 'vec3',
+    return: 'vec4',
+  });
+
+  const skyEvalDomeCumulus = Fn(([
+    rd, up, sunXZ, minUp, macroFreq, puffFreq, coverThresh, windAng, drift, seed,
+  ]) => {
+    const out = vec4(0.0).toVar();
+    const cs = cos(windAng);
+    const sn = sin(windAng);
+    const rdW = vec3(rd.x.mul(cs).sub(rd.z.mul(sn)), rd.y, rd.x.mul(sn).add(rd.z.mul(cs)));
+
+    const qScale = vec3(macroFreq.mul(0.74), macroFreq.mul(2.25), macroFreq.mul(1.38));
+    const q = rdW.mul(qScale).add(drift).add(seed);
+    const macroN = skyDomeMacro(q);
+
+    const elevErode = float(1.0).sub(smoothstep(minUp, minUp.add(0.16), up)).mul(0.42);
+    const effThresh = coverThresh.add(elevErode);
+    const rawMound = macroN.sub(effThresh).div(max(float(0.88).sub(coverThresh), 0.16));
+    If(rawMound.greaterThanEqual(-0.098), () => {
+      const rdAbove = normalize(rdW.add(vec3(0.0, 0.08, 0.0)));
+      const macroAbove = skyDomeMacro(rdAbove.mul(qScale).add(drift).add(seed));
+      const sideCrown = clamp(float(0.50).add(macroN.sub(macroAbove).mul(4.2)), 0.0, 1.0);
+      const crownFactor = mix(float(0.36).add(sideCrown.mul(0.64)), 1.0, smoothstep(0.50, 0.84, up));
+
+      const p3 = rdW.mul(puffFreq).add(drift.mul(2.3)).add(seed.mul(1.7));
+      const b1 = skyPuffs3(p3.mul(1.05));
+      const p3R1 = skyRot3(p3);
+      const b2 = skyPuffs3(p3R1.mul(2.30).add(vec3(7.1, -3.4, 5.9)));
+      const b3 = skyPuffs3(skyRot3(p3R1).mul(5.00).add(vec3(-4.3, 8.7, 2.6)));
+      const b4 = abs(skyNoise3(p3.mul(10.8).add(vec3(3.1, -6.7, 4.9))).mul(2.0).sub(1.0));
+
+      const cauliDisp = b1.sub(0.55).mul(0.46)
+        .add(b2.sub(0.55).mul(0.22))
+        .add(b3.sub(0.55).mul(0.09))
+        .add(b4.sub(0.42).mul(0.035))
+        .mul(0.31)
+        .mul(crownFactor);
+      const moundCore = rawMound.greaterThan(0.0).select(
+        pow(max(rawMound, 0.0), 0.70).mul(0.40),
+        rawMound.mul(1.32),
+      );
+      const field = moundCore.add(cauliDisp);
+      const alpha = smoothstep(0.0, 0.0085, field);
+      If(alpha.greaterThan(0.002), () => {
+        const sunWXZ = vec2(
+          sunXZ.x.mul(cs).sub(sunXZ.y.mul(sn)),
+          sunXZ.x.mul(sn).add(sunXZ.y.mul(cs)),
+        );
+        const upBias = float(0.85).mul(float(1.0).sub(up.mul(0.82)));
+        const lightDir = normalize(vec3(sunWXZ.x, upBias, sunWXZ.y));
+
+        const rdLit = normalize(rdW.add(lightDir.mul(0.14)));
+        const macroSun = skyDomeMacro(rdLit.mul(qScale).add(drift).add(seed));
+        const bankLit = clamp(float(0.53).add(macroN.sub(macroSun).mul(4.20)), 0.0, 1.0);
+
+        const p3Sun = p3.add(lightDir.mul(0.36));
+        const b1Sun = skyPuffs3(p3Sun.mul(1.05));
+        const b2Sun = skyPuffs3(skyRot3(p3Sun).mul(2.30).add(vec3(7.1, -3.4, 5.9)));
+        const lobeHere = b1.mul(0.78).add(b2.mul(0.22));
+        const lobeSun = b1Sun.mul(0.78).add(b2Sun.mul(0.22));
+        const domeLit = clamp(float(0.53).add(lobeHere.sub(lobeSun).mul(1.65)), 0.0, 1.0);
+
+        const crownLit = mix(sideCrown, bankLit, smoothstep(0.45, 0.82, up));
+        const illum = bankLit.mul(0.54).add(crownLit.mul(0.24)).add(domeLit.mul(0.22));
+        const rimGlow = float(1.0).sub(smoothstep(0.002, 0.030, field))
+          .mul(smoothstep(0.42, 0.76, bankLit))
+          .mul(float(0.35).add(domeLit.mul(0.65)));
+        out.assign(vec4(illum, rimGlow, sideCrown, alpha));
+      });
+    });
+    return out;
+  }, {
+    rd: 'vec3',
+    up: 'float',
+    sunXZ: 'vec2',
+    minUp: 'float',
+    macroFreq: 'float',
+    puffFreq: 'float',
+    coverThresh: 'float',
+    windAng: 'float',
+    drift: 'vec3',
+    seed: 'vec3',
+    return: 'vec4',
   });
 
   const skyColorNode = Fn(() => {
     const direction = normalize(positionWorld.sub(cameraPosition));
     const up = clamp(direction.y, 0.0, 1.0);
+    const isAnime = skyUniforms.uAnimeMode.greaterThan(0.5);
 
     const hCurve = pow(up, 0.44);
     const lowMid = mix(skyUniforms.uHorizon, skyUniforms.uMidSky, smoothstep(0.0, 0.35, hCurve));
     const color = mix(lowMid, skyUniforms.uZenith, smoothstep(0.28, 0.94, hCurve)).toVar();
+
+    If(isAnime.and(direction.y.lessThan(0.0)), () => {
+      const tGnd = smoothstep(0.0, 0.35, direction.y.negate());
+      color.assign(mix(skyUniforms.uHorizon, skyUniforms.uMidSky.mul(0.55), tGnd));
+    });
 
     const sunNorm = normalize(skyUniforms.uSunDirection);
     const sunDot = max(dot(direction, sunNorm), 0.0);
@@ -323,6 +651,40 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
     const sunXZ = sunLen.greaterThan(1e-4).select(sunNorm.xz.div(sunLen), vec2(-0.8, -0.6));
     const azimRaw = max(dot(dirXZ, sunXZ), 0.0);
     const azimGlow = pow(azimRaw, 1.35);
+
+    // 80s OVA / Gouache Cobalt-Cerulean Sky Gradient & Brush Grain (before afterglow, sun, stars & clouds)
+    If(isAnime.and(direction.y.greaterThanEqual(0.0)), () => {
+      const brushGrain = skyNoise3(
+        vec3(
+          direction.x.mul(20.0).add(up.mul(6.0)),
+          up.mul(18.0),
+          direction.z.mul(20.0).sub(up.mul(6.0)),
+        ),
+      ).sub(0.5);
+      const nightSkyT = clamp(skyUniforms.uNightT, 0.0, 1.0);
+      const afterglow = skyUniforms.uAfterglowStrength;
+      const daySkyW = clamp(float(1.0).sub(nightSkyT).sub(afterglow.mul(0.72)), 0.0, 1.0);
+      const ovaDayZen = vec3(0.026, 0.155, 0.640);
+      const ovaDayMid = vec3(0.075, 0.360, 0.880);
+      const ovaDayHor = vec3(0.340, 0.680, 0.980);
+      const ovaLow = mix(ovaDayHor, ovaDayMid, smoothstep(0.0, 0.32, hCurve));
+      const ovaDay = mix(ovaLow, ovaDayZen, smoothstep(0.24, 0.90, hCurve));
+      color.assign(
+        mix(
+          color,
+          ovaDay,
+          daySkyW.mul(float(1.0).sub(skyUniforms.uCloudDarkness.mul(0.75))).mul(0.82),
+        ),
+      );
+      const duskViolet = mix(
+        vec3(0.18, 0.10, 0.42),
+        vec3(0.03, 0.06, 0.20),
+        smoothstep(0.15, 0.85, hCurve),
+      );
+      color.addAssign(duskViolet.mul(afterglow.mul(0.34).add(nightSkyT.mul(0.22))));
+      color.mulAssign(float(1.0).add(brushGrain.mul(0.026)));
+    });
+
     // Three-stage photographic sunset afterglow (晚霞):
     // 1. Soft salmon-rose twilight arch fading cleanly into steel-blue upper sky
     const roseBelt = exp(up.mul(-4.2)).mul(azimRaw.mul(0.55).add(0.45));
@@ -334,6 +696,8 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
     const goldCore = exp(up.mul(-15.0)).mul(pow(azimRaw, 2.2));
     color.assign(mix(color, skyUniforms.uFireCloudGold, clamp(goldCore.mul(skyUniforms.uAfterglowStrength).mul(0.75), 0.0, 0.72)));
 
+    const bgSky = vec3(color).toVar();
+
     const sunElev = clamp(sunNorm.y.mul(4.5).add(0.38), 0.0, 1.0);
     const sunClear = float(1.0).sub(smoothstep(0.72, 0.98, skyUniforms.uCloudCover));
     const sunTerm = pow(sunDot, 1600.0).mul(14.0).mul(sunClear)
@@ -342,18 +706,23 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
     color.addAssign(skyUniforms.uSunColor.mul(sunTerm).mul(sunElev));
 
     If(skyUniforms.uStarIntensity.greaterThan(0.01).and(up.greaterThan(0.03)), () => {
-      const starCell = floor(direction.mul(340.0));
+      const starGrid = isAnime.select(float(260.0), float(340.0));
+      const starThresh = isAnime.select(float(0.9885), float(0.9915));
+      const starSpan = isAnime.select(float(0.0115), float(0.0085));
+      const starGain = isAnime.select(float(1.85), float(1.35));
+      const twinkleFreq = isAnime.select(float(3.1), float(2.2));
+      const starCell = floor(direction.mul(starGrid));
       const starSeed = tslHash3(starCell);
-      If(starSeed.greaterThan(0.9915), () => {
-        const twinkle = float(0.65).add(sin(skyUniforms.uTime.mul(2.2).add(starSeed.mul(80.0))).mul(0.35));
+      If(starSeed.greaterThan(starThresh), () => {
+        const twinkle = float(0.65).add(sin(skyUniforms.uTime.mul(twinkleFreq).add(starSeed.mul(80.0))).mul(0.35));
         const starMask = smoothstep(0.03, 0.32, up).mul(float(1.0).sub(smoothstep(0.25, 0.78, skyUniforms.uCloudCover)));
-        const starBright = starSeed.sub(0.9915).div(0.0085).mul(twinkle).mul(starMask).mul(skyUniforms.uStarIntensity).mul(1.35);
+        const starBright = starSeed.sub(starThresh).div(starSpan).mul(twinkle).mul(starMask).mul(skyUniforms.uStarIntensity).mul(starGain);
         color.addAssign(vec3(0.88, 0.93, 1.0).mul(starBright));
       });
     });
 
+    const moonNorm = normalize(skyUniforms.uMoonDirection);
     If(skyUniforms.uMoonVisibility.greaterThan(0.01).and(up.greaterThan(0.0)), () => {
-      const moonNorm = normalize(skyUniforms.uMoonDirection);
       const moonDist = length(direction.sub(moonNorm));
       const moonClear = float(1.0).sub(smoothstep(0.55, 0.96, skyUniforms.uCloudCover));
       // Real lunar angular radius (~0.26 deg ≈ 0.0045 rad, ~1/8 of the old oversized disc)
@@ -363,42 +732,202 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
     });
 
     const cloudCoverage = float(0.0).toVar();
-    If(up.greaterThan(0.010).and(skyUniforms.uCloudCover.greaterThan(0.02)), () => {
-      const windDrift = vec2(skyUniforms.uTime.mul(0.006), skyUniforms.uTime.mul(0.0024));
-      const uv = direction.xz.div(up.add(0.18)).mul(0.46).add(vec2(7.3, 2.1)).add(windDrift);
-      // Layer 1: Wide wind-streaked high-altitude sunset glow ribbons (霞光云带)
-      const streak = tslFbm(uv.mul(vec2(0.55, 2.45)));
-      const wisps = tslFbm(uv.mul(vec2(1.4, 3.8)).add(vec2(3.1, -1.7)));
-      const pattern = streak.mul(0.68).add(wisps.mul(0.32));
-      const threshold = mix(0.60, 0.44, skyUniforms.uCloudCover);
-      const coverage = smoothstep(threshold, threshold.add(0.16), pattern).mul(smoothstep(0.012, 0.10, up));
-      cloudCoverage.assign(coverage);
-      const density = clamp(pattern.sub(threshold).div(0.22), 0.0, 1.0);
-      const rim = pow(sunDot, 3.5).mul(float(1.0).sub(density.mul(0.55))).mul(sunElev);
-      const dayCloud = skyUniforms.uCloudTint.mul(density.mul(0.14).add(0.88)).add(skyUniforms.uGlowColor.mul(rim).mul(0.45));
-      const fireRibbon = mix(skyUniforms.uFireCloudColor, skyUniforms.uFireCloudGold, clamp(float(1.0).sub(density.mul(0.65)).mul(0.75).add(pow(azimRaw, 1.8).mul(0.45)), 0.0, 1.0))
-        .add(skyUniforms.uFireCloudGold.mul(rim).mul(0.85));
-      const litCloud = mix(dayCloud, fireRibbon, skyUniforms.uFireCloudStrength);
-      const darkCloud = mix(skyUniforms.uMidSky.mul(0.58), vec3(0.16, 0.20, 0.28), 0.58);
-      const cloud = mix(litCloud, darkCloud, skyUniforms.uCloudDarkness);
-      color.assign(mix(color, cloud, coverage.mul(mix(0.72, 0.90, skyUniforms.uCloudCover))));
+    If(up.greaterThan(0.006).and(skyUniforms.uCloudCover.greaterThan(0.02)), () => {
+      If(isAnime, () => {
+        // Unified Horizon-to-Zenith 3D Studio Ghibli / 80s OVA 4-Tone Cel/Gouache Cumulus & Cirrus
+        const nightSkyT = clamp(skyUniforms.uNightT, 0.0, 1.0);
+        const afterglow = skyUniforms.uAfterglowStrength;
+        const fireStrength = skyUniforms.uFireCloudStrength;
+        const cloudCover = skyUniforms.uCloudCover;
+        const cloudDarkness = skyUniforms.uCloudDarkness;
+        const uTime = skyUniforms.uTime;
 
-      // Layer 2: Dramatic dark cool slate-indigo foreground silhouette clouds (暗云剪影)
-      // silhouetted against the glowing coral-gold horizon during sunset/dawn!
-      If(skyUniforms.uFireCloudStrength.greaterThan(0.05), () => {
-        const fgUv = direction.xz.div(up.add(0.14)).mul(0.34).add(vec2(-4.2, 5.8)).add(windDrift.mul(1.35));
-        const fgNoise = tslFbm(fgUv.mul(vec2(0.75, 1.65)));
-        const fgMask = smoothstep(0.57, 0.69, fgNoise)
-          .mul(smoothstep(0.015, 0.08, up))
-          .mul(float(1.0).sub(smoothstep(0.32, 0.62, up)));
-        const fgRim = smoothstep(0.56, 0.62, fgNoise).mul(float(1.0).sub(smoothstep(0.62, 0.70, fgNoise)));
-        const fgCol = mix(skyUniforms.uCloudShadowColor, skyUniforms.uFireCloudColor, fgRim.mul(0.55));
-        color.assign(mix(color, fgCol, fgMask.mul(skyUniforms.uFireCloudStrength).mul(0.82)));
+        const moonDot = max(dot(direction, moonNorm), 0.0);
+        const lunarRim = pow(moonDot, 5.0).mul(skyUniforms.uMoonVisibility);
+
+        const gRimDay = mix(
+          vec3(1.14, 1.11, 1.05),
+          skyUniforms.uFireCloudGold.mul(1.34).add(vec3(0.22, 0.10, 0.03)),
+          fireStrength,
+        );
+        const gLitDay = mix(
+          vec3(0.97, 0.98, 1.01),
+          mix(skyUniforms.uFireCloudColor.mul(1.10), skyUniforms.uFireCloudGold.mul(1.15), 0.58),
+          fireStrength,
+        );
+        const gMidDay = mix(
+          vec3(0.62, 0.77, 0.97),
+          mix(skyUniforms.uRoseColor.mul(0.94), vec3(0.44, 0.36, 0.66), 0.44),
+          fireStrength,
+        );
+        const gShdDay = mix(
+          vec3(0.38, 0.55, 0.85),
+          vec3(0.23, 0.23, 0.50),
+          clamp(fireStrength.add(afterglow.mul(0.35)), 0.0, 1.0),
+        );
+
+        const gRim = mix(gRimDay, vec3(0.34, 0.44, 0.72).add(vec3(0.22, 0.26, 0.34).mul(lunarRim)), nightSkyT.mul(0.86));
+        const gLit = mix(gLitDay, vec3(0.22, 0.30, 0.55), nightSkyT.mul(0.86));
+        const gMid = mix(gMidDay, vec3(0.12, 0.18, 0.38), nightSkyT.mul(0.88));
+        const gShd = mix(gShdDay, vec3(0.06, 0.10, 0.24), nightSkyT.mul(0.90));
+
+        const shadeGhibliCloud = (cIllum, cRim) => {
+          const c0 = mix(gShd, gMid, smoothstep(0.25, 0.36, cIllum));
+          const c1 = mix(c0, gLit, smoothstep(0.45, 0.56, cIllum));
+          return mix(c1, gRim, smoothstep(0.72, 0.84, cIllum.add(cRim.mul(0.36))));
+        };
+
+        // Layer 0: Sparse high-altitude translucent cirrus brush sweeps (巻雲)
+        If(up.greaterThan(0.10).and(cloudDarkness.lessThan(0.60)), () => {
+          const stereo = direction.xz.div(up.add(1.0));
+          const csP = stereo.mul(3.8).add(vec2(uTime.mul(0.0025), uTime.mul(0.0012)));
+          const cw = vec2(
+            skyVNoise2(csP.mul(0.55).add(vec2(2.1, -3.7))),
+            skyVNoise2(csP.mul(0.55).add(vec2(-4.8, 1.9))),
+          ).sub(vec2(0.5, 0.5));
+          const qc = skyRot2(csP.add(cw.mul(0.85)));
+          const cirPatch = smoothstep(0.66, 0.86, skyVNoise2(qc.mul(0.45).add(vec2(5.3, 1.7))));
+          If(cirPatch.greaterThan(0.005), () => {
+            const wisp = smoothstep(0.56, 0.84, skyVNoise2(qc.mul(vec2(0.95, 2.65)))).mul(cirPatch);
+            const cirFade = smoothstep(0.10, 0.28, up).mul(float(1.0).sub(cloudDarkness));
+            const cirDusk = mix(skyUniforms.uRoseColor.mul(1.08), skyUniforms.uFireCloudGold.mul(1.18), clamp(azimRaw.mul(0.65).add(0.35), 0.0, 1.0));
+            const cirCol = mix(
+              mix(vec3(0.96, 0.98, 1.02), cirDusk, clamp(fireStrength.mul(1.15).add(afterglow.mul(0.35)), 0.0, 1.0)),
+              vec3(0.18, 0.25, 0.46),
+              nightSkyT.mul(0.85),
+            );
+            color.assign(mix(color, cirCol, wisp.mul(cirFade).mul(0.32)));
+          });
+        });
+
+        const horizonVis = smoothstep(0.006, 0.024, up);
+        const sunForward = pow(sunDot, 4.0);
+
+        // Layer 1: Far Horizon Cumulus Range
+        const farThresh = mix(0.47, 0.19, cloudCover);
+        const farC = skyEvalCumulusRing(direction, up, sunNorm, sunXZ, 0.018, 0.118, 14.2, farThresh, uTime.mul(0.0025), vec3(3.7, 1.2, -5.4));
+        If(farC.w.greaterThan(0.002), () => {
+          const fCol = mix(
+            mix(shadeGhibliCloud(farC.x.add(sunForward.mul(0.20)), farC.y), vec3(0.20, 0.25, 0.40), cloudDarkness.mul(0.74)),
+            bgSky,
+            float(0.46).mul(float(1.0).sub(cloudDarkness.mul(0.5))),
+          );
+          const fA = farC.w.mul(horizonVis).mul(0.94);
+          color.assign(mix(color, fCol, fA));
+          cloudCoverage.assign(max(cloudCoverage, fA));
+        });
+
+        // Layer 2: Mid-Distance Horizon Hero Cumulus & Congestus Towers (入道雲)
+        const midThresh = mix(0.49, 0.21, cloudCover);
+        const midC = skyEvalCumulusRing(direction, up, sunNorm, sunXZ, 0.068, 0.255, 7.8, midThresh, uTime.mul(0.0045).add(0.4), vec3(-6.3, 4.1, 8.7));
+        If(midC.w.greaterThan(0.002), () => {
+          const underBounce = float(1.0).sub(smoothstep(0.0, 0.26, midC.z)).mul(afterglow.mul(0.38)).mul(float(0.35).add(azimRaw.mul(0.65)));
+          const mLit = shadeGhibliCloud(midC.x.add(sunForward.mul(0.22)), midC.y).add(skyUniforms.uGlowColor.mul(underBounce));
+          const mCol = mix(
+            mix(mLit, vec3(0.20, 0.25, 0.40), cloudDarkness.mul(0.74)),
+            bgSky,
+            float(0.12).mul(float(1.0).sub(cloudDarkness.mul(0.5))),
+          );
+          const mA = midC.w.mul(horizonVis).mul(0.98);
+          color.assign(mix(color, mCol, mA));
+          cloudCoverage.assign(max(cloudCoverage, mA));
+        });
+
+        // Layer 3: Lower-Mid Fair-Weather Cumulus Humilis
+        const upThresh = mix(0.55, 0.24, cloudCover);
+        const upC = skyEvalCumulusRing(direction, up, sunNorm, sunXZ, 0.192, 0.205, 6.3, upThresh, uTime.mul(0.006).add(1.9), vec3(9.1, -5.7, 3.2));
+        If(upC.w.greaterThan(0.002), () => {
+          const underBounce = float(1.0).sub(smoothstep(0.0, 0.26, upC.z)).mul(afterglow.mul(0.28)).mul(float(0.35).add(azimRaw.mul(0.65)));
+          const uCol = mix(
+            shadeGhibliCloud(upC.x.add(sunForward.mul(0.22)), upC.y).add(skyUniforms.uGlowColor.mul(underBounce)),
+            vec3(0.20, 0.25, 0.40),
+            cloudDarkness.mul(0.74),
+          );
+          const uA = upC.w.mul(0.97);
+          color.assign(mix(color, uCol, uA));
+          cloudCoverage.assign(max(cloudCoverage, uA));
+        });
+
+        // Layer 4: Secondary High-Sky 3D Dome Cumulus
+        If(up.greaterThan(0.26), () => {
+          const secThresh = mix(0.64, 0.34, cloudCover);
+          const secC = skyEvalDomeCumulus(
+            direction, up, sunXZ, 0.26,
+            3.8, 11.8, secThresh, 0.48,
+            vec3(uTime.mul(0.0035), 0.0, uTime.mul(0.0018)), vec3(5.7, -3.1, 8.4),
+          );
+          If(secC.w.greaterThan(0.002), () => {
+            const sCol = mix(
+              mix(shadeGhibliCloud(secC.x.add(sunForward.mul(0.16)), secC.y), vec3(0.20, 0.25, 0.40), cloudDarkness.mul(0.74)),
+              bgSky,
+              float(0.05).mul(float(1.0).sub(cloudDarkness.mul(0.5))),
+            );
+            const sA = secC.w.mul(0.96);
+            color.assign(mix(color, sCol, sA));
+            cloudCoverage.assign(max(cloudCoverage, sA));
+          });
+        });
+
+        // Layer 5: Hero Upper-Sky & Overhead 3D Sculptural Ghibli Cumulus
+        If(up.greaterThan(0.28), () => {
+          const domThresh = mix(0.60, 0.30, cloudCover);
+          const domC = skyEvalDomeCumulus(
+            direction, up, sunXZ, 0.28,
+            2.65, 9.0, domThresh, -0.32,
+            vec3(uTime.mul(0.0052), 0.0, uTime.mul(0.0024)), vec3(-4.2, 6.8, -2.9),
+          );
+          If(domC.w.greaterThan(0.002), () => {
+            const ubScale = float(0.22).mul(float(1.0).sub(smoothstep(0.45, 0.85, up).mul(0.65)));
+            const underBounce = float(1.0).sub(smoothstep(0.0, 0.26, domC.z)).mul(afterglow).mul(ubScale).mul(float(0.35).add(azimRaw.mul(0.65)));
+            const dCol = mix(
+              shadeGhibliCloud(domC.x.add(sunForward.mul(0.16)), domC.y).add(skyUniforms.uGlowColor.mul(underBounce)),
+              vec3(0.20, 0.25, 0.40),
+              cloudDarkness.mul(0.74),
+            );
+            const dA = domC.w.mul(0.98);
+            color.assign(mix(color, dCol, dA));
+            cloudCoverage.assign(max(cloudCoverage, dA));
+          });
+        });
+      }).Else(() => {
+        // Realistic PBR Sky Clouds (100% unchanged)
+        If(up.greaterThan(0.010), () => {
+          const windDrift = vec2(skyUniforms.uTime.mul(0.006), skyUniforms.uTime.mul(0.0024));
+          const uv = direction.xz.div(up.add(0.18)).mul(0.46).add(vec2(7.3, 2.1)).add(windDrift);
+          const streak = tslFbm(uv.mul(vec2(0.55, 2.45)));
+          const wisps = tslFbm(uv.mul(vec2(1.4, 3.8)).add(vec2(3.1, -1.7)));
+          const pattern = streak.mul(0.68).add(wisps.mul(0.32));
+          const threshold = mix(0.60, 0.44, skyUniforms.uCloudCover);
+          const coverage = smoothstep(threshold, threshold.add(0.16), pattern).mul(smoothstep(0.012, 0.10, up));
+          cloudCoverage.assign(coverage);
+          const density = clamp(pattern.sub(threshold).div(0.22), 0.0, 1.0);
+          const rim = pow(sunDot, 3.5).mul(float(1.0).sub(density.mul(0.55))).mul(sunElev);
+          const dayCloud = skyUniforms.uCloudTint.mul(density.mul(0.14).add(0.88)).add(skyUniforms.uGlowColor.mul(rim).mul(0.45));
+          const fireRibbon = mix(skyUniforms.uFireCloudColor, skyUniforms.uFireCloudGold, clamp(float(1.0).sub(density.mul(0.65)).mul(0.75).add(pow(azimRaw, 1.8).mul(0.45)), 0.0, 1.0))
+            .add(skyUniforms.uFireCloudGold.mul(rim).mul(0.85));
+          const litCloud = mix(dayCloud, fireRibbon, skyUniforms.uFireCloudStrength);
+          const darkCloud = mix(skyUniforms.uMidSky.mul(0.58), vec3(0.16, 0.20, 0.28), 0.58);
+          const cloud = mix(litCloud, darkCloud, skyUniforms.uCloudDarkness);
+          color.assign(mix(color, cloud, coverage.mul(mix(0.72, 0.90, skyUniforms.uCloudCover))));
+
+          If(skyUniforms.uFireCloudStrength.greaterThan(0.05), () => {
+            const fgUv = direction.xz.div(up.add(0.14)).mul(0.34).add(vec2(-4.2, 5.8)).add(windDrift.mul(1.35));
+            const fgNoise = tslFbm(fgUv.mul(vec2(0.75, 1.65)));
+            const fgMask = smoothstep(0.57, 0.69, fgNoise)
+              .mul(smoothstep(0.015, 0.08, up))
+              .mul(float(1.0).sub(smoothstep(0.32, 0.62, up)));
+            const fgRim = smoothstep(0.56, 0.62, fgNoise).mul(float(1.0).sub(smoothstep(0.62, 0.70, fgNoise)));
+            const fgCol = mix(skyUniforms.uCloudShadowColor, skyUniforms.uFireCloudColor, fgRim.mul(0.55));
+            color.assign(mix(color, fgCol, fgMask.mul(skyUniforms.uFireCloudStrength).mul(0.82)));
+          });
+        });
       });
     });
 
-    // Radial Tyndall crepuscular sunbeams (丁达尔光束) streaming from the sun through cloud breaks
-    If(skyUniforms.uTyndall.greaterThan(0.02).and(sunDot.greaterThan(0.12)), () => {
+    // Radial Tyndall crepuscular sunbeams (丁达尔光束; gated to low solar elevation in 80s anime mode)
+    const lowSunGate = isAnime.select(float(1.0).sub(smoothstep(0.08, 0.30, sunNorm.y)), float(1.0));
+    const effTyndall = skyUniforms.uTyndall.mul(lowSunGate);
+    If(effTyndall.greaterThan(0.02).and(sunDot.greaterThan(0.12)), () => {
       const sunRight = vec3(sunXZ.y.negate(), 0.0, sunXZ.x);
       const sunUp = vec3(sunXZ.x.negate().mul(sunNorm.y), sunLen, sunXZ.y.negate().mul(sunNorm.y));
       const rel = direction.sub(sunNorm.mul(sunDot));
@@ -407,10 +936,10 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
       const rayN = tslNoise(rayUnit.mul(4.8).add(vec2(1.3, 2.7))).mul(0.55)
         .add(tslNoise(rayUnit.mul(11.5).add(vec2(5.1, -3.2))).mul(0.45));
       const shafts = pow(clamp(rayN, 0.0, 1.0), 2.1)
-        .mul(pow(sunDot, 2.6))
+        .mul(pow(sunDot, isAnime.select(float(3.8), float(2.6))))
         .mul(float(1.0).sub(cloudCoverage.mul(0.42)))
         .mul(smoothstep(0.0, 0.16, up.add(0.04)));
-      color.addAssign(skyUniforms.uSunColor.mul(shafts).mul(skyUniforms.uTyndall).mul(0.58));
+      color.addAssign(skyUniforms.uSunColor.mul(shafts).mul(effTyndall).mul(isAnime.select(float(0.36), float(0.58))));
     });
 
     return vec4(color, 1.0);
@@ -1715,6 +2244,27 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
     snowMesh.visible = w === 'snow';
     snowMat.opacity = 0.45 + 0.45 * inten;
 
+    skyMaterial.uniforms.uNightT.value = nightFactor;
+    if (animeUniforms) {
+      animeUniforms.uKeyDir.value.copy(sunLight.position).normalize();
+      animeUniforms.uKeyColor.value.copy(sunLight.color);
+      animeUniforms.uKeyIntensity.value = sunLight.intensity;
+      animeUniforms.uSkySunDir.value.copy(skySunDir).normalize();
+      animeUniforms.uAfterglow.value = skyMaterial.uniforms.uAfterglowStrength.value;
+      animeUniforms.uNightT.value = nightFactor;
+      animeUniforms.uGlowFactor.value = glowFactor;
+      animeUniforms.uHemiSky.value.copy(hemisphere.color);
+      animeUniforms.uHemiGround.value.copy(hemisphere.groundColor);
+      animeUniforms.uHemiIntensity.value = hemisphere.intensity;
+      animeUniforms.uFogColor.value.copy(scene.fog.color);
+      animeUniforms.uFogFar.value = fogFar;
+      animeUniforms.uGlowColor.value.copy(kf.glowColor);
+      animeUniforms.uGlowStrength.value = kf.tyndall * clearWeatherWeight * sunDamp;
+      animeUniforms.uRoseColor.value.copy(skyMaterial.uniforms.uRoseColor.value);
+      animeUniforms.uWetness.value = wetness;
+      animeUniforms.uExposure.value = renderer.toneMappingExposure;
+    }
+
     // Throttle shadow-map re-bakes during fast interactive dragging
     const shadowStep = interactive ? 0.55 : 0.12;
     if (Math.abs(h - lastShadowHour) >= shadowStep || forceEnv) {
@@ -1732,7 +2282,9 @@ export function createAtmosphereSystem({ scene, renderer, camera, controls, plac
     const dt = Math.min((now - prevNow) / 1000, 0.1);
     prevNow = now;
 
-    skyMaterial.uniforms.uTime.value = now * 0.001;
+    const tSec = now * 0.001;
+    skyMaterial.uniforms.uTime.value = tSec;
+    if (animeUniforms) animeUniforms.uTime.value = tSec;
 
     if (state.playing) {
       state.hour = (state.hour + dt * 0.32 * state.speed) % 24;
