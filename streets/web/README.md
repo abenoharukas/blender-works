@@ -60,6 +60,30 @@ The street network, commercial hubs, residential lots, and overhead utility
 lines are generated deterministically from a fixed seed, merged per material to
 keep draw calls low.
 
+## Rolling stock (elevated line)
+
+The trains on the elevated line are **not** procedural. They are the 5500 series
+metro cars (modeled on the Asakusa-line stock) taken from the browser simulator
+**Tokyo Subway Simulator** (非公式・個人制作) by euforico:
+
+- Site: <https://tokyo-subway-sim-13r.virtualreality602693.chatgpt.site/>
+- Original post: <https://x.com/Nameiseuforico/status/2131607966805823801>
+
+The site ships **no model file** — every car is generated in JS at load time —
+so the geometry was lifted straight out of its running WebGL scene (vertex
+buffers, normals, vertex colours, UVs, indices and the runtime-generated signage
+atlas) and repacked as glTF. That pipeline, plus the measured dimensions the
+street scene was fitted to, lives in `streets/vehicles_raw/train13r/`
+(`README.md`, `FIT_SPEC.md`).
+
+`vehicles/metro_5500_asakusa.glb` is the model file; `metro-train.js` only
+clones its three car nodes into four 3-car sets and parks them on the tracks.
+
+Credit for the car geometry and the signage atlas belongs to the original
+author. It is used here for a private, non-commercial scene — do not
+redistribute the `.glb` (the extraction scripts and the measured spec are enough
+to rebuild an equivalent car from scratch).
+
 ## Offline rendering (custom camera)
 
 Copy `POS`, `DIR`, and `FOV` from the bottom-left camera HUD to render any
@@ -67,7 +91,7 @@ walk/orbit view offline with either ThreeRT or Blender Cycles (outputs go to
 `streets/native/out/`):
 
 ```bash
-# ThreeRT (runs npm run street:bundle automatically; omit --fov for default 50 mm lens)
+# ThreeRT (runs npm run street:rt:bundle automatically; omit --fov for default 50 mm lens)
 python3 streets/native/render_threert.py \
   --sky blue --pos 14.3,45.6,519.5 --dir 0.07,0.12,-0.99 --fov 52 --tag clear-blue-walk
 
