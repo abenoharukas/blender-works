@@ -52,7 +52,6 @@ import {
   addCommunityNoticeboard,
   buildMonthlyParkingLot,
 } from './japanese-buildings.js';
-import { addRealisticTramCarBody } from './tram-models.js';
 
 function ensureCleanProto(geom) {
   if (!geom.attributes.normal) geom.computeVertexNormals();
@@ -979,90 +978,6 @@ function pierClearOfRoadways(wx, wz, spec) {
   return true;
 }
 
-const addTramCarBody = addRealisticTramCarBody;
-
-function placeArticulatedTramTrain(mats, samples, totalLength, {
-  centerArc,
-  trackOffsetFn,
-  dir = 1,
-  deckHeightOffset,
-  carScheme = 'retro_cream_green',
-  contactWireOffset = 4.88,
-}) {
-  if (totalLength < 34) return;
-  const clampedArc = Math.max(16, Math.min(totalLength - 16, centerArc));
-  const offAt = typeof trackOffsetFn === 'function' ? trackOffsetFn : () => trackOffsetFn;
-
-  let liveryLower = mats.dragonJade ?? mats.awningGreen;
-  let liveryUpper = mats.kaniCream ?? mats.vendWhite;
-  let stripeMat = mats.archGoldTrim;
-  if (carScheme === 'vermilion_express') {
-    liveryLower = mats.kaniRed ?? mats.accentRed;
-    liveryUpper = mats.kaniCream ?? mats.vendWhite;
-    stripeMat = mats.archGoldTrim;
-  } else if (carScheme === 'modern_silver') {
-    liveryLower = mats.silverMetal;
-    liveryUpper = mats.vendWhite;
-    stripeMat = mats.awningNavy ?? mats.darkMetal;
-  }
-
-  const halfSpacing = 6.62;
-  const frontArc = clampedArc + dir * halfSpacing;
-  const rearArc = clampedArc - dir * halfSpacing;
-
-  const placeAtArc = (arc, extraYaw, fn) => {
-    const p = samplePathAtArc(samples, arc);
-    const lx = offAt(arc);
-    const ds = 1.5;
-    const dlxDs = (offAt(Math.min(totalLength, arc + ds)) - offAt(Math.max(0, arc - ds))) / (2 * ds);
-    const localCurveYaw = -Math.atan2(dlxDs, 1);
-    const nx = p.tz;
-    const nz = -p.tx;
-    const wx = p.x + nx * lx;
-    const wz = p.z + nz * lx;
-    const wy = p.y + deckHeightOffset;
-    const lot = new LotContext(wx, wz, p.yaw + localCurveYaw + extraYaw, wy);
-    fn(lot);
-  };
-
-  const headYaw = dir > 0 ? 0 : Math.PI;
-  const tailYaw = dir > 0 ? Math.PI : 0;
-
-  placeAtArc(frontArc, headYaw, (lot) => {
-    addTramCarBody(lot, mats, {
-      railTopY: 0.25,
-      liveryLower,
-      liveryUpper,
-      stripeMat,
-      hasCabFront: true,
-      isHead: true,
-      withPantograph: true,
-      contactWireRelY: contactWireOffset,
-    });
-  });
-
-  placeAtArc(clampedArc, headYaw, (lot) => {
-    lot.addBox(mats.darkMetal, 2.24, 2.18, 1.24, 0, 0.25 + 1.78, 0);
-    for (const gz of [-0.38, 0, 0.38]) {
-      lot.addBox(mats.carTrimBlack ?? mats.darkMetal, 2.32, 2.24, 0.14, 0, 0.25 + 1.78, gz);
-    }
-    lot.addBox(mats.darkMetal, 2.32, 0.26, 1.95, 0, 0.25 + 0.34, 0);
-  });
-
-  placeAtArc(rearArc, tailYaw, (lot) => {
-    addTramCarBody(lot, mats, {
-      railTopY: 0.25,
-      liveryLower,
-      liveryUpper,
-      stripeMat,
-      hasCabFront: true,
-      isHead: false,
-      withPantograph: false,
-      contactWireRelY: contactWireOffset,
-    });
-  });
-}
-
 /**
  * Adds 3D railway turnout switch hardware (`分岐器`: extended switch bearers, manganese-steel frog `轍叉`,
  * twin guard/check rails `護輪軌条`, and trackside electric point machine `電気転轍機`).
@@ -1107,8 +1022,10 @@ function buildTramStation(mats, st, lampSpots) {
   const stLen = st.length; // 56.0 m for 4-track, 50.0 m for 2-track
   const halfLen = stLen * 0.5;
   const isQuad = Boolean(st.isQuad);
-  const platInner = st.platInner ?? (isQuad ? 7.45 : 3.40);
-  const platOuter = st.platOuter ?? (isQuad ? 10.95 : 6.82);
+  // Platform edge sits 1.55 m off the track centre: the 5500 series metro car
+  // is 2.85 m wide, so a 1.35 m edge would clip it (the old 2.48 m trams did not).
+  const platInner = st.platInner ?? (isQuad ? 7.65 : 3.60);
+  const platOuter = st.platOuter ?? (isQuad ? 11.05 : 6.92);
   const stairCenter = st.stairCenter ?? (isQuad ? 12.22 : 8.15);
   const platW = platOuter - platInner;
   const platCx = (platInner + platOuter) * 0.5;
@@ -1798,49 +1715,9 @@ function buildElevatedTramLayer(mats, _rnd, layer, spec, lampSpots) {
     }
   }
 
-  // 5. Overtaking Express & Waiting Siding Trains (`trainCount = 0..8`)
-  const count = Math.max(0, Math.min(8, Math.round(layer.trainCount ?? 3)));
-  const primaryScheme = layer.carScheme ?? 'retro_cream_green';
-  const expressScheme = primaryScheme === 'vermilion_express' ? 'modern_silver' : 'vermilion_express';
-
-  let trainSpecs;
-  if (isQuad) {
-    trainSpecs = [
-      // Train 0: Local train (`待避列車`) stopped at North Siding Platform (`lx = +6.10 m`) facing Eastbound!
-      { arc: centerArc, offFn: (s) => sidingAbsAt(s), dir: 1, scheme: primaryScheme },
-      // Train 1: High-Speed Express (`快線通過列車`) roaring straight down Center Express Track (`lx = +2.05 m`), overtaking Train 0!
-      { arc: centerArc - 7.0, offFn: expressAbs, dir: 1, scheme: expressScheme },
-      // Train 2: Opposite Westbound Local (`待避列車`) stopped at South Siding Platform (`lx = -6.10 m`)!
-      { arc: centerArc + 4.0, offFn: (s) => -sidingAbsAt(s), dir: -1, scheme: primaryScheme },
-      // Train 3: Opposite Westbound Express (`快線通過列車`) approaching on Center Express Track (`lx = -2.05 m`)!
-      { arc: Math.min(totalLength - 28, centerArc + 52.0), offFn: -expressAbs, dir: -1, scheme: 'modern_silver' },
-      { arc: Math.max(28, centerArc - 210), offFn: expressAbs, dir: 1, scheme: primaryScheme },
-      { arc: Math.min(totalLength - 28, centerArc + 240), offFn: -expressAbs, dir: -1, scheme: expressScheme },
-      { arc: Math.max(28, centerArc - 390), offFn: -expressAbs, dir: -1, scheme: primaryScheme },
-      { arc: Math.min(totalLength - 28, centerArc + 410), offFn: expressAbs, dir: 1, scheme: 'modern_silver' },
-    ];
-  } else {
-    trainSpecs = [
-      { arc: centerArc, offFn: expressAbs, dir: 1, scheme: primaryScheme },
-      { arc: Math.min(totalLength - 28, centerArc + 66), offFn: -expressAbs, dir: -1, scheme: primaryScheme },
-      { arc: Math.max(28, centerArc - 195), offFn: expressAbs, dir: 1, scheme: expressScheme },
-      { arc: Math.min(totalLength - 28, centerArc + 235), offFn: -expressAbs, dir: -1, scheme: primaryScheme },
-      { arc: Math.max(28, centerArc - 380), offFn: -expressAbs, dir: -1, scheme: 'modern_silver' },
-      { arc: Math.min(totalLength - 28, centerArc + 410), offFn: expressAbs, dir: 1, scheme: primaryScheme },
-    ];
-  }
-
-  for (let ti = 0; ti < Math.min(count, trainSpecs.length); ti++) {
-    const ts = trainSpecs[ti];
-    placeArticulatedTramTrain(mats, samples, totalLength, {
-      centerArc: ts.arc,
-      trackOffsetFn: ts.offFn,
-      dir: ts.dir,
-      deckHeightOffset: deckH,
-      carScheme: ts.scheme,
-      contactWireOffset: contactWireRelY,
-    });
-  }
+  // 5. Trains — the 1000 series sets are instanced from the extracted glb in
+  //    `metro-train.js` (called from main.js), because the rolling stock is a
+  //    real model file now, not procedural geometry. Nothing to add here.
 }
 
 // ============================================================================

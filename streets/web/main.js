@@ -10,6 +10,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { buildStreet, disposeStreet, updateStreetCulling } from './street.js';
+import { loadMetroConsists } from './metro-train.js';
 import {
   MODELS,
   PLOTS,
@@ -343,7 +344,20 @@ atmosphere.registerStreetMaterials(streetGroup.userData.mats);
 atmosphere.registerLampSpots(streetGroup.userData.lampSpots);
 animeStyle.registerStreetGroup(streetGroup);
 syncPlotFillers();
-window.__playground = { THREE, scene, camera, controls, renderer, placed, atmosphere, animeStyle };
+window.__playground = { THREE, scene, camera, controls, renderer, placed, atmosphere, animeStyle, metroTrain: null };
+
+// 5500 series metro sets for the elevated line, from the model file extracted in
+// `streets/vehicles_raw/train13r/` (18 m cars, 3 cars = 54.7 m, fits the 56 m
+// platform; they carry the pantograph the overhead wire needs). They replace the
+// old procedural Enoden trams. Hide with `__playground.metroTrain.visible = false`.
+loadMetroConsists({ count: 3 })
+  .then((group) => {
+    scene.add(group);
+    window.__playground.metroTrain = group;
+  })
+  .catch((err) => {
+    console.warn('[metro] could not load the 5500 series sets', err);
+  });
 let nextTicket = 1;
 let loadDepth = 0;
 
