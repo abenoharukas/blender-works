@@ -11,6 +11,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { buildStreet, disposeStreet, updateStreetCulling } from './street.js';
 import { loadMetroConsists } from './metro-train.js';
+import { tramLines } from './pcg-layers.js';
 import {
   MODELS,
   PLOTS,
@@ -347,17 +348,35 @@ syncPlotFillers();
 window.__playground = { THREE, scene, camera, controls, renderer, placed, atmosphere, animeStyle, metroTrain: null };
 
 // 5500 series metro sets for the elevated line, from the model file extracted in
-// `streets/vehicles_raw/train13r/` (18 m cars, 3 cars = 54.7 m, fits the 56 m
-// platform; they carry the pantograph the overhead wire needs). They replace the
-// old procedural Enoden trams. Hide with `__playground.metroTrain.visible = false`.
-loadMetroConsists({ count: 3 })
-  .then((group) => {
+// `streets/vehicles_raw/train13r/` (18.5 m cars, 3 cars = 55.9 m, fits the 56 m
+// platform; they carry the pantograph the overhead wire needs). Placement comes
+// from the line `pcg-layers.js` actually built (`tramLines`), one set per track,
+// and is redone whenever the street is rebuilt — a spec that moves the viaduct
+// takes the trains with it. Hide with `__playground.metroTrain.visible = false`.
+let metroTrain = null;
+let metroToken = 0;
+
+async function syncMetroTrain() {
+  const token = ++metroToken;
+  const line = [...tramLines.values()][0];
+  const previous = metroTrain;
+  metroTrain = null;
+  previous?.removeFromParent();
+  window.__playground.metroTrain = null;
+  if (!line) return; // this spec has no elevated line
+
+  try {
+    const group = await loadMetroConsists({ line, count: 3 });
+    if (token !== metroToken) return; // a newer rebuild superseded this one
     scene.add(group);
+    metroTrain = group;
     window.__playground.metroTrain = group;
-  })
-  .catch((err) => {
-    console.warn('[metro] could not load the 5500 series sets', err);
-  });
+  } catch (err) {
+    console.warn('[metro] could not place the 5500 series sets', err);
+  }
+}
+
+syncMetroTrain();
 let nextTicket = 1;
 let loadDepth = 0;
 
@@ -562,6 +581,7 @@ async function _runApplyTownSpec(rawSpec, { animateCamera = false, forceRebuild 
     atmosphere.registerLampSpots(streetGroup.userData.lampSpots);
     animeStyle.registerStreetGroup(streetGroup);
     syncPlotFillers();
+    syncMetroTrain();
     rebuiltGeometry = true;
 
     // Re-ground existing placed buildings cleanly

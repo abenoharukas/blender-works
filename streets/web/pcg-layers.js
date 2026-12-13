@@ -25,6 +25,7 @@ import {
   resolveShrineAnchor,
   resolveOverpassAnchor,
   resolveTramPath,
+  TRAM_FIT,
   sampleCatmullRom2D,
   promenadeCenterX,
   secondaryAvenueX,
@@ -1022,9 +1023,9 @@ function buildTramStation(mats, st, lampSpots) {
   const stLen = st.length; // 56.0 m for 4-track, 50.0 m for 2-track
   const halfLen = stLen * 0.5;
   const isQuad = Boolean(st.isQuad);
-  // Platform edge sits 1.55 m off the track centre: the 5500 series metro car
-  // is 2.85 m wide, so a 1.35 m edge would clip it (the old 2.48 m trams did not).
-  const platInner = st.platInner ?? (isQuad ? 7.65 : 3.60);
+  // Platform edge sits `TRAM_FIT.platformGap` off the car side: the 5500 series
+  // metro car is 2.85 m wide, so the old 1.35 m edge (`2.48 m` trams) clipped it.
+  const platInner = st.platInner ?? TRAM_FIT.sidingAbs + TRAM_FIT.carHalfWidth + TRAM_FIT.platformGap;
   const platOuter = st.platOuter ?? (isQuad ? 11.05 : 6.92);
   const stairCenter = st.stairCenter ?? (isQuad ? 12.22 : 8.15);
   const platW = platOuter - platInner;
@@ -1302,6 +1303,17 @@ function buildTramStation(mats, st, lampSpots) {
 }
 
 /**
+ * Resolved geometry of every elevated line this build drew, keyed by layer id.
+ *
+ * `metro-train.js` reads this instead of hard-coding the line's position, so the
+ * rolling stock always stands on the rails that were actually generated (a spec
+ * with a different `alongZ`, deck height or track layout moves the trains with
+ * it). Filled by `buildElevatedTramLayer`, cleared at the start of every
+ * `buildPcgLayers` call so a rebuilt street never leaves a stale line behind.
+ */
+export const tramLines = new Map();
+
+/**
  * Builds the entire `BW_ElevatedTram` PCG layer:
  * - Center 2 straight Express tracks (`lx = ±2.05 m`)
  * - Outer 2 Passing Siding tracks (`待避線`, `lx = ±6.10 m`, diverging smoothly via S-curve turnouts in
@@ -1322,9 +1334,26 @@ function buildElevatedTramLayer(mats, _rnd, layer, spec, lampSpots) {
 
   const isElevated = layer.mode !== 'ground_tram' && (layer.deckHeight ?? 8.2) >= 4.2;
   const deckH = isElevated ? (layer.deckHeight ?? 8.2) : 0.14;
-  const expressAbs = 2.05;
-  const sidingMaxAbs = 6.10; // 4.05 m outward from straight center express tracks!
+  const expressAbs = TRAM_FIT.expressAbs;
+  const sidingMaxAbs = TRAM_FIT.sidingAbs; // 4.05 m outward from the straight centre express tracks!
   const halfGauge = 1.435 * 0.5;
+  const railTopH = 0.252; // rail head above the deck, from the siding ribbons below
+
+  // Published for the rolling stock (`metro-train.js`): the line's real
+  // centerline, deck level and per-track offsets.
+  tramLines.set(layer.id ?? 'tram', {
+    id: layer.id ?? 'tram',
+    samples,
+    totalLength,
+    isQuad,
+    trackLayout,
+    deckY: deckH,
+    railTopY: railTopH,
+    expressAbs,
+    sidingAbs: sidingMaxAbs,
+    stationArc: centerArc,
+    station,
+  });
 
   // Turnout S-curve geometry for `passing_4track` (`±passingHalfLen` around `centerArc`)
   const turnoutLen = Math.min(64.0, passingHalfLen * 0.48);
@@ -1965,6 +1994,7 @@ function buildStreetCorridorLayer(mats, rnd, layer, spec, lampSpots) {
  * Executes all enabled `spec.pcgLayers` in order, pushing geometry into shared `mats` buckets.
  */
 export function buildPcgLayers(mats, rnd, spec, lampSpots = null) {
+  tramLines.clear();
   const layers = spec?.pcgLayers;
   if (!Array.isArray(layers) || layers.length === 0) return;
 

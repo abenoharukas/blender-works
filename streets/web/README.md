@@ -77,7 +77,17 @@ street scene was fitted to, lives in `streets/vehicles_raw/train13r/`
 (`README.md`, `FIT_SPEC.md`).
 
 `vehicles/metro_5500_asakusa.glb` is the model file; `metro-train.js` only
-clones its three car nodes into four 3-car sets and parks them on the tracks.
+clones its three car nodes into 3-car sets and parks one set per track.
+
+Placement is not hard-coded: the track builder publishes the line it actually
+generated (`tramLines` in `pcg-layers.js` — centerline, deck level, per-track
+offsets), and `metro-train.js` places each set by arc length along that
+centerline. Moving the viaduct (a different `alongZ`, deck height or track
+layout) therefore moves the trains with it, `double_2track` lines get two sets
+instead of four, and `planMetroConsists()` refuses to build a track list that
+puts two consists on one pair of rails. `main.js` re-runs `syncMetroTrain()`
+after every street rebuild and removes the previous group first, so a rebuild
+can never leave a second set standing on the same track.
 
 Credit for the car geometry and the signage atlas belongs to the original
 author. It is used here for a private, non-commercial scene — do not

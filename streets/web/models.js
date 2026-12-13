@@ -194,6 +194,19 @@ export function sampleCatmullRom2D(controlPts, stepLen = 4.0) {
 }
 
 /**
+ * Rolling-stock fit for the elevated line: the track offsets, the car width and
+ * the gap left between a car and the platform edge. Single source of truth —
+ * the track builder (`pcg-layers.js`) and the station are both derived from it,
+ * so a wider car can never silently start clipping the platform again.
+ */
+export const TRAM_FIT = Object.freeze({
+  expressAbs: 2.05, // centre express tracks, measured off the line's centre line
+  sidingAbs: 6.10, // outer platform sidings (`待避線`, passing sidings)
+  carHalfWidth: 1.425, // 5500 series metro car, 2.85 m wide
+  platformGap: 0.18, // clear air between the car side and the platform edge
+});
+
+/**
  * Resolves the sampled 2D centerline & station anchor for a `tram` PCG layer.
  */
 export function resolveTramPath(layer) {
@@ -256,7 +269,10 @@ export function resolveTramPath(layer) {
       isQuad,
       trackLayout,
       passingHalfLen,
-      platInner: isQuad ? 7.45 : 3.40,
+      // Platform edge to the car side, measured off the track centre: the 5500
+      // series car is 2.85 m wide (half 1.425), and its side must clear the
+      // platform edge instead of eating into it (`TRAM_FIT.platformGap`).
+      platInner: (isQuad ? TRAM_FIT.sidingAbs : TRAM_FIT.expressAbs) + TRAM_FIT.carHalfWidth + TRAM_FIT.platformGap,
       platOuter: isQuad ? 10.95 : 6.82,
       stairCenter: isQuad ? 12.22 : 8.15,
     };
@@ -734,7 +750,7 @@ export function groundHeightAt(x, z) {
     const lz = dx * sin + dz * cos;
     const absLx = Math.abs(lx);
     const halfLen = st.length * 0.5;
-    const pIn = (st.platInner ?? 3.40) - 0.08;
+    const pIn = (st.platInner ?? TRAM_FIT.expressAbs + TRAM_FIT.carHalfWidth + TRAM_FIT.platformGap) - 0.08;
     const pOut = (st.platOuter ?? 6.82) + 0.06;
     const sOut = (st.stairCenter ?? 8.15) + 1.35;
     if (absLx >= pIn && absLx <= pOut && Math.abs(lz) <= halfLen) {
