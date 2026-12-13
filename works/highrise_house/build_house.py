@@ -987,7 +987,7 @@ def podium_roof_garden(podium_specs, deck_z, mats):
     concrete, foliage_mat, trunk_mat = (mats["concrete"], mats["foliage"],
                                         mats["trunk"])
     dark_mat = mats["dark"]
-    rim_light_mat = mats["emissive_baked_warm_garden"]
+    rim_light_mat = mats["emissive_realtime_warm_garden"]
     lamp_light_mat = mats["emissive_realtime_warm_garden"]
     ring_r = PODIUM_GARDEN_ISLAND_RADIUS - 0.15
     ring_z = deck_z + PLANTER_H + 0.07
@@ -1344,13 +1344,6 @@ def ensure_grouped_light_materials(mats):
             materials._set(bsdf, "Base Color", (*CEILING_LIGHT_DIFFUSER_BASE, 1.0))
             pmat.diffuse_color = (*CEILING_LIGHT_DIFFUSER_BASE, 1.0)
             pmat["web_roughness"] = rough
-    if "emissive_baked_warm_garden" not in mats:
-        mats["emissive_baked_warm_garden"] = make_house_light(
-            "Emissive_Baked_Warm_Garden",
-            materials.CEILING_LIGHT_WARM,
-            materials.CEILING_LIGHT_STRENGTH,
-            web_roughness=0.47,
-        )
     if "emissive_realtime_warm_garden" not in mats:
         mats["emissive_realtime_warm_garden"] = make_house_light(
             "Emissive_Realtime_Warm_Garden",
@@ -2332,7 +2325,7 @@ def build(reset=True, mats=None, add_trusses=False,
                 g_struct, g_plant, g_trunk, g_light = sky_garden(
                     f"SkyGarden_{refuge_index}", z0, concrete,
                     foliage_mat, trunk_mat, metal,
-                    dark_mat=dark, light_mat=mats["emissive_baked_warm_garden"])
+                    dark_mat=dark, light_mat=mats["emissive_realtime_warm_garden"])
                 structure += g_struct
                 plants += g_plant
                 trunks += g_trunk
