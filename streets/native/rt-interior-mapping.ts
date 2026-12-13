@@ -611,10 +611,10 @@ export type ShopInteriorVariant =
   | "ramen";
 
 const WIN_MODE: Record<WindowInteriorVariant, [number, number]> = {
-  living_warm: [0, 115],
-  modern_led: [1, 108],
-  office_cool: [2, 120],
-  amber_shoji: [3, 98],
+  living_warm: [0, 380],
+  modern_led: [1, 356],
+  office_cool: [2, 396],
+  amber_shoji: [3, 324],
   unlit_curtain: [4, 0],
   unlit_blinds: [5, 0],
 };

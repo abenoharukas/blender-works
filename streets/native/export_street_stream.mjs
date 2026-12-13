@@ -14,12 +14,13 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const WEB_DIR_URL = new URL('../web/', import.meta.url).href;
 
-// Parse CLI flags: `--spec <file.json>`, `--out <file.nstr>`, `--max-tier <0|1|2>`, `--chunk-size <meters>`
+// Parse CLI flags: `--spec <file.json>`, `--out <file.nstr>`, `--max-tier <0|1|2>`, `--chunk-size <meters>`, `--hide-plots <1,2,...>`
 const argv = process.argv.slice(2);
 let specPath = null;
 let outPath = null;
 let maxTier = 2;
 let chunkSize = 96;
+const hidePlots = new Set();
 for (let i = 0; i < argv.length; i++) {
   const arg = argv[i];
   if (arg === '--spec' && argv[i + 1]) {
@@ -34,6 +35,16 @@ for (let i = 0; i < argv.length; i++) {
     chunkSize = Math.max(0, Number.parseFloat(argv[++i]) || 0);
   } else if (arg.startsWith('--chunk-size=')) {
     chunkSize = Math.max(0, Number.parseFloat(arg.split('=')[1]) || 0);
+  } else if (arg === '--hide-plots' && argv[i + 1]) {
+    for (const part of argv[++i].split(',')) {
+      const idx = Number.parseInt(part.trim(), 10);
+      if (Number.isFinite(idx)) hidePlots.add(idx);
+    }
+  } else if (arg.startsWith('--hide-plots=')) {
+    for (const part of arg.split('=')[1].split(',')) {
+      const idx = Number.parseInt(part.trim(), 10);
+      if (Number.isFinite(idx)) hidePlots.add(idx);
+    }
   }
 }
 
@@ -93,12 +104,18 @@ if (specPath) {
 }
 
 const scene = new THREE.Scene();
-buildStreet(scene, {
+const streetGroup = buildStreet(scene, {
   carMode: 'instanced',
   spec: customSpec,
   chunkSize,
   maxTier,
 });
+if (hidePlots.size > 0 && streetGroup?.userData?.plotFillers) {
+  for (const plotIdx of hidePlots) {
+    const filler = streetGroup.userData.plotFillers.get(plotIdx);
+    if (filler) filler.visible = false;
+  }
+}
 
 scene.updateMatrixWorld(true);
 
@@ -153,20 +170,43 @@ function registerTexture(tex) {
   return idx;
 }
 
-const matMap = new Map(); // THREE.Material -> mat index
+const matMap = new Map(); // THREE.Material -> Map(tintKey -> mat index)
 const materials = [];
 
-function registerMaterial(mat) {
+function registerMaterial(mat, tintColor = null) {
   if (!mat) return -1;
-  if (matMap.has(mat)) return matMap.get(mat);
+  let tintKey = '';
+  let mulR = 1.0;
+  let mulG = 1.0;
+  let mulB = 1.0;
+  if (tintColor) {
+    const qr = Math.max(0, Math.min(65535, Math.round(tintColor.r * 65535)));
+    const qg = Math.max(0, Math.min(65535, Math.round(tintColor.g * 65535)));
+    const qb = Math.max(0, Math.min(65535, Math.round(tintColor.b * 65535)));
+    if (qr !== 65535 || qg !== 65535 || qb !== 65535) {
+      tintKey = `${qr.toString(16).padStart(4, '0')}${qg.toString(16).padStart(4, '0')}${qb.toString(16).padStart(4, '0')}`;
+      mulR = tintColor.r;
+      mulG = tintColor.g;
+      mulB = tintColor.b;
+    }
+  }
+  let byTint = matMap.get(mat);
+  if (byTint && byTint.has(tintKey)) {
+    return byTint.get(tintKey);
+  }
+  if (!byTint) {
+    byTint = new Map();
+    matMap.set(mat, byTint);
+  }
 
-  const name = mat.name || '';
+  const baseName = mat.name || '';
+  const name = tintKey && baseName ? `${baseName}#${tintKey}` : baseName;
   const color = mat.color ?? new THREE.Color(1, 1, 1);
   const emissive = mat.emissive ?? new THREE.Color(0, 0, 0);
 
   let emissiveIntensity = mat.emissiveIntensity ?? 1.0;
-  if (emissiveTable[name] !== undefined) {
-    emissiveIntensity = emissiveTable[name];
+  if (emissiveTable[baseName] !== undefined) {
+    emissiveIntensity = emissiveTable[baseName];
   }
 
   let alphaMode = 0; // OPAQUE
@@ -179,7 +219,7 @@ function registerMaterial(mat) {
   const idx = materials.length;
   materials.push({
     name,
-    baseColor: [color.r, color.g, color.b],
+    baseColor: [color.r * mulR, color.g * mulG, color.b * mulB],
     alpha: mat.opacity ?? 1.0,
     metallic: mat.metalness ?? 0.0,
     roughness: mat.roughness ?? 1.0,
@@ -195,7 +235,7 @@ function registerMaterial(mat) {
     normalTexIdx: registerTexture(mat.normalMap),
     mrTexIdx: registerTexture(mat.roughnessMap || mat.metalnessMap),
   });
-  matMap.set(mat, idx);
+  byTint.set(tintKey, idx);
   return idx;
 }
 
@@ -204,9 +244,9 @@ const meshMap = new Map();
 const meshes = [];
 const instances = [];
 
-function getMeshID(geom, matOrArr) {
+function getMeshID(geom, matOrArr, tintColor = null) {
   const mats = Array.isArray(matOrArr) ? matOrArr : [matOrArr];
-  const matIDs = mats.map((m) => registerMaterial(m));
+  const matIDs = mats.map((m) => registerMaterial(m, tintColor));
   let geoEntry = meshMap.get(geom);
   const sig = matIDs.join(',');
   if (geoEntry && geoEntry.has(sig)) {
@@ -329,22 +369,39 @@ function parseTier(obj, inheritedTier) {
 
 const _instMat = new THREE.Matrix4();
 const _worldMat = new THREE.Matrix4();
+const _instColor = new THREE.Color();
 
 function walkScene(obj, inheritedTier) {
   if (!obj.visible) return;
   const tier = parseTier(obj, inheritedTier);
 
   if (obj.isInstancedMesh && obj.geometry) {
-    const meshID = getMeshID(obj.geometry, obj.material);
-    if (meshID >= 0) {
+    if (obj.instanceColor) {
       for (let i = 0; i < obj.count; i++) {
-        obj.getMatrixAt(i, _instMat);
-        _worldMat.multiplyMatrices(obj.matrixWorld, _instMat);
-        instances.push({
-          meshID,
-          detailTier: tier,
-          world: new Float32Array(_worldMat.elements),
-        });
+        obj.getColorAt(i, _instColor);
+        const meshID = getMeshID(obj.geometry, obj.material, _instColor);
+        if (meshID >= 0) {
+          obj.getMatrixAt(i, _instMat);
+          _worldMat.multiplyMatrices(obj.matrixWorld, _instMat);
+          instances.push({
+            meshID,
+            detailTier: tier,
+            world: new Float32Array(_worldMat.elements),
+          });
+        }
+      }
+    } else {
+      const meshID = getMeshID(obj.geometry, obj.material);
+      if (meshID >= 0) {
+        for (let i = 0; i < obj.count; i++) {
+          obj.getMatrixAt(i, _instMat);
+          _worldMat.multiplyMatrices(obj.matrixWorld, _instMat);
+          instances.push({
+            meshID,
+            detailTier: tier,
+            world: new Float32Array(_worldMat.elements),
+          });
+        }
       }
     }
   } else if (obj.isMesh && obj.geometry) {
