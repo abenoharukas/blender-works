@@ -1153,6 +1153,11 @@ function createMaterialLibrary({ webMode = false } = {}) {
     roughness: 0.36,
     metalness: 0.12,
   });
+  const carPlateWhite = std('car_plate_white', {
+    map: createKeiLicensePlateTexture({ passengerWhite: true }),
+    roughness: 0.36,
+    metalness: 0.12,
+  });
 
   // Shitamachi civic furniture, road markings, gutters, manholes, vending displays & tower materials
   const roadTomare = new Bucket(new THREE.MeshStandardMaterial({
@@ -1761,6 +1766,7 @@ function createMaterialLibrary({ webMode = false } = {}) {
     carAmber,
     keiPlateYellow,
     keiPlateBlack,
+    carPlateWhite,
     carWhite: carPalette[0],
     carPalette,
     carPlacements: [],

@@ -16,16 +16,14 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { KEI_VEHICLE_PROTOS } from './kei-vehicles.js';
 
-let _cleanNBoxCache = null;
-let _cleanNBoxPromise = null;
-function loadCleanNBox() {
-  if (_cleanNBoxCache) return Promise.resolve(_cleanNBoxCache);
-  if (_cleanNBoxPromise) return _cleanNBoxPromise;
+let _cleanVehiclesCache = null;
+let _cleanVehiclesPromise = null;
+function loadCleanVehicleGLB(relPath) {
   if (typeof window === 'undefined') return Promise.resolve(null);
   const loader = new GLTFLoader();
   loader.setMeshoptDecoder(MeshoptDecoder);
-  const url = new URL('./vehicles/honda_nbox_clean.glb', import.meta.url).href;
-  _cleanNBoxPromise = new Promise((resolve) => {
+  const url = new URL(relPath, import.meta.url).href;
+  return new Promise((resolve) => {
     loader.load(
       url,
       (gltf) => {
@@ -57,15 +55,26 @@ function loadCleanNBox() {
           geo.computeBoundingSphere();
           parts[partName] = geo;
         });
-        const result = parts.body ? parts : null;
-        _cleanNBoxCache = result;
-        resolve(result);
+        resolve(parts.body ? parts : null);
       },
       undefined,
       () => resolve(null),
     );
   });
-  return _cleanNBoxPromise;
+}
+function loadCleanVehicles() {
+  if (_cleanVehiclesCache) return Promise.resolve(_cleanVehiclesCache);
+  if (_cleanVehiclesPromise) return _cleanVehiclesPromise;
+  if (typeof window === 'undefined') return Promise.resolve(null);
+  _cleanVehiclesPromise = Promise.all([
+    loadCleanVehicleGLB('./vehicles/honda_nbox_clean.glb'),
+    loadCleanVehicleGLB('./vehicles/nissan_r32_gtr_clean.glb'),
+  ]).then(([nbox, r32]) => {
+    const result = (nbox || r32) ? { nbox, r32 } : null;
+    _cleanVehiclesCache = result;
+    return result;
+  });
+  return _cleanVehiclesPromise;
 }
 
 const _mat4 = new THREE.Matrix4();
@@ -1796,6 +1805,7 @@ export function buildKeiCarInstances(parent, mats, {
   const tailOffMat = matOf(mats.carTaillampOff ?? mats.accentRed);
   const plateYellowMat = matOf(mats.keiPlateYellow ?? mats.vendWhite);
   const plateBlackMat = matOf(mats.keiPlateBlack ?? mats.vendWhite);
+  const plateWhiteMat = matOf(mats.carPlateWhite ?? mats.vendWhite);
 
   const carsGroup = new THREE.Group();
   carsGroup.name = 'kei_cars';
@@ -1884,7 +1894,7 @@ export function buildKeiCarInstances(parent, mats, {
   const useChunks = chunkSize > 0 && typeof getChunkTierGroup === 'function';
   const wheelWhiteMat = matOf(mats.vendWhite ?? mats.carWhite);
 
-  const materializeVehicles = (nboxProto) => {
+  const materializeVehicles = (vehiclesProto) => {
     const chunkBuckets = new Map();
     const pushInst = (chunkKey, tier, key, geo, mat, castShadow, receiveShadow, p) => {
       if (!geo || tier > maxTier) return;
@@ -1906,13 +1916,32 @@ export function buildKeiCarInstances(parent, mats, {
       const chunkKey = useChunks
         ? `${Math.floor(p.x / chunkSize)},${Math.floor(p.z / chunkSize)}`
         : 'global';
-      const modelKey = nboxProto ? 'nbox' : (p.isVan ? 'van' : 'alto');
-      const proto = nboxProto ?? KEI_VEHICLE_PROTOS[modelKey];
+      let modelKey;
+      let proto;
+      const hasNBox = Boolean(vehiclesProto?.nbox);
+      const hasR32 = Boolean(vehiclesProto?.r32);
+      if (hasNBox || hasR32) {
+        if (!p.isVan && hasR32) {
+          if (!hasNBox) {
+            modelKey = 'r32';
+          } else {
+            const h = Math.abs((Math.round(p.x * 13) * 73856093) ^ (Math.round(p.z * 17) * 19349663));
+            modelKey = (h % 3 === 0) ? 'r32' : 'nbox';
+          }
+        } else {
+          modelKey = hasNBox ? 'nbox' : 'r32';
+        }
+        proto = vehiclesProto[modelKey];
+      } else {
+        modelKey = p.isVan ? 'van' : 'alto';
+        proto = KEI_VEHICLE_PROTOS[modelKey];
+      }
+      const isCleanCAD = modelKey === 'nbox' || modelKey === 'r32';
       const bodyMat = matOf(p.bodyBucket);
-      // Clean CAD N-BOX keeps crisp circular LED DRL halo + projector & vertical ruby LED taillamps active
-      // across daytime (subtle DRL sheen) and sunset/night (emissive boost via atmosphere.js).
-      const headMat = nboxProto ? headOnMat : (p.isDriving ? headOnMat : headOffMat);
-      const tailMat = nboxProto ? tailOnMat : (p.isDriving ? tailOnMat : tailOffMat);
+      // Clean CAD vehicles keep crisp DRLs & ruby taillamps active across daytime
+      // (subtle sheen) and sunset/night (emissive boost via atmosphere.js).
+      const headMat = isCleanCAD ? headOnMat : (p.isDriving ? headOnMat : headOffMat);
+      const tailMat = isCleanCAD ? tailOnMat : (p.isDriving ? tailOnMat : tailOffMat);
 
       // Tier 1 (<=220m): C^2 smooth outer body shell, cutout transmissive glass, dark interior & lamps
       pushInst(chunkKey, 1, `${modelKey}_body_${bodyMat.name}`, proto.body, bodyMat, true, true, p);
@@ -1928,7 +1957,9 @@ export function buildKeiCarInstances(parent, mats, {
         pushInst(chunkKey, 2, `${modelKey}_wheel_white`, proto.wheelWhite, wheelWhiteMat, true, true, p);
       }
       if (p.withWheels) {
-        const plateMat = (p.isVan && p.isDriving) ? plateBlackMat : plateYellowMat;
+        const plateMat = modelKey === 'r32'
+          ? plateWhiteMat
+          : ((p.isVan && p.isDriving) ? plateBlackMat : plateYellowMat);
         const pBackGeo = proto.plateBacking ?? plates.backing;
         const pFaceGeo = proto.plateFace ?? plates.face;
         pushInst(chunkKey, 2, `${modelKey}_lens`, proto.clearLens, clearLensMat, false, false, p);
@@ -1971,18 +2002,18 @@ export function buildKeiCarInstances(parent, mats, {
     return spawned;
   };
 
-  if (typeof window !== 'undefined' && _cleanNBoxCache) {
-    materializeVehicles(_cleanNBoxCache);
+  if (typeof window !== 'undefined' && _cleanVehiclesCache) {
+    materializeVehicles(_cleanVehiclesCache);
   } else {
     const fallbackSpawned = materializeVehicles(null);
     if (typeof window !== 'undefined') {
-      loadCleanNBox().then((nboxProto) => {
-        if (!nboxProto) return;
+      loadCleanVehicles().then((vehiclesProto) => {
+        if (!vehiclesProto) return;
         for (const { targetGroup, inst } of fallbackSpawned) {
           targetGroup.remove(inst);
           inst.dispose();
         }
-        materializeVehicles(nboxProto);
+        materializeVehicles(vehiclesProto);
       });
     }
   }

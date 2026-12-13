@@ -2997,12 +2997,12 @@ export function createFestivalLanternSet({
  * - Passenger Kei (`commercial = false`): `#f2c52c` yellow background with `#1c261f` text (`なにわ 580 / あ 24-18`)
  * - Commercial Kei (`commercial = true`): `#1a1d1c` black background (`黒ナンバー`) with `#f2c52c` text (`なにわ 480 / り 18-05`)
  */
-export function createKeiLicensePlateTexture({ commercial = false } = {}) {
+export function createKeiLicensePlateTexture({ commercial = false, passengerWhite = false } = {}) {
   const W = 256;
   const H = 128;
-  const bg = commercial ? '#1a1d1c' : '#f2c52c';
-  const fg = commercial ? '#f2c52c' : '#1b261e';
-  const rim = commercial ? '#cba224' : '#c99e18';
+  const bg = passengerWhite ? '#f4f5f0' : (commercial ? '#1a1d1c' : '#f2c52c');
+  const fg = passengerWhite ? '#165232' : (commercial ? '#f2c52c' : '#1b261e');
+  const rim = passengerWhite ? '#c6cbc4' : (commercial ? '#cba224' : '#c99e18');
 
   return makeCanvasTexture(W, H, (g, w, h) => {
     // Solid border at [0,0] so frontFaceBox side edges match plate base cleanly
@@ -3027,13 +3027,13 @@ export function createKeiLicensePlateTexture({ commercial = false } = {}) {
     g.font = 'bold 26px "Hiragino Kaku Gothic ProN", "Yu Gothic", sans-serif';
     g.textAlign = 'center';
     g.textBaseline = 'middle';
-    g.fillText(commercial ? 'なにわ 480' : 'なにわ 580', w * 0.52, 34);
+    g.fillText(passengerWhite ? 'なにわ 33' : (commercial ? 'なにわ 480' : 'なにわ 580'), w * 0.52, 34);
 
     // Lower hiragana + hyphenated 4-digit registration number
     g.font = 'bold 30px "Hiragino Kaku Gothic ProN", "Yu Gothic", sans-serif';
-    g.fillText(commercial ? 'り' : 'あ', 34, 84);
+    g.fillText(passengerWhite ? 'さ' : (commercial ? 'り' : 'あ'), 34, 84);
     g.font = '900 54px "Hiragino Kaku Gothic ProN", "Arial Narrow", sans-serif';
-    g.fillText(commercial ? '18-05' : '24-18', w * 0.57, 86);
+    g.fillText(passengerWhite ? '32-26' : (commercial ? '18-05' : '24-18'), w * 0.57, 86);
   }, { repeat: false });
 }
 

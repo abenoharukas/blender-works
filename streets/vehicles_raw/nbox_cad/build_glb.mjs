@@ -205,24 +205,27 @@ function phiRearWindow(x, y, z) {
 }
 
 function phiHeadlampHousing(x, y, z) {
-  if (z < 1.48 || y < 0.66 || y > 0.96) return 1.0;
+  if (z < 1.44 || y < 0.64 || y > 0.98) return 1.0;
   const ax = Math.abs(x);
   return sdCornerWrapPocket(0.442 - ax, 1.545 - z, y, 0.806, 0.090, 0.032);
 }
 
 function phiTaillampHousing(x, y, z) {
-  if (z > -1.50 || y < 0.65 || y > 1.12) return 1.0;
+  if (z > -1.46 || y < 0.64 || y > 1.14) return 1.0;
   const ax = Math.abs(x);
   return sdCornerWrapPocket(0.652 - ax, z - (-1.575), y, 0.880, 0.184, 0.026);
 }
 
 function phiTaillampRuby(x, y, z) {
+  if (z > -1.48 || y < 0.65 || y > 1.12) return 1.0;
   const ax = Math.abs(x);
-  return sdCornerWrapPocket(0.661 - ax, z - (-1.586), y, 0.880, 0.174, 0.020);
+  return sdCornerWrapPocket(0.659 - ax, z - (-1.584), y, 0.880, 0.174, 0.021);
 }
+
 function phiTaillampReverse(x, y, z) {
+  if (z > -1.52 || y < 0.70 || y > 0.90) return 1.0;
   const ax = Math.abs(x);
-  return sdCornerWrapPocket(0.671 - ax, z - (-1.640), y, 0.780, 0.028, 0.010);
+  return sdCornerWrapPocket(0.669 - ax, z - (-1.628), y, 0.785, 0.042, 0.011);
 }
 
 function phiLowerIntake(x, y, z) {
@@ -426,7 +429,7 @@ const seedTrisRight = [];
 }
 
 // ============================================================================
-// 4. Clean Indexed Mesh Builder + Exact Zero-Crossing Contour Clipper on Hull
+// 4. Clean Indexed Mesh Builder + Clipper + Precision Parametric Lamp Splines
 // ============================================================================
 class PartMesh {
   constructor(name) {
@@ -597,6 +600,238 @@ function emitInwardFlange(part, edges, phiFn, depth) {
   }
 }
 
+// ----------------------------------------------------------------------------
+// Precision Parametric Hull-Conformal Contour Tracer & Moulded Lamp Builder
+// Replaces jagged clipped-grid seams with uniform 72-segment CAD rubber bezels,
+// watertight inner lamp tubs, and smooth structured-grid outer clear lenses.
+// ----------------------------------------------------------------------------
+function traceHullContour(phiFn, seedCx, seedCy, seedCz, N = 72, { rMax = 0.72, resampleArc = true } = {}) {
+  const c0 = projectToHull(seedCx, seedCy, seedCz, 0, 10);
+  if (phiFn(c0[0], c0[1], c0[2]) >= -1e-4) {
+    throw new Error(`traceHullContour seed (${seedCx}, ${seedCy}, ${seedCz}) not strictly inside phi < 0`);
+  }
+  const h0 = [c0[3], c0[4], c0[5]];
+  const upRef = Math.abs(h0[1]) > 0.9 ? [0, 0, 1] : [0, 1, 0];
+  let e1x = upRef[1] * h0[2] - upRef[2] * h0[1];
+  let e1y = upRef[2] * h0[0] - upRef[0] * h0[2];
+  let e1z = upRef[0] * h0[1] - upRef[1] * h0[0];
+  const e1l = Math.hypot(e1x, e1y, e1z) || 1;
+  e1x /= e1l; e1y /= e1l; e1z /= e1l;
+  const e2x = h0[1] * e1z - h0[2] * e1y;
+  const e2y = h0[2] * e1x - h0[0] * e1z;
+  const e2z = h0[0] * e1y - h0[1] * e1x;
+
+  const M_RAW = resampleArc ? Math.max(256, N * 4) : N;
+  const rawPts = [];
+  for (let k = 0; k < M_RAW; k++) {
+    const th = (k / M_RAW) * Math.PI * 2;
+    const dx = Math.cos(th) * e1x + Math.sin(th) * e2x;
+    const dy = Math.cos(th) * e1y + Math.sin(th) * e2y;
+    const dz = Math.cos(th) * e1z + Math.sin(th) * e2z;
+
+    let rLo = 0.002, rHi = rMax;
+    let prevP = c0;
+    let found = false;
+    const dr = 0.008;
+    for (let r = dr; r <= rMax; r += dr) {
+      const p = projectToHull(c0[0] + dx * r, c0[1] + dy * r, c0[2] + dz * r, 0, 5);
+      const val = phiFn(p[0], p[1], p[2]);
+      if (val >= 0) {
+        rLo = r - dr;
+        rHi = r;
+        found = true;
+        break;
+      }
+      prevP = p;
+    }
+    if (!found) {
+      throw new Error(`traceHullContour ray ${k} did not cross phi=0 within rMax=${rMax}`);
+    }
+    let mid = prevP;
+    for (let it = 0; it < 16; it++) {
+      const rm = (rLo + rHi) * 0.5;
+      mid = projectToHull(c0[0] + dx * rm, c0[1] + dy * rm, c0[2] + dz * rm, 0, 6);
+      if (phiFn(mid[0], mid[1], mid[2]) < 0) rLo = rm;
+      else rHi = rm;
+    }
+    rawPts.push(mid);
+  }
+
+  let pts;
+  if (!resampleArc) {
+    pts = rawPts;
+  } else {
+    const cum = new Float64Array(M_RAW + 1);
+    for (let k = 0; k < M_RAW; k++) {
+      const a = rawPts[k], b = rawPts[(k + 1) % M_RAW];
+      cum[k + 1] = cum[k] + Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+    }
+    const totalLen = cum[M_RAW];
+    pts = [];
+    let cur = 0;
+    for (let i = 0; i < N; i++) {
+      const target = (i / N) * totalLen;
+      while (cur + 1 < M_RAW && cum[cur + 1] < target) cur++;
+      const segLen = Math.max(1e-9, cum[cur + 1] - cum[cur]);
+      const t = clamp((target - cum[cur]) / segLen, 0, 1);
+      const a = rawPts[cur], b = rawPts[(cur + 1) % M_RAW];
+      pts.push(projectToHull(
+        a[0] + (b[0] - a[0]) * t,
+        a[1] + (b[1] - a[1]) * t,
+        a[2] + (b[2] - a[2]) * t,
+        0, 7,
+      ));
+    }
+  }
+
+  // Compute outward surface-tangent vector U[i] at each contour vertex
+  let outU = [];
+  let avgOutDot = 0;
+  for (let i = 0; i < N; i++) {
+    const prev = pts[(i - 1 + N) % N], next = pts[(i + 1) % N], cur = pts[i];
+    const tx = next[0] - prev[0], ty = next[1] - prev[1], tz = next[2] - prev[2];
+    let ux = ty * cur[5] - tz * cur[4];
+    let uy = tz * cur[3] - tx * cur[5];
+    let uz = tx * cur[4] - ty * cur[3];
+    const ul = Math.hypot(ux, uy, uz) || 1;
+    ux /= ul; uy /= ul; uz /= ul;
+    outU.push([ux, uy, uz]);
+    avgOutDot += (cur[0] - c0[0]) * ux + (cur[1] - c0[1]) * uy + (cur[2] - c0[2]) * uz;
+  }
+  if (avgOutDot < 0) {
+    outU = outU.map((u) => [-u[0], -u[1], -u[2]]);
+  }
+  // 2-pass tangent smoothing on U[i] for kink-free parallel offset rings around tight corners
+  for (let pass = 0; pass < 2; pass++) {
+    const nextU = [];
+    for (let i = 0; i < N; i++) {
+      const uP = outU[(i - 1 + N) % N], uC = outU[i], uN = outU[(i + 1) % N];
+      let sx = uP[0] * 0.22 + uC[0] * 0.56 + uN[0] * 0.22;
+      let sy = uP[1] * 0.22 + uC[1] * 0.56 + uN[1] * 0.22;
+      let sz = uP[2] * 0.22 + uC[2] * 0.56 + uN[2] * 0.22;
+      const h = pts[i];
+      const dn = sx * h[3] + sy * h[4] + sz * h[5];
+      sx -= dn * h[3]; sy -= dn * h[4]; sz -= dn * h[5];
+      const sl = Math.hypot(sx, sy, sz) || 1;
+      nextU.push([sx / sl, sy / sl, sz / sl]);
+    }
+    outU = nextU;
+  }
+  return { center: c0, pts, outU };
+}
+
+function emitMouldedBezelAndLens(contour, {
+  bezelPart,
+  tubPart = bezelPart,
+  lensPart = null,
+  symmetric = true,
+  wOut = 0.0034,
+  wIn = 0.0036,
+  crestH = 0.0016,
+  lensDepth = 0.0012,
+  tubDepth = 0.032,
+  tubShrink = 0.004,
+  withBackplate = true,
+  lensRings = 4,
+}) {
+  const { center: c0, pts, outU } = contour;
+  const N = pts.length;
+  const emit = (part, tris) => {
+    if (!part || !tris.length) return;
+    if (symmetric) addSymmetricTris(part, tris);
+    else for (const t of tris) part.addTriVerts(t[0], t[1], t[2]);
+  };
+
+  const r0 = [], r1 = [], r2 = [], r3 = [], rLensEdge = [];
+  for (let i = 0; i < N; i++) {
+    const p = pts[i], u = outU[i];
+    const p0 = projectToHull(p[0] + u[0] * wOut, p[1] + u[1] * wOut, p[2] + u[2] * wOut, 0.0004, 5);
+    const p1 = projectToHull(p[0] + u[0] * (wOut * 0.30), p[1] + u[1] * (wOut * 0.30), p[2] + u[2] * (wOut * 0.30), crestH, 5);
+    const p2 = projectToHull(p[0] - u[0] * wIn, p[1] - u[1] * wIn, p[2] - u[2] * wIn, -lensDepth - 0.0003, 5);
+
+    const n01 = [p0[3] + u[0] * 0.45, p0[4] + u[1] * 0.45, p0[5] + u[2] * 0.45];
+    const n1 = [p1[3], p1[4], p1[5]];
+    const n12 = [p2[3] - u[0] * 0.55, p2[4] - u[1] * 0.55, p2[5] - u[2] * 0.55];
+    const nWall = [-u[0] + p[3] * 0.15, -u[1] + p[4] * 0.15, -u[2] + p[5] * 0.15];
+
+    r0.push([p0[0], p0[1], p0[2], ...n01]);
+    r1.push([p1[0], p1[1], p1[2], ...n1]);
+    r2.push([p2[0], p2[1], p2[2], ...n12]);
+    r3.push({
+      wallTop: [p2[0], p2[1], p2[2], ...nWall],
+      wallBot: [
+        p2[0] - p2[3] * tubDepth - u[0] * tubShrink,
+        p2[1] - p2[4] * tubDepth - u[1] * tubShrink,
+        p2[2] - p2[5] * tubDepth - u[2] * tubShrink,
+        ...nWall,
+      ],
+      backPt: [
+        p2[0] - p2[3] * tubDepth - u[0] * tubShrink,
+        p2[1] - p2[4] * tubDepth - u[1] * tubShrink,
+        p2[2] - p2[5] * tubDepth - u[2] * tubShrink,
+        p2[3], p2[4], p2[5],
+      ],
+    });
+
+    if (lensPart) {
+      const wL = wIn - 0.0006;
+      rLensEdge.push(projectToHull(p[0] - u[0] * wL, p[1] - u[1] * wL, p[2] - u[2] * wL, -lensDepth, 6));
+    }
+  }
+
+  const bezelTris = [];
+  const tubTris = [];
+  const cBack = [c0[0] - c0[3] * (tubDepth + 0.002), c0[1] - c0[4] * (tubDepth + 0.002), c0[2] - c0[5] * (tubDepth + 0.002), c0[3], c0[4], c0[5]];
+  for (let i = 0; i < N; i++) {
+    const j = (i + 1) % N;
+    bezelTris.push(
+      [r0[i], r0[j], r1[j]], [r0[i], r1[j], r1[i]],
+      [r1[i], r1[j], r2[j]], [r1[i], r2[j], r2[i]],
+    );
+    tubTris.push(
+      [r3[i].wallTop, r3[j].wallTop, r3[j].wallBot],
+      [r3[i].wallTop, r3[j].wallBot, r3[i].wallBot],
+    );
+    if (withBackplate) {
+      tubTris.push([cBack, r3[i].backPt, r3[j].backPt]);
+    }
+  }
+  emit(bezelPart, bezelTris);
+  emit(tubPart, tubTris);
+
+  if (lensPart) {
+    const cLens = projectToHull(c0[0], c0[1], c0[2], -lensDepth + 0.0004, 6);
+    const rings = [];
+    for (let s = 1; s <= lensRings; s++) {
+      const f = s / lensRings;
+      const ring = [];
+      for (let i = 0; i < N; i++) {
+        const e = rLensEdge[i];
+        ring.push(projectToHull(
+          cLens[0] + (e[0] - cLens[0]) * f,
+          cLens[1] + (e[1] - cLens[1]) * f,
+          cLens[2] + (e[2] - cLens[2]) * f,
+          -lensDepth + 0.0004 * (1 - f * f),
+          5,
+        ));
+      }
+      rings.push(ring);
+    }
+    const lensTris = [];
+    for (let i = 0; i < N; i++) {
+      const j = (i + 1) % N;
+      lensTris.push([cLens, rings[0][i], rings[0][j]]);
+      for (let s = 0; s < lensRings - 1; s++) {
+        lensTris.push(
+          [rings[s][i], rings[s + 1][i], rings[s + 1][j]],
+          [rings[s][i], rings[s + 1][j], rings[s][j]],
+        );
+      }
+    }
+    emit(lensPart, lensTris);
+  }
+}
+
 // ============================================================================
 // 5. Clip Exact Openings from Outer Body Shell & Assemble All 14 Material Parts
 // ============================================================================
@@ -642,16 +877,11 @@ const rwOuterClip = clipTriList(bodyTris, phiRearWindow, 0);
 bodyTris = rwOuterClip.outside;
 const rwGlassClip = clipTriList(rwOuterClip.inside, (x, y, z) => phiRearWindow(x, y, z) + 0.022, 0);
 
-const headClip = clipTriList(bodyTris, phiHeadlampHousing, 0);
-bodyTris = headClip.outside;
-
-const tailClip = clipTriList(bodyTris, phiTaillampHousing, 0);
-bodyTris = tailClip.outside;
-
-const lowInClip = clipTriList(bodyTris, phiLowerIntake, 0);
-bodyTris = lowInClip.outside;
-const midSlotClip = clipTriList(bodyTris, phiMidSlot, 0);
-bodyTris = midSlotClip.outside;
+// Clip body openings slightly (1.2 mm) inside phi=0 so the 3.4 mm moulded weatherstrip collar covers 100% of the cut!
+bodyTris = clipTriList(bodyTris, (x, y, z) => phiHeadlampHousing(x, y, z) + 0.0012, 0).outside;
+bodyTris = clipTriList(bodyTris, (x, y, z) => phiTaillampHousing(x, y, z) + 0.0012, 0).outside;
+bodyTris = clipTriList(bodyTris, (x, y, z) => phiLowerIntake(x, y, z) + 0.0012, 0).outside;
+bodyTris = clipTriList(bodyTris, (x, y, z) => phiMidSlot(x, y, z) + 0.0012, 0).outside;
 
 addSymmetricTris(parts.body, bodyTris);
 {
@@ -659,10 +889,6 @@ addSymmetricTris(parts.body, bodyTris);
   emitInwardFlange(flangeRight, archClip.edges, phiWheelArch, 0.026);
   emitInwardFlange(flangeRight, visorClip.edges, phiWraparoundVisor, 0.010);
   emitInwardFlange(flangeRight, rwOuterClip.edges, phiRearWindow, 0.010);
-  emitInwardFlange(flangeRight, headClip.edges, phiHeadlampHousing, 0.032);
-  emitInwardFlange(flangeRight, tailClip.edges, phiTaillampHousing, 0.024);
-  emitInwardFlange(flangeRight, lowInClip.edges, phiLowerIntake, 0.020);
-  emitInwardFlange(flangeRight, midSlotClip.edges, phiMidSlot, 0.014);
   for (let i = 0; i < flangeRight.idx.length; i += 3) {
     const vOf = (vi) => [
       flangeRight.pos[vi * 3], flangeRight.pos[vi * 3 + 1], flangeRight.pos[vi * 3 + 2],
@@ -683,22 +909,74 @@ function flipTrisInward(tris) {
   return tris.map((t) => [inv(t[0]), inv(t[2]), inv(t[1])]);
 }
 
-addSymmetricTris(parts.trimBlack, insetTris(visorPanesClip.outside, 0.0012));
+addSymmetricTris(parts.trimBlack, insetTris(visorPanesClip.outside, 0.0016));
 addSymmetricTris(parts.trimBlack, flipTrisInward(insetTris(visorPanesClip.outside, 0.022)));
 addSymmetricTris(parts.glass, insetTris(visorPanesClip.inside, 0.0045));
 
-addSymmetricTris(parts.trimBlack, insetTris(rwGlassClip.outside, 0.0015));
+addSymmetricTris(parts.trimBlack, insetTris(rwGlassClip.outside, 0.0016));
 addSymmetricTris(parts.trimBlack, flipTrisInward(insetTris(rwGlassClip.outside, 0.020)));
 addSymmetricTris(parts.glass, insetTris(rwGlassClip.inside, 0.0045));
 
-addSymmetricTris(parts.clearLens, insetTris(headClip.inside, 0.0004));
-addSymmetricTris(parts.trimBlack, insetTris(headClip.inside, 0.032));
+// Precision 72-segment moulded bezels & structured clear lenses for Headlamp, Taillamp, and Front Bumper Intakes
+const nboxHeadContour = traceHullContour(phiHeadlampHousing, 0.565, 0.806, 1.66, 72);
+emitMouldedBezelAndLens(nboxHeadContour, {
+  bezelPart: parts.trimBlack,
+  tubPart: parts.trimBlack,
+  lensPart: parts.clearLens,
+  symmetric: true,
+  wOut: 0.0036,
+  wIn: 0.0040,
+  crestH: 0.0016,
+  lensDepth: 0.0012,
+  tubDepth: 0.034,
+  tubShrink: 0.004,
+  withBackplate: true,
+  lensRings: 4,
+});
 
-addSymmetricTris(parts.clearLens, insetTris(tailClip.inside, 0.0004));
-addSymmetricTris(parts.trimBlack, insetTris(tailClip.inside, 0.022));
+const nboxTailContour = traceHullContour(phiTaillampHousing, 0.700, 0.880, -1.66, 72);
+emitMouldedBezelAndLens(nboxTailContour, {
+  bezelPart: parts.trimBlack,
+  tubPart: parts.trimBlack,
+  lensPart: parts.clearLens,
+  symmetric: true,
+  wOut: 0.0034,
+  wIn: 0.0038,
+  crestH: 0.0015,
+  lensDepth: 0.0010,
+  tubDepth: 0.022,
+  tubShrink: 0.003,
+  withBackplate: true,
+  lensRings: 4,
+});
 
-addSymmetricTris(parts.trimBlack, insetTris(lowInClip.inside, 0.020));
-addSymmetricTris(parts.trimBlack, insetTris(midSlotClip.inside, 0.014));
+const nboxLowerIntakeContour = traceHullContour(phiLowerIntake, 0.0, 0.392, 1.69, 80, { rMax: 0.75 });
+emitMouldedBezelAndLens(nboxLowerIntakeContour, {
+  bezelPart: parts.trimBlack,
+  tubPart: parts.trimBlack,
+  lensPart: null,
+  symmetric: false,
+  wOut: 0.0032,
+  wIn: 0.0032,
+  crestH: 0.0014,
+  tubDepth: 0.022,
+  tubShrink: 0.002,
+  withBackplate: true,
+});
+
+const nboxMidSlotContour = traceHullContour(phiMidSlot, 0.0, 0.612, 1.69, 64, { rMax: 0.55 });
+emitMouldedBezelAndLens(nboxMidSlotContour, {
+  bezelPart: parts.trimBlack,
+  tubPart: parts.trimBlack,
+  lensPart: null,
+  symmetric: false,
+  wOut: 0.0028,
+  wIn: 0.0028,
+  crestH: 0.0012,
+  tubDepth: 0.016,
+  tubShrink: 0.001,
+  withBackplate: true,
+});
 
 // ============================================================================
 // 6. Dark Interior Cabin Liner (Scaled to Full 1.48m Kei Cabin Width & Lowered Cowl)
@@ -738,66 +1016,156 @@ addSymmetricTris(parts.trimBlack, insetTris(midSlotClip.inside, 0.014));
 }
 
 // ============================================================================
-// 7. Authentic Circular LED Headlamps + Hull-Conformal Rounded-Rect Taillamps
+// 7. Ultra-Clean Realistic JF5 N-BOX Circular LED DRL Halo + Projector Headlamps
+//    & Smooth Parametric Vertical Ruby LED + Clear Reverse/Amber Taillamps
 // ============================================================================
 {
-  const frontSurfacePt = (x, y, depth) => projectToHull(x, y, 1.63, -depth, 6);
+  // Solve exact front hull Z at (x, y) without vertical/lateral normal drift so circular optics stay 100% round!
+  function solveFrontZ(x, y) {
+    let lo = 1.45, hi = 1.72;
+    for (let i = 0; i < 16; i++) {
+      const mid = (lo + hi) * 0.5;
+      if (hullSDF(x, y, mid) < 0) lo = mid;
+      else hi = mid;
+    }
+    return (lo + hi) * 0.5;
+  }
+  const fOptic = (x, y, depth, nx = 0, ny = 0, nz = 1) => [x, y, solveFrontZ(x, 0.806) - depth, nx, ny, nz];
 
-  const cx = 0.556, cy = 0.806;
-  const SEGS = 40;
+  const cx = 0.548, cy = 0.806;
+  const SEGS = 44;
 
-  const chromeRingR = [];
+  const chromeTris = [];
+  const haloTris = [];
+  const darkSepTris = [];
+  const pCenter = fOptic(cx, cy, 0.011, 0, 0, 1);
+
   for (let i = 0; i < SEGS; i++) {
     const a0 = (i / SEGS) * Math.PI * 2;
     const a1 = ((i + 1) / SEGS) * Math.PI * 2;
     const c0 = Math.cos(a0), s0 = Math.sin(a0);
     const c1 = Math.cos(a1), s1 = Math.sin(a1);
-    const pIn0 = frontSurfacePt(cx + c0 * 0.064, cy + s0 * 0.064, 0.016);
-    const pOut0 = frontSurfacePt(cx + c0 * 0.073, cy + s0 * 0.073, 0.012);
-    const pOut1 = frontSurfacePt(cx + c1 * 0.073, cy + s1 * 0.073, 0.012);
-    const pIn1 = frontSurfacePt(cx + c1 * 0.064, cy + s1 * 0.064, 0.016);
-    chromeRingR.push([pIn0, pOut0, pOut1], [pIn0, pOut1, pIn1]);
+
+    // 1) Stepped outer chrome reflector ring (r = 0.063..0.075 m)
+    const chIn0 = fOptic(cx + c0 * 0.063, cy + s0 * 0.063, 0.018, -c0 * 0.25, -s0 * 0.25, 0.96);
+    const chOut0 = fOptic(cx + c0 * 0.075, cy + s0 * 0.075, 0.012, -c0 * 0.35, -s0 * 0.35, 0.93);
+    const chOut1 = fOptic(cx + c1 * 0.075, cy + s1 * 0.075, 0.012, -c1 * 0.35, -s1 * 0.35, 0.93);
+    const chIn1 = fOptic(cx + c1 * 0.063, cy + s1 * 0.063, 0.018, -c1 * 0.25, -s1 * 0.25, 0.96);
+    chromeTris.push([chIn0, chOut0, chOut1], [chIn0, chOut1, chIn1]);
+
+    // 2) Full-circle glowing LED DRL Halo Ring (r = 0.049..0.063 m, sculpted 3D crown)
+    const hIn0 = fOptic(cx + c0 * 0.049, cy + s0 * 0.049, 0.015, 0, 0, 1);
+    const hMid0 = fOptic(cx + c0 * 0.056, cy + s0 * 0.056, 0.012, 0, 0, 1);
+    const hOut0 = fOptic(cx + c0 * 0.063, cy + s0 * 0.063, 0.015, 0, 0, 1);
+    const hIn1 = fOptic(cx + c1 * 0.049, cy + s1 * 0.049, 0.015, 0, 0, 1);
+    const hMid1 = fOptic(cx + c1 * 0.056, cy + s1 * 0.056, 0.012, 0, 0, 1);
+    const hOut1 = fOptic(cx + c1 * 0.063, cy + s1 * 0.063, 0.015, 0, 0, 1);
+    haloTris.push(
+      [hIn0, hMid0, hMid1], [hIn0, hMid1, hIn1],
+      [hMid0, hOut0, hOut1], [hMid0, hOut1, hMid1],
+    );
+
+    // 3) Dark inner projector barrel ring (r = 0.035..0.049 m) + thin chrome projector bezel (r = 0.031..0.035 m)
+    const dIn0 = fOptic(cx + c0 * 0.035, cy + s0 * 0.035, 0.022, 0, 0, 1);
+    const dIn1 = fOptic(cx + c1 * 0.035, cy + s1 * 0.035, 0.022, 0, 0, 1);
+    darkSepTris.push([dIn0, hIn0, hIn1], [dIn0, hIn1, dIn1]);
+
+    const pRim0 = fOptic(cx + c0 * 0.031, cy + s0 * 0.031, 0.017, 0, 0, 1);
+    const pRim1 = fOptic(cx + c1 * 0.031, cy + s1 * 0.031, 0.017, 0, 0, 1);
+    chromeTris.push([pRim0, dIn0, dIn1], [pRim0, dIn1, pRim1]);
+
+    // 4) Convex Bi-LED central projector lens dome (r = 0..0.031 m)
+    const m0 = fOptic(cx + c0 * 0.017, cy + s0 * 0.017, 0.013, c0 * 0.2, s0 * 0.2, 0.96);
+    const m1 = fOptic(cx + c1 * 0.017, cy + s1 * 0.017, 0.013, c1 * 0.2, s1 * 0.2, 0.96);
+    haloTris.push([pCenter, m0, m1], [m0, pRim0, pRim1], [m0, pRim1, m1]);
   }
-  addSymmetricTris(parts.silver, chromeRingR);
+  addSymmetricTris(parts.silver, chromeTris);
+  addSymmetricTris(parts.headlamp, haloTris);
+  addSymmetricTris(parts.trimBlack, darkSepTris);
 
-  const headTrisR = [];
-  const pCenter = frontSurfacePt(cx, cy, 0.009);
-  for (let i = 0; i < SEGS; i++) {
-    const a0 = (i / SEGS) * Math.PI * 2;
-    const a1 = ((i + 1) / SEGS) * Math.PI * 2;
-    const c0 = Math.cos(a0), s0 = Math.sin(a0);
-    const c1 = Math.cos(a1), s1 = Math.sin(a1);
-    const hIn0 = frontSurfacePt(cx + c0 * 0.050, cy + s0 * 0.050, 0.013);
-    const hOut0 = frontSurfacePt(cx + c0 * 0.064, cy + s0 * 0.064, 0.012);
-    const hOut1 = frontSurfacePt(cx + c1 * 0.064, cy + s1 * 0.064, 0.012);
-    const hIn1 = frontSurfacePt(cx + c1 * 0.050, cy + s1 * 0.050, 0.013);
-    headTrisR.push([hIn0, hOut0, hOut1], [hIn0, hOut1, hIn1]);
+  // 5) Crisp Corner-Wrap Amber LED Turn-Signal Reflector Pod (x = 0.642..0.676, y = 0.768..0.848)
+  {
+    const ambPodR = [], ambLedR = [];
+    const STEPS = 18;
+    const podCx = 0.656, podCy = 0.808;
+    const pC = projectToHull(podCx, podCy, 1.60, -0.018, 6);
+    const lC = projectToHull(podCx, podCy, 1.60, -0.014, 6);
+    for (let i = 0; i < STEPS; i++) {
+      const a0 = (i / STEPS) * Math.PI * 2;
+      const a1 = ((i + 1) / STEPS) * Math.PI * 2;
+      const rxP = 0.016, ryP = 0.038;
+      const b0 = projectToHull(podCx + Math.cos(a0) * rxP, podCy + Math.sin(a0) * ryP, 1.60, -0.016, 6);
+      const b1 = projectToHull(podCx + Math.cos(a1) * rxP, podCy + Math.sin(a1) * ryP, 1.60, -0.016, 6);
+      ambPodR.push([pC, b0, b1]);
 
-    const m0 = frontSurfacePt(cx + c0 * 0.020, cy + s0 * 0.020, 0.011);
-    const m1 = frontSurfacePt(cx + c1 * 0.020, cy + s1 * 0.020, 0.011);
-    const e0 = frontSurfacePt(cx + c0 * 0.038, cy + s0 * 0.038, 0.017);
-    const e1 = frontSurfacePt(cx + c1 * 0.038, cy + s1 * 0.038, 0.017);
-    headTrisR.push([pCenter, m0, m1], [m0, e0, e1], [m0, e1, m1]);
+      const rxL = 0.011, ryL = 0.030;
+      const l0 = projectToHull(podCx + Math.cos(a0) * rxL, podCy + Math.sin(a0) * ryL, 1.60, -0.013, 6);
+      const l1 = projectToHull(podCx + Math.cos(a1) * rxL, podCy + Math.sin(a1) * ryL, 1.60, -0.013, 6);
+      ambLedR.push([lC, l0, l1]);
+    }
+    addSymmetricTris(parts.silver, ambPodR);
+    addSymmetricTris(parts.amber, ambLedR);
   }
-  addSymmetricTris(parts.headlamp, headTrisR);
 
-  const ambTrisR = [];
-  const acx = 0.652, acy = 0.840;
-  const aCenter = frontSurfacePt(acx, acy, 0.014);
-  for (let i = 0; i < 18; i++) {
-    const a0 = (i / 18) * Math.PI * 2;
-    const a1 = ((i + 1) / 18) * Math.PI * 2;
-    const p0 = frontSurfacePt(acx + Math.cos(a0) * 0.012, acy + Math.sin(a0) * 0.012, 0.016);
-    const p1 = frontSurfacePt(acx + Math.cos(a1) * 0.012, acy + Math.sin(a1) * 0.012, 0.016);
-    ambTrisR.push([aCenter, p0, p1]);
+  // 6) Smooth Parametric Vertical Ruby LED Taillamp + Crisp Clear/Silver/Amber Reverse Window
+  //    Traced from a single shared interior origin inside phiTaillampReverse so outer Ruby contour
+  //    and inner Reverse-Window contour connect with 72 twist-free, razor-sharp structured quads!
+  {
+    const revOrigin = [0.700, 0.785, -1.665];
+    const rubyLoop = traceHullContour(phiTaillampRuby, revOrigin[0], revOrigin[1], revOrigin[2], 72, { resampleArc: false });
+    const revLoop = traceHullContour(phiTaillampReverse, revOrigin[0], revOrigin[1], revOrigin[2], 72, { resampleArc: false });
+
+    const rubyPts = rubyLoop.pts.map((p) => projectToHull(p[0], p[1], p[2], -0.0055, 5));
+    const revOuterPts = revLoop.pts.map((p) => projectToHull(p[0], p[1], p[2], -0.0065, 5));
+    const revInnerPts = revLoop.pts.map((p, idx) => {
+      const u = revLoop.outU[idx];
+      return projectToHull(p[0] - u[0] * 0.0025, p[1] - u[1] * 0.0025, p[2] - u[2] * 0.0025, -0.0105, 5);
+    });
+    const revCenter = projectToHull(revOrigin[0], revOrigin[1], revOrigin[2], -0.0115, 6);
+
+    const rubyTris = [];
+    const sepTris = [];
+    const revSilverTris = [];
+    const N = 72;
+    for (let i = 0; i < N; i++) {
+      const j = (i + 1) % N;
+      const midA = projectToHull(
+        (rubyPts[i][0] + revOuterPts[i][0]) * 0.5,
+        (rubyPts[i][1] + revOuterPts[i][1]) * 0.5,
+        (rubyPts[i][2] + revOuterPts[i][2]) * 0.5,
+        -0.0045, 5,
+      );
+      const midB = projectToHull(
+        (rubyPts[j][0] + revOuterPts[j][0]) * 0.5,
+        (rubyPts[j][1] + revOuterPts[j][1]) * 0.5,
+        (rubyPts[j][2] + revOuterPts[j][2]) * 0.5,
+        -0.0045, 5,
+      );
+      rubyTris.push(
+        [revOuterPts[i], midA, midB], [revOuterPts[i], midB, revOuterPts[j]],
+        [midA, rubyPts[i], rubyPts[j]], [midA, rubyPts[j], midB],
+      );
+      sepTris.push(
+        [revInnerPts[i], revOuterPts[i], revOuterPts[j]],
+        [revInnerPts[i], revOuterPts[j], revInnerPts[j]],
+      );
+      revSilverTris.push([revCenter, revInnerPts[i], revInnerPts[j]]);
+    }
+    addSymmetricTris(parts.taillamp, rubyTris);
+    addSymmetricTris(parts.trimBlack, sepTris);
+    addSymmetricTris(parts.silver, revSilverTris);
+
+    // Small internal amber turn-signal LED chip in the lower half of the clear reverse window
+    const ambC = projectToHull(0.700, 0.764, -1.665, -0.0095, 5);
+    const ambChip = [];
+    for (let i = 0; i < 14; i++) {
+      const a0 = (i / 14) * Math.PI * 2, a1 = ((i + 1) / 14) * Math.PI * 2;
+      const p0 = projectToHull(0.700 + Math.cos(a0) * 0.007, 0.764 + Math.sin(a0) * 0.012, -1.665, -0.0095, 5);
+      const p1 = projectToHull(0.700 + Math.cos(a1) * 0.007, 0.764 + Math.sin(a1) * 0.012, -1.665, -0.0095, 5);
+      ambChip.push([ambC, p1, p0]);
+    }
+    addSymmetricTris(parts.amber, ambChip);
   }
-  addSymmetricTris(parts.amber, ambTrisR);
-
-  const rubyOnHull = clipTriList(tailClip.inside, phiTaillampRuby, 0);
-  const revOnHull = clipTriList(rubyOnHull.inside, phiTaillampReverse, 0);
-  addSymmetricTris(parts.trimBlack, insetTris(rubyOnHull.outside, 0.0070));
-  addSymmetricTris(parts.taillamp, insetTris(revOnHull.outside, 0.0060));
-  addSymmetricTris(parts.silver, insetTris(revOnHull.inside, 0.0055));
 }
 
 // ============================================================================
@@ -823,7 +1191,7 @@ addSymmetricTris(parts.trimBlack, insetTris(midSlotClip.inside, 0.014));
     const y = 0.760 + row * 0.022;
     for (let col = 0; col < 15; col++) {
       const x = 0.074 + col * 0.0218;
-      for (const t of makeConformalDiscTris(x, y, 1.69, 0.0056, 0.0045, 0.0010, 8)) {
+      for (const t of makeConformalDiscTris(x, y, 1.69, 0.0056, 0.0045, 0.0016, 8)) {
         grilleDotsR.push(t);
       }
     }
@@ -831,10 +1199,10 @@ addSymmetricTris(parts.trimBlack, insetTris(midSlotClip.inside, 0.014));
   addSymmetricTris(parts.trimBlack, grilleDotsR);
 
   for (const ly of [0.346, 0.392, 0.438]) {
-    const p0 = projectToHull(-0.58, ly - 0.006, 1.69, -0.009, 4);
-    const p1 = projectToHull(0.58, ly - 0.006, 1.69, -0.009, 4);
-    const p2 = projectToHull(0.58, ly + 0.006, 1.69, -0.009, 4);
-    const p3 = projectToHull(-0.58, ly + 0.006, 1.69, -0.009, 4);
+    const p0 = projectToHull(-0.58, ly - 0.006, 1.69, -0.008, 4);
+    const p1 = projectToHull(0.58, ly - 0.006, 1.69, -0.008, 4);
+    const p2 = projectToHull(0.58, ly + 0.006, 1.69, -0.008, 4);
+    const p3 = projectToHull(-0.58, ly + 0.006, 1.69, -0.008, 4);
     parts.trimBlack.addQuadVerts(p0, p1, p2, p3);
   }
 
@@ -847,68 +1215,69 @@ addSymmetricTris(parts.trimBlack, insetTris(midSlotClip.inside, 0.014));
       else part.addQuadVerts(a, d, c, b);
     };
     const hw = 0.042 * scale, hh = 0.036 * scale;
-    addPatch(parts.trimBlack, -hw, hw, cy - hh, cy + hh, 0.0020);
+    addPatch(parts.trimBlack, -hw, hw, cy - hh, cy + hh, 0.0022);
     const t = 0.0046 * scale;
-    addPatch(parts.silver, -hw, hw, cy + hh - t, cy + hh, 0.0042);
-    addPatch(parts.silver, -hw, hw, cy - hh, cy - hh + t, 0.0042);
-    addPatch(parts.silver, -hw, -hw + t, cy - hh, cy + hh, 0.0042);
-    addPatch(parts.silver, hw - t, hw, cy - hh, cy + hh, 0.0042);
+    addPatch(parts.silver, -hw, hw, cy + hh - t, cy + hh, 0.0044);
+    addPatch(parts.silver, -hw, hw, cy - hh, cy - hh + t, 0.0044);
+    addPatch(parts.silver, -hw, -hw + t, cy - hh, cy + hh, 0.0044);
+    addPatch(parts.silver, hw - t, hw, cy - hh, cy + hh, 0.0044);
     const ux = 0.023 * scale, uw = 0.0068 * scale, uh = 0.025 * scale;
-    addPatch(parts.silver, -ux - uw, -ux, cy - uh, cy + uh, 0.0052);
-    addPatch(parts.silver, ux, ux + uw, cy - uh, cy + uh, 0.0052);
-    addPatch(parts.silver, -ux, ux, cy - 0.005 * scale, cy + 0.004 * scale, 0.0052);
+    addPatch(parts.silver, -ux - uw, -ux, cy - uh, cy + uh, 0.0054);
+    addPatch(parts.silver, ux, ux + uw, cy - uh, cy + uh, 0.0054);
+    addPatch(parts.silver, -ux, ux, cy - 0.005 * scale, cy + 0.004 * scale, 0.0054);
   }
   emitHondaBadge(0.794, 1.69, 1.05, false);
   emitHondaBadge(0.965, -1.69, 0.90, true);
 
   {
-    const a = projectToHull(-0.095, 0.558, -1.69, 0.0012, 5);
-    const b = projectToHull(0.095, 0.558, -1.69, 0.0012, 5);
-    const c = projectToHull(0.095, 0.596, -1.69, 0.0012, 5);
-    const d = projectToHull(-0.095, 0.596, -1.69, 0.0012, 5);
+    const a = projectToHull(-0.095, 0.558, -1.69, 0.0018, 5);
+    const b = projectToHull(0.095, 0.558, -1.69, 0.0018, 5);
+    const c = projectToHull(0.095, 0.596, -1.69, 0.0018, 5);
+    const d = projectToHull(-0.095, 0.596, -1.69, 0.0018, 5);
     parts.trimBlack.addQuadVerts(a, d, c, b);
   }
 
+  // 1.8 mm proud side ribbons so KHR_mesh_quantization NEVER causes dashed Z-fighting!
   const X_SIDE_SEED = 0.75;
   function emitSideRibbon(zPts, yPts, halfThick, isVertical) {
     const tris = [];
     const steps = zPts.length - 1;
     for (let i = 0; i < steps; i++) {
       const z0 = zPts[i], y0 = yPts[i], z1 = zPts[i + 1], y1 = yPts[i + 1];
-      const a = projectToHull(X_SIDE_SEED, isVertical ? y0 : y0 - halfThick, isVertical ? z0 - halfThick : z0, 0.0010, 5);
-      const b = projectToHull(X_SIDE_SEED, isVertical ? y0 : y0 + halfThick, isVertical ? z0 + halfThick : z0, 0.0010, 5);
-      const c = projectToHull(X_SIDE_SEED, isVertical ? y1 : y1 + halfThick, isVertical ? z1 + halfThick : z1, 0.0010, 5);
-      const d = projectToHull(X_SIDE_SEED, isVertical ? y1 : y1 - halfThick, isVertical ? z1 - halfThick : z1, 0.0010, 5);
+      const a = projectToHull(X_SIDE_SEED, isVertical ? y0 : y0 - halfThick, isVertical ? z0 - halfThick : z0, 0.0018, 5);
+      const b = projectToHull(X_SIDE_SEED, isVertical ? y0 : y0 + halfThick, isVertical ? z0 + halfThick : z0, 0.0018, 5);
+      const c = projectToHull(X_SIDE_SEED, isVertical ? y1 : y1 + halfThick, isVertical ? z1 + halfThick : z1, 0.0018, 5);
+      const d = projectToHull(X_SIDE_SEED, isVertical ? y1 : y1 - halfThick, isVertical ? z1 - halfThick : z1, 0.0018, 5);
       tris.push([a, b, c], [a, c, d]);
     }
     return tris;
   }
 
-  const yDoor = Array.from({ length: 14 }, (_, i) => 0.255 + (i / 13) * (1.090 - 0.255));
+  const yDoor = Array.from({ length: 18 }, (_, i) => 0.255 + (i / 17) * (1.090 - 0.255));
   addSymmetricTris(parts.trimBlack, emitSideRibbon(yDoor.map((y) => 0.855 - 0.018 * Math.sin(((y - 0.255) / 0.835) * Math.PI)), yDoor, 0.0016, true));
   addSymmetricTris(parts.trimBlack, emitSideRibbon(yDoor.map(() => -0.055), yDoor, 0.0018, true));
-  const ySlideRear = Array.from({ length: 8 }, (_, i) => 0.625 + (i / 7) * (1.090 - 0.625));
+  const ySlideRear = Array.from({ length: 10 }, (_, i) => 0.625 + (i / 9) * (1.090 - 0.625));
   addSymmetricTris(parts.trimBlack, emitSideRibbon(ySlideRear.map(() => -0.965), ySlideRear, 0.0016, true));
 
-  const zSill = Array.from({ length: 14 }, (_, i) => -0.87 + (i / 13) * (0.86 - (-0.87)));
+  const zSill = Array.from({ length: 18 }, (_, i) => -0.87 + (i / 17) * (0.86 - (-0.87)));
   addSymmetricTris(parts.trimBlack, emitSideRibbon(zSill, zSill.map(() => 0.255), 0.0016, false));
 
-  const yFenderSeam = Array.from({ length: 6 }, (_, i) => 0.595 + (i / 5) * (0.726 - 0.595));
-  addSymmetricTris(parts.trimBlack, emitSideRibbon(yFenderSeam.map((y) => 1.385 + 0.160 * Math.pow((y - 0.595) / 0.131, 0.85)), yFenderSeam, 0.0015, true));
+  const yFenderSeam = Array.from({ length: 10 }, (_, i) => 0.595 + (i / 9) * (0.718 - 0.595));
+  addSymmetricTris(parts.trimBlack, emitSideRibbon(yFenderSeam.map((y) => 1.385 + 0.155 * Math.pow((y - 0.595) / 0.123, 0.85)), yFenderSeam, 0.0015, true));
 
-  const zTrack = Array.from({ length: 10 }, (_, i) => -1.575 + (i / 9) * (-0.965 - (-1.575)));
-  addSymmetricTris(parts.trimBlack, emitSideRibbon(zTrack, zTrack.map(() => 0.704), 0.0080, false));
+  const zTrack = Array.from({ length: 14 }, (_, i) => -1.568 + (i / 13) * (-0.965 - (-1.568)));
+  addSymmetricTris(parts.trimBlack, emitSideRibbon(zTrack, zTrack.map(() => 0.704), 0.0075, false));
 
   {
-    const SEGS = 24;
+    const SEGS = 28;
     const fz = -1.335, fy = 0.952, rz = 0.062, ry = 0.085;
     for (let i = 0; i < SEGS; i++) {
       const a0 = (i / SEGS) * Math.PI * 2;
       const a1 = ((i + 1) / SEGS) * Math.PI * 2;
-      const pIn0 = projectToHull(X_SIDE_SEED, fy + Math.sin(a0) * (ry - 0.0028), fz + Math.cos(a0) * (rz - 0.0028), 0.0010, 5);
-      const pOut0 = projectToHull(X_SIDE_SEED, fy + Math.sin(a0) * ry, fz + Math.cos(a0) * rz, 0.0010, 5);
-      const pOut1 = projectToHull(X_SIDE_SEED, fy + Math.sin(a1) * ry, fz + Math.cos(a1) * rz, 0.0010, 5);
-      const pIn1 = projectToHull(X_SIDE_SEED, fy + Math.sin(a1) * (ry - 0.0028), fz + Math.cos(a1) * (rz - 0.0028), 0.0010, 5);
+      const pIn0 = projectToHull(X_SIDE_SEED, fy + Math.sin(a0) * (ry - 0.0028), fz + Math.cos(a0) * (rz - 0.0028), 0.0018, 5);
+      const pOut0 = projectToHull(X_SIDE_SEED, fy + Math.sin(a0) * ry, fz + Math.cos(a0) * rz, 0.0018, 5);
+      const pOut1 = projectToHull(X_SIDE_SEED, fy + Math.sin(a1) * ry, fz + Math.cos(a1) * rz, 0.0018, 5);
+      const pIn1 = projectToHull(X_SIDE_SEED, fy + Math.sin(a1) * (ry - 0.0028), fz + Math.cos(a1) * (rz - 0.0028), 0.0018, 5);
       parts.trimBlack.addQuadVerts(pIn0, pOut0, pOut1, pIn1);
     }
   }
@@ -916,11 +1285,11 @@ addSymmetricTris(parts.trimBlack, insetTris(midSlotClip.inside, 0.014));
   function emitDoorHandle(z0, z1, yc) {
     const zMid = (z0 + z1) * 0.5;
     const cupTris = [];
-    const cCenter = projectToHull(X_SIDE_SEED, yc, zMid, 0.0010, 5);
+    const cCenter = projectToHull(X_SIDE_SEED, yc, zMid, 0.0018, 5);
     for (let i = 0; i < 16; i++) {
       const a0 = (i / 16) * Math.PI * 2, a1 = ((i + 1) / 16) * Math.PI * 2;
-      const p0 = projectToHull(X_SIDE_SEED, yc + Math.sin(a0) * 0.020, zMid + Math.cos(a0) * 0.062, 0.0010, 5);
-      const p1 = projectToHull(X_SIDE_SEED, yc + Math.sin(a1) * 0.020, zMid + Math.cos(a1) * 0.062, 0.0010, 5);
+      const p0 = projectToHull(X_SIDE_SEED, yc + Math.sin(a0) * 0.020, zMid + Math.cos(a0) * 0.062, 0.0018, 5);
+      const p1 = projectToHull(X_SIDE_SEED, yc + Math.sin(a1) * 0.020, zMid + Math.cos(a1) * 0.062, 0.0018, 5);
       cupTris.push([cCenter, p0, p1]);
     }
     addSymmetricTris(parts.trimBlack, cupTris);
@@ -1217,6 +1586,9 @@ for (const [name, pm] of Object.entries(parts)) {
   const tCnt = pm.idx.length / 3;
   totalVerts += vCnt;
   totalTris += tCnt;
+  if (vCnt > 65535) {
+    throw new Error(`Part ${name} exceeds Uint16 vertex limit: ${vCnt}`);
+  }
 
   const cfg = matConfigs[name];
   const mat = doc.createMaterial(name)
@@ -1228,9 +1600,7 @@ for (const [name, pm] of Object.entries(parts)) {
   const pAcc = doc.createAccessor(`${name}_pos`).setType('VEC3').setArray(new Float32Array(pm.pos)).setBuffer(buffer);
   const nAcc = doc.createAccessor(`${name}_norm`).setType('VEC3').setArray(new Float32Array(pm.norm)).setBuffer(buffer);
   const uvAcc = doc.createAccessor(`${name}_uv`).setType('VEC2').setArray(new Float32Array(pm.uv)).setBuffer(buffer);
-  const iAcc = doc.createAccessor(`${name}_idx`).setType('SCALAR')
-    .setArray(vCnt <= 65535 ? new Uint16Array(pm.idx) : new Uint32Array(pm.idx))
-    .setBuffer(buffer);
+  const iAcc = doc.createAccessor(`${name}_idx`).setType('SCALAR').setArray(new Uint16Array(pm.idx)).setBuffer(buffer);
 
   const prim = doc.createPrimitive()
     .setAttribute('POSITION', pAcc)
