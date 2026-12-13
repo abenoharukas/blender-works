@@ -7,7 +7,7 @@
 // Cycles `.blend` caches so Blender immediately picks up the new terrain.
 
 import fs from 'node:fs';
-import { registerHooks } from 'node:module';
+import * as nodeModule from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createCanvas, Canvas, Image, ImageData } from '@napi-rs/canvas';
@@ -39,17 +39,19 @@ for (let i = 0; i < argv.length; i++) {
   }
 }
 
-// Root package.json uses "type": "commonjs"; tell Node to parse streets/web/*.js as ESM.
-registerHooks({
-  load(url, context, nextLoad) {
-    if (url.startsWith(WEB_DIR_URL) && /\.js(\?.*)?$/.test(url)) {
-      const cleanUrl = url.split('?')[0];
-      const source = fs.readFileSync(fileURLToPath(cleanUrl), 'utf8');
-      return { format: 'module', source, shortCircuit: true };
-    }
-    return nextLoad(url, context);
-  },
-});
+// Root package.json uses "type": "commonjs"; tell Node to parse streets/web/*.js as ESM (Bun handles ESM natively).
+if (typeof nodeModule.registerHooks === 'function') {
+  nodeModule.registerHooks({
+    load(url, context, nextLoad) {
+      if (url.startsWith(WEB_DIR_URL) && /\.js(\?.*)?$/.test(url)) {
+        const cleanUrl = url.split('?')[0];
+        const source = fs.readFileSync(fileURLToPath(cleanUrl), 'utf8');
+        return { format: 'module', source, shortCircuit: true };
+      }
+      return nextLoad(url, context);
+    },
+  });
+}
 
 const OUT_DIR = path.join(__dirname, 'out');
 const OUT_GLB = outGlbOverride ?? path.join(OUT_DIR, 'playground_street_rt.glb');
