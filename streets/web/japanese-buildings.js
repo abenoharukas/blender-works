@@ -16,146 +16,56 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { KEI_VEHICLE_PROTOS } from './kei-vehicles.js';
 
-let _meshyNBoxCache = null;
-let _meshyNBoxPromise = null;
-function loadMeshyNBox() {
-  if (_meshyNBoxCache) return Promise.resolve(_meshyNBoxCache);
-  if (_meshyNBoxPromise) return _meshyNBoxPromise;
+let _cleanNBoxCache = null;
+let _cleanNBoxPromise = null;
+function loadCleanNBox() {
+  if (_cleanNBoxCache) return Promise.resolve(_cleanNBoxCache);
+  if (_cleanNBoxPromise) return _cleanNBoxPromise;
   if (typeof window === 'undefined') return Promise.resolve(null);
   const loader = new GLTFLoader();
   loader.setMeshoptDecoder(MeshoptDecoder);
-  const url = new URL('./vehicles/honda_nbox_meshy.glb', import.meta.url).href;
-  _meshyNBoxPromise = new Promise((resolve) => {
+  const url = new URL('./vehicles/honda_nbox_clean.glb', import.meta.url).href;
+  _cleanNBoxPromise = new Promise((resolve) => {
     loader.load(
       url,
       (gltf) => {
         gltf.scene.updateMatrixWorld(true);
-        let found = null;
+        const parts = {};
         gltf.scene.traverse((obj) => {
-          if (!found && obj.isMesh && obj.geometry) {
-            const mat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
-            const geo = obj.geometry.clone();
-            // De-quantize Meshopt/KHR_mesh_quantization Int16 interleaved attributes to Float32
-            // before applying transforms, otherwise setXYZ clamps/writes into normalized Int16Array.
-            for (const attrName of ['position', 'normal']) {
-              const attr = geo.attributes[attrName];
-              if (attr && (attr.isInterleavedBufferAttribute || attr.normalized || !(attr.array instanceof Float32Array))) {
-                const f32 = new Float32Array(attr.count * 3);
-                for (let i = 0; i < attr.count; i++) {
-                  f32[i * 3] = attr.getX(i);
-                  f32[i * 3 + 1] = attr.getY(i);
-                  f32[i * 3 + 2] = attr.getZ(i);
-                }
-                geo.setAttribute(attrName, new THREE.BufferAttribute(f32, 3));
+          if (!obj.isMesh || !obj.geometry) return;
+          const partName = obj.name || obj.parent?.name;
+          if (!partName) return;
+          const geo = obj.geometry.clone();
+          // De-quantize Meshopt/KHR_mesh_quantization Int16 attributes to Float32 before applying
+          // obj.matrixWorld (which carries the KHR_mesh_quantization scale & translation).
+          for (const attrName of ['position', 'normal', 'uv']) {
+            const attr = geo.attributes[attrName];
+            if (attr && (attr.isInterleavedBufferAttribute || attr.normalized || !(attr.array instanceof Float32Array))) {
+              const itemSize = attr.itemSize;
+              const f32 = new Float32Array(attr.count * itemSize);
+              for (let i = 0; i < attr.count; i++) {
+                f32[i * itemSize] = attr.getX(i);
+                f32[i * itemSize + 1] = attr.getY(i);
+                if (itemSize === 3) f32[i * 3 + 2] = attr.getZ(i);
               }
+              geo.setAttribute(attrName, new THREE.BufferAttribute(f32, itemSize));
             }
-            geo.applyMatrix4(obj.matrixWorld);
-            geo.computeBoundingBox();
-            const b = geo.boundingBox;
-            const sx = 1.54 / Math.max(1e-4, b.max.x - b.min.x);
-            const sy = 1.79 / Math.max(1e-4, b.max.y - b.min.y);
-            const sz = 3.395 / Math.max(1e-4, b.max.z - b.min.z);
-            const cx = (b.min.x + b.max.x) * 0.5;
-            const cz = (b.min.z + b.max.z) * 0.5;
-            geo.translate(-cx, -b.min.y, -cz);
-            geo.scale(sx, sy, sz);
-            geo.computeBoundingBox();
-            geo.computeBoundingSphere();
-            if (mat && typeof document !== 'undefined' && geo.attributes.uv && mat.map?.image) {
-              const sz = 1024;
-              const canvas = document.createElement('canvas');
-              canvas.width = sz;
-              canvas.height = sz;
-              const ctx = canvas.getContext('2d');
-              ctx.fillStyle = '#000000';
-              ctx.fillRect(0, 0, sz, sz);
-
-              // Coarse UV region mask for rear taillights (filtered per-pixel by dark smoked lens in mat.map)
-              const tailMaskCanvas = document.createElement('canvas');
-              tailMaskCanvas.width = sz;
-              tailMaskCanvas.height = sz;
-              const tCtx = tailMaskCanvas.getContext('2d');
-              tCtx.fillStyle = '#000000';
-              tCtx.fillRect(0, 0, sz, sz);
-
-              const pos = geo.attributes.position;
-              const uv = geo.attributes.uv;
-              const idx = geo.index;
-              const triCount = idx ? Math.floor(idx.count / 3) : Math.floor(pos.count / 3);
-              const drawTri = (targetCtx, i0, i1, i2, color, pad = 0) => {
-                targetCtx.fillStyle = color;
-                targetCtx.beginPath();
-                targetCtx.moveTo(uv.getX(i0) * sz, uv.getY(i0) * sz);
-                targetCtx.lineTo(uv.getX(i1) * sz, uv.getY(i1) * sz);
-                targetCtx.lineTo(uv.getX(i2) * sz, uv.getY(i2) * sz);
-                targetCtx.closePath();
-                targetCtx.fill();
-                if (pad > 0) {
-                  targetCtx.strokeStyle = color;
-                  targetCtx.lineWidth = pad;
-                  targetCtx.stroke();
-                }
-              };
-              for (let t = 0; t < triCount; t++) {
-                const i0 = idx ? idx.getX(t * 3) : t * 3;
-                const i1 = idx ? idx.getX(t * 3 + 1) : t * 3 + 1;
-                const i2 = idx ? idx.getX(t * 3 + 2) : t * 3 + 2;
-                const cx = (pos.getX(i0) + pos.getX(i1) + pos.getX(i2)) / 3;
-                const cy = (pos.getY(i0) + pos.getY(i1) + pos.getY(i2)) / 3;
-                const cz = (pos.getZ(i0) + pos.getZ(i1) + pos.getZ(i2)) / 3;
-                const ax = Math.abs(cx);
-                if (cz > 1.43 && ax >= 0.41 && ax <= 0.60 && cy >= 0.76 && cy <= 0.95) {
-                  drawTri(ctx, i0, i1, i2, '#fff4d6', 0.8);
-                } else if (cz < -1.40 && ax >= 0.52 && ax <= 0.67 && cy >= 0.74 && cy <= 1.09) {
-                  drawTri(tCtx, i0, i1, i2, '#ffffff', 2.0);
-                }
-              }
-
-              // Read base diffuse texture to clip taillights strictly to the dark smoked lamp housing
-              const diffCanvas = document.createElement('canvas');
-              diffCanvas.width = sz;
-              diffCanvas.height = sz;
-              const dCtx = diffCanvas.getContext('2d');
-              dCtx.drawImage(mat.map.image, 0, 0, sz, sz);
-              const diffData = dCtx.getImageData(0, 0, sz, sz).data;
-              const maskData = tCtx.getImageData(0, 0, sz, sz).data;
-              const outImg = ctx.getImageData(0, 0, sz, sz);
-              const outData = outImg.data;
-              for (let p = 0; p < sz * sz; p++) {
-                const off = p * 4;
-                if (maskData[off] > 128) {
-                  const lum = (diffData[off] + diffData[off + 1] + diffData[off + 2]) / 3;
-                  // Keep dark smoked taillight lens (lum < 125), exclude white/grey body & bumper
-                  if (lum < 125) {
-                    const w = Math.min(1, Math.max(0, (125 - lum) / 35));
-                    outData[off] = Math.max(outData[off], Math.round(165 * w));
-                    outData[off + 1] = Math.max(outData[off + 1], Math.round(10 * w));
-                    outData[off + 2] = Math.max(outData[off + 2], Math.round(6 * w));
-                    outData[off + 3] = 255;
-                  }
-                }
-              }
-              ctx.putImageData(outImg, 0, 0);
-              const emissiveTex = new THREE.CanvasTexture(canvas);
-              emissiveTex.flipY = false;
-              emissiveTex.colorSpace = THREE.SRGBColorSpace;
-              emissiveTex.needsUpdate = true;
-              mat.emissive.setHex(0xffffff);
-              mat.emissiveMap = emissiveTex;
-              mat.emissiveIntensity = 1.0;
-              mat.needsUpdate = true;
-            }
-            found = { geometry: geo, material: mat };
           }
+          geo.applyMatrix4(obj.matrixWorld);
+          ensureIndexedClean(geo);
+          geo.computeBoundingBox();
+          geo.computeBoundingSphere();
+          parts[partName] = geo;
         });
-        _meshyNBoxCache = found;
-        resolve(found);
+        const result = parts.body ? parts : null;
+        _cleanNBoxCache = result;
+        resolve(result);
       },
       undefined,
       () => resolve(null),
     );
   });
-  return _meshyNBoxPromise;
+  return _cleanNBoxPromise;
 }
 
 const _mat4 = new THREE.Matrix4();
@@ -1972,157 +1882,109 @@ export function buildKeiCarInstances(parent, mats, {
   // Default WebGL path: partition by spatial chunk (when `chunkSize > 0`), detail tier (1=hull, 2=wheels/plates),
   // and (geometry, material) into frustum- & distance-culled InstancedMeshes!
   const useChunks = chunkSize > 0 && typeof getChunkTierGroup === 'function';
-  const chunkBuckets = new Map();
-  const pushInst = (chunkKey, tier, key, geo, mat, castShadow, receiveShadow, p) => {
-    if (tier > maxTier) return;
-    const mapKey = `${chunkKey}|${tier}`;
-    let byPart = chunkBuckets.get(mapKey);
-    if (!byPart) {
-      byPart = { chunkKey, tier, parts: new Map() };
-      chunkBuckets.set(mapKey, byPart);
-    }
-    let entry = byPart.parts.get(key);
-    if (!entry) {
-      entry = { key, geo, mat, castShadow, receiveShadow, list: [] };
-      byPart.parts.set(key, entry);
-    }
-    entry.list.push(p);
-  };
+  const wheelWhiteMat = matOf(mats.vendWhite ?? mats.carWhite);
 
-  for (const p of placements) {
-    const chunkKey = useChunks
-      ? `${Math.floor(p.x / chunkSize)},${Math.floor(p.z / chunkSize)}`
-      : 'global';
-    const modelKey = p.isVan ? 'van' : 'alto';
-    const proto = KEI_VEHICLE_PROTOS[modelKey];
-    const bodyMat = matOf(p.bodyBucket);
-    const headMat = p.isDriving ? headOnMat : headOffMat;
-    const tailMat = p.isDriving ? tailOnMat : tailOffMat;
-
-    // Tier 1 (<=220m): vehicle body shell, glass, undercarriage & lamps
-    pushInst(chunkKey, 1, `${modelKey}_body_${bodyMat.name}`, proto.body, bodyMat, true, true, p);
-    pushInst(chunkKey, 1, `${modelKey}_glass`, proto.glass, glassMat, false, false, p);
-    pushInst(chunkKey, 1, `${modelKey}_trim`, proto.trimBlack, trimBlackMat, true, true, p);
-    pushInst(chunkKey, 1, `${modelKey}_under`, proto.undercarriage, underMat, true, true, p);
-    pushInst(chunkKey, 1, `${modelKey}_head_${headMat.name}`, proto.headlamp, headMat, true, true, p);
-    pushInst(chunkKey, 1, `${modelKey}_tail_${tailMat.name}`, proto.taillamp, tailMat, true, true, p);
-
-    // Tier 2 (<=95m): high-poly rotational tires, alloy rims, clear lenses & license plates
-    pushInst(chunkKey, 2, `${modelKey}_tire`, proto.wheelTire, tireMat, true, true, p);
-    if (p.withWheels) {
-      const plateMat = (p.isVan && p.isDriving) ? plateBlackMat : plateYellowMat;
-      pushInst(chunkKey, 2, `${modelKey}_lens`, proto.clearLens, clearLensMat, false, false, p);
-      pushInst(chunkKey, 2, `${modelKey}_silver`, proto.silver, silverMat, true, true, p);
-      pushInst(chunkKey, 2, `${modelKey}_amber`, proto.amber, amberMat, true, true, p);
-      pushInst(chunkKey, 2, `${modelKey}_rim`, proto.wheelRim, silverMat, true, true, p);
-      pushInst(chunkKey, 2, `plate_backing`, plates.backing, trimBlackMat, true, true, p);
-      pushInst(chunkKey, 2, `plate_${plateMat.name}`, plates.face, plateMat, true, true, p);
-    }
-  }
-
-  const buildMeshyInstForGroup = (targetGroup, chunkKey, list, meshy) => {
-    const inst = new THREE.InstancedMesh(meshy.geometry, meshy.material, list.length);
-    inst.name = useChunks ? `kei_inst_meshy_nbox_${chunkKey}__t1` : `kei_inst_meshy_nbox`;
-    inst.castShadow = true;
-    inst.receiveShadow = true;
-    inst.frustumCulled = true;
-    inst.onBeforeRender = () => {
-      if (meshy.material) {
-        const hm = matOf(mats.carHeadlampOn);
-        meshy.material.emissiveIntensity = hm?.emissiveIntensity ?? 1.0;
+  const materializeVehicles = (nboxProto) => {
+    const chunkBuckets = new Map();
+    const pushInst = (chunkKey, tier, key, geo, mat, castShadow, receiveShadow, p) => {
+      if (!geo || tier > maxTier) return;
+      const mapKey = `${chunkKey}|${tier}`;
+      let byPart = chunkBuckets.get(mapKey);
+      if (!byPart) {
+        byPart = { chunkKey, tier, parts: new Map() };
+        chunkBuckets.set(mapKey, byPart);
       }
+      let entry = byPart.parts.get(key);
+      if (!entry) {
+        entry = { key, geo, mat, castShadow, receiveShadow, list: [] };
+        byPart.parts.set(key, entry);
+      }
+      entry.list.push(p);
     };
-    const _tint = new THREE.Color();
-    for (let i = 0; i < list.length; i++) {
-      const p = list[i];
-      _euler.set(p.pitch || 0, p.yaw, p.roll || 0, 'YXZ');
-      _quat.setFromEuler(_euler);
-      _pos.set(p.x, p.y, p.z);
-      _mat4.compose(_pos, _quat, _one);
-      inst.setMatrixAt(i, _mat4);
-      // Subtle natural paint variations over the cream base texture
-      const tintHex = p.isVan ? 0xffffff : (i % 3 === 0 ? 0xe8edf4 : (i % 3 === 1 ? 0xffffff : 0xd2d8e0));
-      inst.setColorAt(i, _tint.setHex(tintHex));
+
+    for (const p of placements) {
+      const chunkKey = useChunks
+        ? `${Math.floor(p.x / chunkSize)},${Math.floor(p.z / chunkSize)}`
+        : 'global';
+      const modelKey = nboxProto ? 'nbox' : (p.isVan ? 'van' : 'alto');
+      const proto = nboxProto ?? KEI_VEHICLE_PROTOS[modelKey];
+      const bodyMat = matOf(p.bodyBucket);
+      // Clean CAD N-BOX keeps crisp circular LED DRL halo + projector & vertical ruby LED taillamps active
+      // across daytime (subtle DRL sheen) and sunset/night (emissive boost via atmosphere.js).
+      const headMat = nboxProto ? headOnMat : (p.isDriving ? headOnMat : headOffMat);
+      const tailMat = nboxProto ? tailOnMat : (p.isDriving ? tailOnMat : tailOffMat);
+
+      // Tier 1 (<=220m): C^2 smooth outer body shell, cutout transmissive glass, dark interior & lamps
+      pushInst(chunkKey, 1, `${modelKey}_body_${bodyMat.name}`, proto.body, bodyMat, true, true, p);
+      pushInst(chunkKey, 1, `${modelKey}_glass`, proto.glass, glassMat, false, false, p);
+      pushInst(chunkKey, 1, `${modelKey}_trim`, proto.trimBlack, trimBlackMat, true, true, p);
+      pushInst(chunkKey, 1, `${modelKey}_under`, proto.undercarriage, underMat, true, true, p);
+      pushInst(chunkKey, 1, `${modelKey}_head_${headMat.name}`, proto.headlamp, headMat, true, true, p);
+      pushInst(chunkKey, 1, `${modelKey}_tail_${tailMat.name}`, proto.taillamp, tailMat, true, true, p);
+
+      // Tier 2 (<=95m): two-tone white-ring Kei wheels, alloy spoke hubcaps, flush clear lenses & Kei plates
+      pushInst(chunkKey, 2, `${modelKey}_tire`, proto.wheelTire, tireMat, true, true, p);
+      if (proto.wheelWhite) {
+        pushInst(chunkKey, 2, `${modelKey}_wheel_white`, proto.wheelWhite, wheelWhiteMat, true, true, p);
+      }
+      if (p.withWheels) {
+        const plateMat = (p.isVan && p.isDriving) ? plateBlackMat : plateYellowMat;
+        const pBackGeo = proto.plateBacking ?? plates.backing;
+        const pFaceGeo = proto.plateFace ?? plates.face;
+        pushInst(chunkKey, 2, `${modelKey}_lens`, proto.clearLens, clearLensMat, false, false, p);
+        pushInst(chunkKey, 2, `${modelKey}_silver`, proto.silver, silverMat, true, true, p);
+        pushInst(chunkKey, 2, `${modelKey}_amber`, proto.amber, amberMat, true, true, p);
+        pushInst(chunkKey, 2, `${modelKey}_rim`, proto.wheelRim, silverMat, true, true, p);
+        pushInst(chunkKey, 2, `${modelKey}_plate_backing`, pBackGeo, trimBlackMat, true, true, p);
+        pushInst(chunkKey, 2, `${modelKey}_plate_${plateMat.name}`, pFaceGeo, plateMat, true, true, p);
+      }
     }
-    inst.instanceMatrix.needsUpdate = true;
-    if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
-    inst.computeBoundingBox();
-    inst.computeBoundingSphere();
-    const chunkBox = targetGroup?.parent?.userData?.boundingBox ?? targetGroup?.userData?.boundingBox ?? null;
-    if (useChunks && chunkBox && inst.boundingBox) {
-      chunkBox.union(inst.boundingBox);
+
+    const spawned = [];
+    for (const { chunkKey, tier, parts } of chunkBuckets.values()) {
+      const targetGroup = useChunks ? getChunkTierGroup(chunkKey, tier) : carsGroup;
+      const chunkBox = targetGroup?.parent?.userData?.boundingBox ?? targetGroup?.userData?.boundingBox ?? null;
+      for (const entry of parts.values()) {
+        const inst = new THREE.InstancedMesh(entry.geo, entry.mat, entry.list.length);
+        inst.name = useChunks ? `kei_inst_${entry.key}_${chunkKey}__t${tier}` : `kei_inst_${entry.key}`;
+        inst.castShadow = entry.castShadow && tier <= 1;
+        inst.receiveShadow = entry.receiveShadow;
+        inst.frustumCulled = true;
+        for (let i = 0; i < entry.list.length; i++) {
+          const p = entry.list[i];
+          _euler.set(p.pitch || 0, p.yaw, p.roll || 0, 'YXZ');
+          _quat.setFromEuler(_euler);
+          _pos.set(p.x, p.y, p.z);
+          _mat4.compose(_pos, _quat, _one);
+          inst.setMatrixAt(i, _mat4);
+        }
+        inst.instanceMatrix.needsUpdate = true;
+        inst.computeBoundingBox();
+        inst.computeBoundingSphere();
+        if (useChunks && chunkBox && inst.boundingBox) {
+          chunkBox.union(inst.boundingBox);
+        }
+        targetGroup.add(inst);
+        spawned.push({ targetGroup, inst });
+      }
     }
-    targetGroup.add(inst);
-    return inst;
+    return spawned;
   };
 
-  if (typeof window !== 'undefined' && _meshyNBoxCache) {
-    const byChunk = new Map();
-    for (const p of placements) {
-      const ck = useChunks ? `${Math.floor(p.x / chunkSize)},${Math.floor(p.z / chunkSize)}` : 'global';
-      if (!byChunk.has(ck)) byChunk.set(ck, []);
-      byChunk.get(ck).push(p);
-    }
-    for (const [ck, list] of byChunk.entries()) {
-      const targetGroup = useChunks ? getChunkTierGroup(ck, 1) : carsGroup;
-      buildMeshyInstForGroup(targetGroup, ck, list, _meshyNBoxCache);
-    }
-    if (!useChunks) {
-      parent.add(carsGroup);
-      return carsGroup;
-    }
-    return null;
-  }
-
-  const spawnedByChunk = new Map();
-  for (const { chunkKey, tier, parts } of chunkBuckets.values()) {
-    const targetGroup = useChunks ? getChunkTierGroup(chunkKey, tier) : carsGroup;
-    const chunkBox = targetGroup?.parent?.userData?.boundingBox ?? targetGroup?.userData?.boundingBox ?? null;
-    for (const entry of parts.values()) {
-      const inst = new THREE.InstancedMesh(entry.geo, entry.mat, entry.list.length);
-      inst.name = useChunks ? `kei_inst_${entry.key}_${chunkKey}__t${tier}` : `kei_inst_${entry.key}`;
-      inst.castShadow = entry.castShadow && tier <= 1;
-      inst.receiveShadow = entry.receiveShadow;
-      inst.frustumCulled = true;
-      for (let i = 0; i < entry.list.length; i++) {
-        const p = entry.list[i];
-        _euler.set(p.pitch || 0, p.yaw, p.roll || 0, 'YXZ');
-        _quat.setFromEuler(_euler);
-        _pos.set(p.x, p.y, p.z);
-        _mat4.compose(_pos, _quat, _one);
-        inst.setMatrixAt(i, _mat4);
-      }
-      inst.instanceMatrix.needsUpdate = true;
-      inst.computeBoundingBox();
-      inst.computeBoundingSphere();
-      if (useChunks && chunkBox && inst.boundingBox) {
-        chunkBox.union(inst.boundingBox);
-      }
-      targetGroup.add(inst);
-      if (!spawnedByChunk.has(chunkKey)) spawnedByChunk.set(chunkKey, []);
-      spawnedByChunk.get(chunkKey).push({ targetGroup, inst });
-    }
-  }
-
-  if (typeof window !== 'undefined') {
-    loadMeshyNBox().then((meshy) => {
-      if (!meshy) return;
-      for (const list of spawnedByChunk.values()) {
-        for (const { targetGroup, inst } of list) {
+  if (typeof window !== 'undefined' && _cleanNBoxCache) {
+    materializeVehicles(_cleanNBoxCache);
+  } else {
+    const fallbackSpawned = materializeVehicles(null);
+    if (typeof window !== 'undefined') {
+      loadCleanNBox().then((nboxProto) => {
+        if (!nboxProto) return;
+        for (const { targetGroup, inst } of fallbackSpawned) {
           targetGroup.remove(inst);
+          inst.dispose();
         }
-      }
-      const byChunk = new Map();
-      for (const p of placements) {
-        const ck = useChunks ? `${Math.floor(p.x / chunkSize)},${Math.floor(p.z / chunkSize)}` : 'global';
-        if (!byChunk.has(ck)) byChunk.set(ck, []);
-        byChunk.get(ck).push(p);
-      }
-      for (const [ck, list] of byChunk.entries()) {
-        const targetGroup = useChunks ? getChunkTierGroup(ck, 1) : carsGroup;
-        buildMeshyInstForGroup(targetGroup, ck, list, meshy);
-      }
-    });
+        materializeVehicles(nboxProto);
+      });
+    }
   }
 
   if (!useChunks) {
