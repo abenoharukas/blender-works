@@ -2,7 +2,7 @@
 // Pure Offline ThreeRT Render Pipeline for `diamond-optics.ts`
 //
 // Usage (from /Users/raku/repos/blender-works):
-//   npm run optics:diamond:render
+//   npm run optics:rt:diamond:render
 //   node playground/threeRT/render-diamond.mjs [--spp 512] [--width 1600 --height 900]
 //
 // Pipeline:
