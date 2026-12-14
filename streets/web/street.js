@@ -100,6 +100,7 @@ import {
 } from './japanese-buildings.js';
 import { applyInteriorMapping } from './interior-mapping.js';
 import { buildPcgLayers } from './pcg-layers.js';
+import { createWalkSurfaceIndex, registerWorldSurface } from './walk-surfaces.js';
 
 export const STREET = { road: 4.8, walk: 2.3, from: 136, to: 596 };
 
@@ -1770,6 +1771,7 @@ function createMaterialLibrary({ webMode = false } = {}) {
     carWhite: carPalette[0],
     carPalette,
     carPlacements: [],
+    walkSurfaces: [],
     roadTomare,
     ditchSlab,
     manholeCover,
@@ -4047,7 +4049,7 @@ export function buildStreet(scene, {
   }
 
   // Japanese Kei-cars & delivery vans cruising up and down the winding hillside roads!
-  if (activeSpec.roads.roadCars) {
+  if (activeSpec.roads.roadCars && !isWebMode) {
     const promCarDownZ = Math.min(STREET.to - 24, 486);
     const promCarUpZ = Math.max(STREET.from + 24, 212);
     const cDown = samplePromenadeCenter(promCarDownZ);
@@ -4216,7 +4218,7 @@ export function buildStreet(scene, {
     'houseLightBlanks', 'houseDarkBlanks', 'shikkuiBlank',
     'commUpperLight', 'windowLitList', 'konbiniLitList',
     'fasciasIzakaya', 'fasciasRamen', 'fasciasKissaten', 'fasciasPharmacy', 'fasciasBookstore',
-    'shopRetails', 'norenSets', 'awnings', 'carWhite', 'carPlacements', 'flowers', 'pickFascia',
+    'shopRetails', 'norenSets', 'awnings', 'carWhite', 'carPlacements', 'walkSurfaces', 'flowers', 'pickFascia',
     'lanternRed', 'lanternWarm', 'lanternAll', 'tramStationSign',
     'kabukiFascia', 'imaiFascia', 'sprinterPoster', 'neonRingPoster', 'cosmePoster', 'kabukiPoster',
     'vendDisplays',
@@ -4275,6 +4277,7 @@ export function buildStreet(scene, {
   group.userData.chunks = chunks;
   group.userData.wideTierGroups = wideTierGroups;
   group.userData.plotFillers = plotFillers;
+  group.userData.surfaceIndex = createWalkSurfaceIndex(mats.walkSurfaces);
   return group;
 }
 
@@ -4482,7 +4485,7 @@ function buildLowPolyTownExpansion(parentGroup, mats, rnd, roadsCfg = null, pcgL
     roads: [],
   });
 
-  const pushBuilding = (rec, cx, cz, w, d, h, rotY, isMidRise, farRing = false) => {
+  const pushBuilding = (rec, cx, cz, w, d, h, rotY, isMidRise, farRing = false, plotIdx = -1) => {
     const baseY = terrainHeightAt(cx, cz);
     const skirt = baseY > 0.25 ? 2.8 : 0.4;
     const totalH = h + skirt;
@@ -4663,6 +4666,19 @@ function buildLowPolyTownExpansion(parentGroup, mats, rnd, roadsCfg = null, pcgL
     addArtisticFace(w, d, rotY + Math.PI, false);
     addArtisticFace(d, w, rotY + Math.PI * 0.5, true);
     addArtisticFace(d, w, rotY - Math.PI * 0.5, true);
+
+    if (!farRing) {
+      for (let f = 0; f < floors; f++) {
+        registerWorldSurface(mats, {
+          cx, cz, yaw: rotY, halfW: w * 0.5, halfD: d * 0.5,
+          topY: baseY + 0.14 + f * floorH, plotIdx,
+        });
+      }
+    }
+    registerWorldSurface(mats, {
+      cx, cz, yaw: rotY, halfW: w * 0.5, halfD: d * 0.5,
+      topY: baseY + h + (isMidRise ? 0.56 : 0.45), plotIdx,
+    });
   };
 
   const buildInstancedLayer = (name, list, mat, { useColor = false, receiveShadow = false, geo = unitBox } = {}) => {
@@ -4781,7 +4797,7 @@ function buildLowPolyTownExpansion(parentGroup, mats, rnd, roadsCfg = null, pcgL
               : (hPick < 0.22 ? (3.5 + rnd() * 1.2) : (hPick < 0.80 ? (5.4 + rnd() * 2.0) : (8.2 + rnd() * 2.2)));
             if (cx + w > subX1 - 1.5) break;
             if (rnd() > 0.08) {
-              pushBuilding(rec, cx + w * 0.5, cz, w - 0.8, Math.max(5.2, d - 0.8), h, (rnd() - 0.5) * 0.06, isMidRise);
+              pushBuilding(rec, cx + w * 0.5, cz, w - 0.8, Math.max(5.2, d - 0.8), h, (rnd() - 0.5) * 0.06, isMidRise, false, pIdx);
             }
             cx += w + 1.6 + rnd() * 1.4;
           }
@@ -5209,6 +5225,12 @@ function buildLowPolyTownExpansion(parentGroup, mats, rnd, roadsCfg = null, pcgL
         const yDeck = groundY + deckH;
 
         if (isElevated) {
+          registerWorldSurface(mats, {
+            cx, cz: tz, yaw: 0,
+            halfW: spanLen * 0.5,
+            halfD: outerAbs + 2.42,
+            topY: yDeck + 0.12,
+          });
           // Exact 3-tier concrete box-girder cross-section matching pcg-layers.js
           addBoxItem(railRoofConcrete, cx, yDeck - 1.52, tz, spanLen, 0.48, (outerAbs + 0.20) * 2);
           addBoxItem(railConcrete, cx, yDeck - 0.83, tz, spanLen, 0.94, (outerAbs + 1.60) * 2);

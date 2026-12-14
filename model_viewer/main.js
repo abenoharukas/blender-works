@@ -686,6 +686,34 @@ const models = {
     intro: 'A compact office-tower study with modular glazing, floor plates and a readable interior rhythm.',
     metrics: ['—', '—', '—'],
   },
+  nbox: {
+    label: 'Honda N-BOX', meta: '06 / Kei car · 3.39 m', asset: '../streets/web/vehicles/honda_nbox_clean.glb',
+    eyebrow: 'Procedural CAD vehicle / 1:1 scale',
+    title: 'Honda N-BOX<br /><i>JF3 Kei tall wagon.</i>',
+    intro: 'Analytic C² SDF hull with flush cutout glass, moulded LED headlamps, dual-tone wheels and JDM yellow Kei plates.',
+    metrics: ['1.79', '—', '3.39 × 1.48'],
+  },
+  r32: {
+    label: 'Nissan GT-R (R32)', meta: '07 / JDM coupe · 4.55 m', asset: '../streets/web/vehicles/nissan_r32_gtr_clean.glb',
+    eyebrow: 'Procedural CAD vehicle / 1:1 scale',
+    title: 'Skyline GT-R<br /><i>BNR32 Godzilla.</i>',
+    intro: 'Box-flared BNR32 coupe with twin-round projector lamps, intercooler ducting and signature afterburner quad taillamps.',
+    metrics: ['1.34', '—', '4.55 × 1.76'],
+  },
+  fc3s: {
+    label: 'Mazda RX-7 (FC3S)', meta: '08 / rotary coupe · 4.32 m', asset: '../streets/web/vehicles/mazda_rx7_fc3s_clean.glb',
+    eyebrow: 'Procedural CAD vehicle / 1:1 scale',
+    title: 'Savanna RX-7<br /><i>FC3S Series 5.</i>',
+    intro: 'Crisp wedge-nose rotary coupe with pop-up headlamp seams, Turbo II hood scoop, fastback glasshouse and tri-cluster taillamps.',
+    metrics: ['1.27', '—', '4.32 × 1.69'],
+  },
+  century: {
+    label: 'Toyota Century', meta: '09 / V12 limousine · 5.27 m', asset: '../streets/web/vehicles/toyota_century_clean.glb',
+    eyebrow: 'Procedural CAD vehicle / 1:1 scale',
+    title: 'Toyota Century<br /><i>GZG50 V12.</i>',
+    intro: 'Formal 3-box executive limousine with vertical-slat chrome grille, fender-mounted wing mirrors and full chrome brightwork.',
+    metrics: ['1.48', '—', '5.27 × 1.89'],
+  },
 };
 let model;
 let activeModelId = 'stack';
@@ -696,7 +724,7 @@ function updateOrthoFrustum() {
   const width = Math.max(1, viewer.clientWidth);
   const height = Math.max(1, viewer.clientHeight);
   const aspect = width / height;
-  const halfHeight = modelBounds ? Math.max(40, modelBounds.maxSize * 0.58) : 185;
+  const halfHeight = modelBounds ? Math.max(1.2, modelBounds.maxSize * 0.58) : 185;
   orthoCamera.left = -halfHeight * aspect;
   orthoCamera.right = halfHeight * aspect;
   orthoCamera.top = halfHeight;
@@ -709,7 +737,7 @@ function getView(name) {
     const target = (activeModelId === 'stack' && views.overview)
       ? views.overview.target.clone()
       : (modelBounds ? modelBounds.center.clone() : new THREE.Vector3(0, 145, 0));
-    const dist = modelBounds ? Math.max(modelBounds.maxSize * 1.6, 380) : 520;
+    const dist = modelBounds ? Math.max(modelBounds.maxSize * 1.6, 6) : 520;
     const isoDir = new THREE.Vector3(1, 0.78, -1).normalize();
     return {
       position: target.clone().addScaledVector(isoDir, dist),
@@ -803,7 +831,7 @@ function frameModel(object) {
   );
   controls.maxDistance = maxSize * 2.4;
   controls.minDistance = maxSize * 0.24;
-  perspCamera.near = Math.max(2, maxSize * 0.015);
+  perspCamera.near = Math.max(0.08, maxSize * 0.015);
   perspCamera.far = Math.max(1200, maxSize * 5.5);
   perspCamera.updateProjectionMatrix();
   orthoCamera.near = -maxSize * 2.2;

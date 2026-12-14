@@ -15,6 +15,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { KEI_VEHICLE_PROTOS } from './kei-vehicles.js';
+import { registerLotFloors } from './walk-surfaces.js';
 
 let _cleanVehiclesCache = null;
 let _cleanVehiclesPromise = null;
@@ -62,15 +63,17 @@ function loadCleanVehicleGLB(relPath) {
     );
   });
 }
-function loadCleanVehicles() {
+export function loadCleanVehicles() {
   if (_cleanVehiclesCache) return Promise.resolve(_cleanVehiclesCache);
   if (_cleanVehiclesPromise) return _cleanVehiclesPromise;
   if (typeof window === 'undefined') return Promise.resolve(null);
   _cleanVehiclesPromise = Promise.all([
     loadCleanVehicleGLB('./vehicles/honda_nbox_clean.glb'),
     loadCleanVehicleGLB('./vehicles/nissan_r32_gtr_clean.glb'),
-  ]).then(([nbox, r32]) => {
-    const result = (nbox || r32) ? { nbox, r32 } : null;
+    loadCleanVehicleGLB('./vehicles/mazda_rx7_fc3s_clean.glb'),
+    loadCleanVehicleGLB('./vehicles/toyota_century_clean.glb'),
+  ]).then(([nbox, r32, fc3s, century]) => {
+    const result = (nbox || r32 || fc3s || century) ? { nbox, r32, fc3s, century } : null;
     _cleanVehiclesCache = result;
     return result;
   });
@@ -1920,24 +1923,28 @@ export function buildKeiCarInstances(parent, mats, {
       let proto;
       const hasNBox = Boolean(vehiclesProto?.nbox);
       const hasR32 = Boolean(vehiclesProto?.r32);
-      if (hasNBox || hasR32) {
-        if (!p.isVan && hasR32) {
-          if (!hasNBox) {
-            modelKey = 'r32';
-          } else {
-            const h = Math.abs((Math.round(p.x * 13) * 73856093) ^ (Math.round(p.z * 17) * 19349663));
-            modelKey = (h % 3 === 0) ? 'r32' : 'nbox';
-          }
-        } else {
-          modelKey = hasNBox ? 'nbox' : 'r32';
+      const hasFC3S = Boolean(vehiclesProto?.fc3s);
+      const hasCentury = Boolean(vehiclesProto?.century);
+      if (hasNBox || hasR32 || hasFC3S || hasCentury) {
+        const pool = [];
+        if (hasNBox) pool.push('nbox', 'nbox');
+        if (!p.isVan) {
+          if (hasR32) pool.push('r32');
+          if (hasFC3S) pool.push('fc3s');
+          if (hasCentury) pool.push('century');
         }
+        if (!pool.length) {
+          pool.push(hasNBox ? 'nbox' : (hasR32 ? 'r32' : (hasFC3S ? 'fc3s' : 'century')));
+        }
+        const h = Math.abs((Math.round(p.x * 13) * 73856093) ^ (Math.round(p.z * 17) * 19349663));
+        modelKey = pool[h % pool.length];
         proto = vehiclesProto[modelKey];
       } else {
         modelKey = p.isVan ? 'van' : 'alto';
         proto = KEI_VEHICLE_PROTOS[modelKey];
       }
-      const isCleanCAD = modelKey === 'nbox' || modelKey === 'r32';
-      const bodyMat = matOf(p.bodyBucket);
+      const isCleanCAD = modelKey === 'nbox' || modelKey === 'r32' || modelKey === 'fc3s' || modelKey === 'century';
+      const bodyMat = modelKey === 'century' ? matOf(mats.darkMetal ?? p.bodyBucket) : matOf(p.bodyBucket);
       // Clean CAD vehicles keep crisp DRLs & ruby taillamps active across daytime
       // (subtle sheen) and sunset/night (emissive boost via atmosphere.js).
       const headMat = isCleanCAD ? headOnMat : (p.isDriving ? headOnMat : headOffMat);
@@ -1957,7 +1964,7 @@ export function buildKeiCarInstances(parent, mats, {
         pushInst(chunkKey, 2, `${modelKey}_wheel_white`, proto.wheelWhite, wheelWhiteMat, true, true, p);
       }
       if (p.withWheels) {
-        const plateMat = modelKey === 'r32'
+        const plateMat = (modelKey === 'r32' || modelKey === 'fc3s' || modelKey === 'century')
           ? plateWhiteMat
           : ((p.isVan && p.isDriving) ? plateBlackMat : plateYellowMat);
         const pBackGeo = proto.plateBacking ?? plates.backing;
@@ -2286,6 +2293,8 @@ export function buildKirizumaHouse(lot, mats, rnd, { lotW, lotD, tier = 2 }) {
   if (tier >= 1 || rnd() < 0.45) {
     addGardenTree(lot, mats, hx - driveSide * (w * 0.42), hz + d * 0.5 + 2.05, 0.85 + rnd() * 0.25, rnd() < 0.35 ? 'pine' : 'leafy', tier >= 2);
   }
+  registerLotFloors(lot, mats, { x: hx, z: hz, w, d, floorYs: [0.28, 3.16], roofY: 0.24 + h + 0.55 });
+  registerLotFloors(lot, mats, { x: wingX, z: wingZ, w: wingW, d: wingD, floorYs: [0.28], roofY: 0.24 + wingH + 0.16 });
 }
 
 export function buildKatanagareHouse(lot, mats, rnd, { lotW, lotD, tier = 2 }) {
@@ -2361,6 +2370,8 @@ export function buildKatanagareHouse(lot, mats, rnd, { lotW, lotD, tier = 2 }) {
   if (tier >= 1 && rnd() < 0.6) {
     addGardenTree(lot, mats, xA - driveSide * 1.1, hz + d * 0.5 + 1.65, 0.8, rnd() < 0.3 ? 'autumn' : 'leafy', tier >= 2);
   }
+  registerLotFloors(lot, mats, { x: xA, z: hz, w: wA, d, floorYs: [0.28, 3.24], roofY: 0.24 + h + 0.62 });
+  registerLotFloors(lot, mats, { x: xB, z: hz - 0.15, w: wB, d: d * 0.88, floorYs: [0.28, 3.12], roofY: 0.24 + hB + 0.16 });
 }
 
 export function buildYosemuneHouse(lot, mats, rnd, { lotW, lotD, tier = 2 }) {
@@ -2409,6 +2420,7 @@ export function buildYosemuneHouse(lot, mats, rnd, { lotW, lotD, tier = 2 }) {
   if (tier >= 1 || rnd() < 0.5) {
     addGardenTree(lot, mats, hx - driveSide * (w * 0.36), hz + d * 0.5 + 1.8, 0.9, 'leafy', tier >= 2);
   }
+  registerLotFloors(lot, mats, { x: hx, z: hz, w, d, floorYs: [0.28, 0.24 + h1 + 0.08], roofY: 0.24 + h1 + h2 + 0.65 });
 }
 
 export function buildKyoshoHouse(lot, mats, rnd, { lotW, lotD, tier = 2 }) {
@@ -2493,6 +2505,7 @@ export function buildKyoshoHouse(lot, mats, rnd, { lotW, lotD, tier = 2 }) {
   if (tier >= 2) {
     addBicycleCluster(lot, mats, -driveSide * (w * 0.42), hz + d * 0.5 + 0.9, 1, 0.3);
   }
+  registerLotFloors(lot, mats, { x: 0, z: hz, w, d, floorYs: [0.12, h1 + 0.08, h1 + 2.95], roofY: h1 + hUpper + 0.55 });
 }
 
 export function buildMachiyaHouse(lot, mats, rnd, { lotW, lotD, tier = 2 }) {
@@ -2575,6 +2588,7 @@ export function buildMachiyaHouse(lot, mats, rnd, { lotW, lotD, tier = 2 }) {
   if (tier >= 2 && rnd() < 0.55) {
     addGardenTree(lot, mats, driveSide * (w * 0.34), hz + d * 0.5 + 1.85, 0.78, 'autumn', true);
   }
+  registerLotFloors(lot, mats, { x: 0, z: hz, w, d, floorYs: [0.26, 0.22 + h1 + 0.08], roofY: 0.22 + h1 + h2 + 0.65 });
 }
 
 export function buildCourtyardHouse(lot, mats, rnd, { lotW, lotD, tier = 2 }) {
@@ -2661,6 +2675,8 @@ export function buildCourtyardHouse(lot, mats, rnd, { lotW, lotD, tier = 2 }) {
     balconyStyle: 'wood',
     tier,
   });
+  registerLotFloors(lot, mats, { x: 0, z: backZ, w, d: backD, floorYs: [0.28, 3.24], roofY: 0.24 + h + 0.55 });
+  registerLotFloors(lot, mats, { x: legX, z: legZ, w: legW, d: legD, floorYs: [0.28], roofY: 0.24 + legH + 0.16 });
 }
 
 const IKKODATE_BUILDERS = [
@@ -3253,6 +3269,7 @@ export function buildKonbini(lot, mats, rnd, { w = 13.5, d = 11.5, twoStorey = f
       addKeiCar(lot, mats, stallBaseX + (slot + 0.5) * stallW, frontZ + 2.72, 0, carMat, isVan, true, false);
     }
   }
+  registerLotFloors(lot, mats, { x: 0, z: bz, w: bw, d: bd, floorYs: twoStorey ? [0.14, h1] : [0.14], roofY: topY + 0.28 });
 }
 
 export function buildMachiyaShop(lot, mats, rnd, { w = 7.4, d = 10.5, detail = true, signSeed = 0 }) {
@@ -3338,6 +3355,7 @@ export function buildMachiyaShop(lot, mats, rnd, { w = 7.4, d = 10.5, detail = t
     ridgeAxis: 'x',
     roofBucket: mats.kawaraDark, wallBlankBucket: mats.shikkuiBlank, trimBucket: mats.woodDark, isKawara: true, tier: detail ? 2 : 1,
   });
+  registerLotFloors(lot, mats, { x: 0, z: bz, w: bw, d: bd, floorYs: [0.14, h1], roofY: h1 + h2 + 0.65 });
 }
 
 export function buildShotengaiBuilding(lot, mats, rnd, { w = 8.2, d = 11.5, storeys = 3, detail = true, signSeed = 0 }) {
@@ -3466,6 +3484,11 @@ export function buildShotengaiBuilding(lot, mats, rnd, { w = 8.2, d = 11.5, stor
   } else {
     lot.addBox(mats.acUnit, 1.5, 0.85, 1.1, bw * 0.2, totalH + 0.62, bz - 0.6);
   }
+  registerLotFloors(lot, mats, {
+    x: 0, z: bz, w: bw, d: bd,
+    floorYs: [0.14, ...Array.from({ length: upperStoreys }, (_, f) => h1 + f * floorH)],
+    roofY: totalH + 0.22,
+  });
 }
 
 export function buildKissatenCorner(lot, mats, rnd, { w = 9.2, d = 10.2, detail = true }) {
@@ -3535,6 +3558,7 @@ export function buildKissatenCorner(lot, mats, rnd, { w = 9.2, d = 10.2, detail 
     lot.addBox(mats.darkMetal, 0.06, 0.06, 0.28, bw * 0.46, 2.86, frontZ + 0.14);
     lot.addProto(mats.warmLamp, PROTO_SPHERE, bw * 0.46, 2.75, frontZ + 0.26, 0.14, 0.14, 0.14);
   }
+  registerLotFloors(lot, mats, { x: 0, z: 0, w: bw, d: bd, floorYs: [0.14, h1 + 0.08], roofY: h1 + h2 + 0.62 });
 }
 
 export function buildNeighborhoodSuper(lot, mats, rnd, { w = 16.5, d = 13.5, detail = true }) {
@@ -3588,6 +3612,7 @@ export function buildNeighborhoodSuper(lot, mats, rnd, { w = 16.5, d = 13.5, det
       seed: 31,
     });
   }
+  registerLotFloors(lot, mats, { x: 0, z: bz, w: bw, d: bd, floorYs: [0.14], roofY: h + 0.24 });
 }
 
 // ------------------------------------------------------------------ JAPANESE STREET INFRASTRUCTURE (RED-CIRCLE HERO FIXES!)
@@ -4556,6 +4581,11 @@ export function buildShochikuzaTheatre(lot, mats, rnd, { w = 13.6, d = 12.4 }) {
       }
     }
   }
+  registerLotFloors(lot, mats, {
+    x: 0, z: bz, w: bw, d: bd,
+    floorYs: [0.14, h1, h1 + 3.45, h1 + 6.9, h1 + 10.35],
+    roofY: totalH + 0.28,
+  });
 }
 
 /**
@@ -4631,6 +4661,7 @@ export function buildDotonboriImaiSukiya(lot, mats, rnd, { w = 9.8, d = 11.8 }) 
   lot.addBox(mats.concrete, 1.15, 0.32, 0.95, -bw * 0.34, 0.16, frontZ + 0.62);
   addGardenTree(lot, mats, -bw * 0.34, frontZ + 0.62, 1.05, 'leafy', true);
   addPottedPlant(lot, mats, { x: bw * 0.40, z: frontZ + 0.34, scale: 1.1, yaw: 0.8 });
+  registerLotFloors(lot, mats, { x: 0, z: bz, w: bw, d: bd, floorYs: [0.14, h1, h1 + h2], roofY: h1 + h2 + h3 + 0.65 });
 }
 
 /**
@@ -5080,6 +5111,11 @@ export function buildDotonboriFlagship(lot, mats, rnd, {
       z: frontZ + 0.05,
     });
   }
+  registerLotFloors(lot, mats, {
+    x: 0, z: bz, w: bw, d: bd,
+    floorYs: [0.14, ...Array.from({ length: upperStoreys }, (_, f) => h1 + f * floorH)],
+    roofY: (styleId === 1 && storeys <= 4) ? totalH + 0.85 : totalH + 0.24,
+  });
 }
 
 // ============================================================================
@@ -5592,6 +5628,11 @@ export function buildJapaneseMansion(lot, mats, rnd, {
   lot.addBox(mats.silverMetal, 2.1, 0.95, 1.8, wtX, totalH + 0.68, wtZ);
   lot.addBox(mats.acUnit, 2.25, 1.65, 1.95, wtX, totalH + 1.95, wtZ);
   lot.addProto(mats.silverMetal, PROTO_CYL6, wtX + 1.18, totalH + 1.65, wtZ, 0.025, 2.35, 0.025);
+  registerLotFloors(lot, mats, {
+    x: 0, z: bz, w: bw, d: bd,
+    floorYs: [0.18, ...Array.from({ length: upperFloors }, (_, f) => h1 + f * floorH)],
+    roofY: totalH + 0.22,
+  });
 }
 
 /**

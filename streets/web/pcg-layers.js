@@ -53,6 +53,11 @@ import {
   addCommunityNoticeboard,
   buildMonthlyParkingLot,
 } from './japanese-buildings.js';
+import {
+  registerWorldSurface,
+  registerLotSurface,
+  registerLotRamp,
+} from './walk-surfaces.js';
 
 function ensureCleanProto(geom) {
   if (!geom.attributes.normal) geom.computeVertexNormals();
@@ -619,6 +624,7 @@ function buildHilltopShrineLayer(mats, rnd, layer, spec, lampSpots) {
     2.78 * s,
     czZ,
   );
+  registerLotSurface(lot, mats, { x: czX, z: czZ, w: 4.2 * s, d: 3.5 * s, topY: 2.78 * s + 0.55 * s });
   lot.addBox(paleStone, 1.55 * s, 0.68 * s, 1.05 * s, czX, 0.58 * s, czZ);
   lot.addBox(mats.shopGlass, 1.25 * s, 0.08 * s, 0.78 * s, czX, 0.90 * s, czZ);
 
@@ -665,6 +671,8 @@ function buildHilltopShrineLayer(mats, rnd, layer, spec, lampSpots) {
   const roofD = hallD + 3.2 * s;
   const roofRise = 2.95 * s;
   lot.add(mats.kawaraDark, hippedRoofGeometry(roofW, roofRise, roofD, 0.22 * s), hX, yEave, hZ);
+  registerLotSurface(lot, mats, { x: hX, z: hZ, w: hallW + 2.1 * s, d: hallD + 2.1 * s, topY: yFloor + 0.08 });
+  registerLotSurface(lot, mats, { x: hX, z: hZ, w: roofW, d: roofD, topY: yEave + roofRise * 0.58 });
   lot.add(
     mats.kawaraDark,
     hippedRoofGeometry(5.4 * s, 1.15 * s, 3.6 * s, 0.16 * s),
@@ -801,6 +809,21 @@ function addOverpassStairFlight(lot, mats, anchor, {
   }
   lot.addBox(mats.concrete, stairW + 0.24, 0.65, 1.35, lx, relFootY - 0.28, zToe + 0.55);
   lot.addBox(mats.tactileYellow, stairW - 0.22, 0.025, 0.34, lx, relFootY + 0.055, zToe + 0.35);
+  registerLotSurface(lot, mats, {
+    x: lx,
+    z: deckHalfW + landingD * 0.5,
+    w: stairW + 0.16,
+    d: landingD + 0.2,
+    topY: yDeck + 0.06,
+  });
+  registerLotRamp(lot, mats, {
+    x: lx,
+    z: midZ,
+    w: stairW + 0.16,
+    d: stairRun,
+    yAtNegZ: yDeck + 0.06,
+    yAtPosZ: relFootY + 0.06,
+  });
 }
 
 function buildOverpassBridgeLayer(mats, _rnd, layer, spec, lampSpots) {
@@ -838,6 +861,7 @@ function buildOverpassBridgeLayer(mats, _rnd, layer, spec, lampSpots) {
   const totalDeckLen = span + 1.35;
   lot.addBox(mainStructMat, totalDeckLen, 0.38, W + 0.18, 0, yDeck - 0.20, 0);
   lot.addBox(isWood ? mats.woodWarm : mats.sidewalk, totalDeckLen - 0.12, 0.08, W - 0.14, 0, yDeck + 0.02, 0);
+  registerLotSurface(lot, mats, { x: 0, z: 0, w: totalDeckLen, d: W + 0.18, topY: yDeck + 0.06 });
   if (!isWood) {
     lot.addBox(mats.tactileYellow, totalDeckLen - 0.6, 0.018, 0.28, 0, yDeck + 0.065, 0);
   }
@@ -908,6 +932,13 @@ function buildOverpassBridgeLayer(mats, _rnd, layer, spec, lampSpots) {
       yDeck + eaveH + 0.06,
       0,
     );
+    registerLotSurface(lot, mats, {
+      x: 0,
+      z: 0,
+      w: totalDeckLen + 1.4,
+      d: W + 1.15,
+      topY: yDeck + eaveH + 0.65,
+    });
     lot.addBox(
       mats.archGoldTrim,
       Math.max(2.0, totalDeckLen - W + 0.6),
@@ -938,6 +969,13 @@ function buildOverpassBridgeLayer(mats, _rnd, layer, spec, lampSpots) {
     }
     lot.addBox(mats.charcoalGranite ?? mats.darkMetal, totalDeckLen + 0.6, 0.22, W + 0.65, 0, yDeck + glassH + 0.10, 0);
     lot.addBox(mats.archGoldTrim, totalDeckLen + 0.66, 0.055, W + 0.72, 0, yDeck + glassH + 0.22, 0);
+    registerLotSurface(lot, mats, {
+      x: 0,
+      z: 0,
+      w: totalDeckLen + 0.6,
+      d: W + 0.65,
+      topY: yDeck + glassH + 0.24,
+    });
     lot.addBox(mats.shop3dLampWarm ?? mats.warmLamp, totalDeckLen - 0.8, 0.04, 0.26, 0, yDeck + glassH - 0.03, 0);
   }
 
@@ -1183,6 +1221,13 @@ function buildTramStation(mats, st, lampSpots) {
     const tilt = -side * Math.atan2(0.82, wingSpan);
     lot.add(mats.galvaCharcoal ?? mats.darkMetal, box(wingW, 0.14, canopyLen, 2.4, 2.4), wingCx, canopyY + 0.18, 0, 0, 0, tilt);
     lot.add(mats.woodWarm, box(wingW - 0.25, 0.05, canopyLen - 0.3, 2.4, 2.4), wingCx, canopyY + 0.09, 0, 0, 0, tilt);
+    registerLotSurface(lot, mats, {
+      x: wingCx,
+      z: 0,
+      w: wingSpan,
+      d: canopyLen,
+      topY: canopyY + 0.25,
+    });
     lot.addBox(mats.archGoldTrim, 0.09, 0.20, canopyLen + 0.12, side * outerX, canopyY - 0.20, 0);
     lot.addBox(mats.shop3dLampWarm ?? mats.warmLamp, 0.24, 0.05, canopyLen - 1.6, side * platCx, canopyY + 0.02, 0);
 
@@ -1206,6 +1251,13 @@ function buildTramStation(mats, st, lampSpots) {
   lot.add(mats.shopGlass, skyGlass, 0, skyApexY - 0.08, 0);
   lot.addBox(mats.darkMetal, 0.20, 0.18, canopyLen, 0, skyApexY, 0);
   lot.addBox(mats.archGoldTrim, 0.24, 0.05, canopyLen + 0.1, 0, skyApexY + 0.11, 0);
+  registerLotSurface(lot, mats, {
+    x: 0,
+    z: 0,
+    w: skyHalfW * 2,
+    d: canopyLen,
+    topY: skyApexY + 0.12,
+  });
 
   // 5. North (facing The Stack) & South (facing Shotengai) Monumental Forecourt Staircases
   if (st.isElevated) {
@@ -1405,6 +1457,23 @@ function buildElevatedTramLayer(mats, _rnd, layer, spec, lampSpots) {
       withBottom: true,
     });
     if (deckSlab) mats.concrete.add(deckSlab);
+
+    // Register walkable elevated viaduct deck segments so players can walk along
+    // the bridge deck above AND walk freely underneath it on the ground.
+    const surfSegLen = 10.0;
+    for (let s0 = 0; s0 < totalLength; s0 += surfSegLen) {
+      const s1 = Math.min(totalLength, s0 + surfSegLen);
+      const sMid = (s0 + s1) * 0.5;
+      const p = samplePathAtArc(samples, sMid);
+      registerWorldSurface(mats, {
+        cx: p.x,
+        cz: p.z,
+        yaw: p.yaw,
+        halfW: outerTrackAbsAt(sMid) + 2.42,
+        halfD: (s1 - s0) * 0.5 + 0.4,
+        topY: p.y + deckH + 0.12,
+      });
+    }
 
     const parapetCuts = station
       ? [[station.arc - station.length * 0.5 - 0.25, station.arc + station.length * 0.5 + 0.25]]

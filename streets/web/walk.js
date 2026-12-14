@@ -46,12 +46,12 @@ export function createWalkController({ camera, controls, domElement, groundHeigh
   let lastSpaceTap = 0;
   let orbitNear = camera.near;
 
-  function groundYAt(x, z) {
-    return groundHeightAt(x, z) + EYE_HEIGHT;
+  function groundYAt(x, z, feetY = camera.position.y - EYE_HEIGHT, stepUp = 0.95) {
+    return groundHeightAt(x, z, feetY, stepUp) + EYE_HEIGHT;
   }
 
   function grounded() {
-    return camera.position.y <= groundYAt(camera.position.x, camera.position.z) + 0.05;
+    return camera.position.y <= groundYAt(camera.position.x, camera.position.z, camera.position.y - EYE_HEIGHT, 0.25) + 0.05;
   }
 
   function requestLock() {
@@ -65,7 +65,8 @@ export function createWalkController({ camera, controls, domElement, groundHeigh
   function syncFromCamera({ preserveHeight = true } = {}) {
     euler.setFromQuaternion(camera.quaternion, 'YXZ');
     euler.z = 0;
-    const groundY = groundYAt(camera.position.x, camera.position.z);
+    const feetY = preserveHeight ? (camera.position.y - EYE_HEIGHT) : null;
+    const groundY = groundYAt(camera.position.x, camera.position.z, feetY);
     if (preserveHeight && camera.position.y > groundY + 0.5) {
       flying = true;
     } else {
@@ -204,7 +205,8 @@ export function createWalkController({ camera, controls, domElement, groundHeigh
 
     const shift = keys.has('Shift');
     const space = keys.has('Space');
-    const currentGroundY = groundYAt(camera.position.x, camera.position.z);
+    const prevFeetY = camera.position.y - EYE_HEIGHT;
+    const currentGroundY = groundYAt(camera.position.x, camera.position.z, prevFeetY);
     const agl = Math.max(0, camera.position.y - currentGroundY);
     const altMult = flying ? Math.min(FLY_MAX_MULT, 1 + (agl / FLY_ALT_STEP) * FLY_ALT_GAIN) : 1;
     const speed = flying ? FLY_SPEED * altMult : WALK_SPEED;
@@ -227,8 +229,10 @@ export function createWalkController({ camera, controls, domElement, groundHeigh
       const vBlend = Math.min(1, (climb !== 0 ? ACCEL : FLY_COAST_ACCEL) * dt);
       velocity.y += (climb * flyVertSpeed - velocity.y) * vBlend;
       camera.position.addScaledVector(velocity, dt);
-
-      const groundY = groundYAt(camera.position.x, camera.position.z);
+      // One-way floors: ascending passes freely UP through overhead slabs;
+      // descending or hovering lands cleanly on any slab at or below prevFeetY.
+      const stepUp = velocity.y > 0.05 ? 0 : 0.25;
+      const groundY = groundYAt(camera.position.x, camera.position.z, prevFeetY, stepUp);
       if (camera.position.y <= groundY) {
         camera.position.y = groundY;
         if (shift || velocity.y < 0) {
@@ -239,7 +243,10 @@ export function createWalkController({ camera, controls, domElement, groundHeigh
     } else {
       velocity.y -= GRAVITY * dt;
       camera.position.addScaledVector(velocity, dt);
-      const groundY = groundYAt(camera.position.x, camera.position.z);
+      // Ascending jump passes up through overhead floors; falling catches
+      // any slab crossed since prevFeetY without snapping up; walking steps up stairs/curbs.
+      const stepUp = velocity.y > 0.05 ? 0 : (velocity.y < -2.5 ? 0.25 : 0.95);
+      const groundY = groundYAt(camera.position.x, camera.position.z, prevFeetY, stepUp);
       if (camera.position.y <= groundY) {
         camera.position.y = groundY;
         velocity.y = 0;

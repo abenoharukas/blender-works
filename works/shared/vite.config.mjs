@@ -339,6 +339,42 @@ function blenderWorksWebPlugin() {
           return;
         }
 
+        if (pathname === '/__save_recording' && req.method === 'POST') {
+          const chunks = [];
+          req.on('data', (c) => chunks.push(c));
+          req.on('end', () => {
+            const outDir = path.join(REPO_ROOT, 'streets/out');
+            fs.mkdirSync(outDir, { recursive: true });
+            const outFile = path.join(outDir, 'stack_sunset_raw.webm');
+            fs.writeFileSync(outFile, Buffer.concat(chunks));
+            res.statusCode = 200;
+            res.setHeader('Content-Type', 'application/json');
+            res.end(JSON.stringify({ ok: true, bytes: fs.statSync(outFile).size }));
+          });
+          return;
+        }
+
+        if (pathname === '/__save_frame' && req.method === 'POST') {
+          const params = new URLSearchParams(query || '');
+          const idx = String(params.get('i') || '0').padStart(5, '0');
+          const reset = params.get('reset') === '1';
+          const framesDir = path.join(REPO_ROOT, 'streets/out/_frames');
+          if (reset && fs.existsSync(framesDir)) {
+            fs.rmSync(framesDir, { recursive: true, force: true });
+          }
+          fs.mkdirSync(framesDir, { recursive: true });
+          const chunks = [];
+          req.on('data', (c) => chunks.push(c));
+          req.on('end', () => {
+            const outFile = path.join(framesDir, `frame_${idx}.jpg`);
+            fs.writeFileSync(outFile, Buffer.concat(chunks));
+            res.statusCode = 200;
+            res.setHeader('Content-Type', 'application/json');
+            res.end(JSON.stringify({ ok: true, i: idx }));
+          });
+          return;
+        }
+
         const glbMatch = pathname.match(
           /^\/(?:model_viewer|streets\/web|plateau\/web)\/assets\/([a-z0-9_]+)\.optimized\.glb$/,
         );
@@ -374,6 +410,11 @@ function blenderWorksWebPlugin() {
       copyDirFiles(
         WEB_ASSETS_DIR,
         path.join(OUT_CLOUDFLARE, 'streets/web/assets'),
+        (name) => name.endsWith('.glb'),
+      );
+      copyDirFiles(
+        path.join(REPO_ROOT, 'streets/web/vehicles'),
+        path.join(OUT_CLOUDFLARE, 'streets/web/vehicles'),
         (name) => name.endsWith('.glb'),
       );
     },

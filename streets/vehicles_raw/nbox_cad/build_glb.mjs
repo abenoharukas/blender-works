@@ -44,11 +44,12 @@ function sdCornerWrapPocket(qHorizA, qHorizB, y, cy, hy, r) {
   return Math.hypot(Math.max(qh, 0), Math.max(qv, 0)) + Math.min(Math.max(qh, qv), 0) - r;
 }
 
-const WHEEL_Z_F = 1.215;
-const WHEEL_Z_R = -1.200;
-const WHEEL_Y = 0.295;
-const TIRE_R = 0.295;
-const ARCH_R = 0.340;
+// Authentic Honda N-BOX JF5 Wheelbase = 2,520 mm (+1.230 to -1.290) & 155/65R14 tires (TIRE_R = 0.284 m)
+const WHEEL_Z_F = 1.230;
+const WHEEL_Z_R = -1.290;
+const WHEEL_Y = 0.284;
+const TIRE_R = 0.284;
+const ARCH_R = 0.328;
 
 function hullSDF(x, y, z) {
   const ax = Math.abs(x);
@@ -57,8 +58,8 @@ function hullSDF(x, y, z) {
   const shoulderTuck = 0.010 * Math.pow(clamp((y - 0.92) / 0.20, 0, 1), 2);
   const dArchF = Math.hypot(z - WHEEL_Z_F, y - WHEEL_Y);
   const dArchR = Math.hypot(z - WHEEL_Z_R, y - WHEEL_Y);
-  const flareF = 0.010 * Math.exp(-Math.pow((dArchF - 0.365) / 0.065, 2)) * smoothstep(0.18, 0.26, y);
-  const flareR = 0.010 * Math.exp(-Math.pow((dArchR - 0.365) / 0.065, 2)) * smoothstep(0.18, 0.26, y);
+  const flareF = 0.010 * Math.exp(-Math.pow((dArchF - 0.352) / 0.065, 2)) * smoothstep(0.18, 0.26, y);
+  const flareR = 0.010 * Math.exp(-Math.pow((dArchR - 0.352) / 0.065, 2)) * smoothstep(0.18, 0.26, y);
 
   const noseTaper = 0.020 * Math.pow(clamp((z - 1.15) / 0.55, 0, 1), 2);
   const tailTaper = 0.012 * Math.pow(clamp((-1.20 - z) / 0.50, 0, 1), 2);
@@ -1469,12 +1470,12 @@ emitMouldedBezelAndLens(nboxMidSlotContour, {
   for (const wz of [WHEEL_Z_R, WHEEL_Z_F]) {
     addLatheX(parts.wheelTire, WHEEL_X, WHEEL_Y, wz, [
       [-HW, 0.188],
-      [-HW - 0.005, 0.235],
-      [-HW + 0.010, 0.278],
+      [-HW - 0.005, 0.230],
+      [-HW + 0.010, 0.268],
       [-HW + 0.030, TIRE_R],
       [HW - 0.030, TIRE_R],
-      [HW - 0.010, 0.278],
-      [HW + 0.005, 0.235],
+      [HW - 0.010, 0.268],
+      [HW + 0.005, 0.230],
       [HW, 0.194],
     ], 36);
 

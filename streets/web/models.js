@@ -717,7 +717,30 @@ export function terrainPitchZAt(x, z) {
 
 const PLAZA = { x0: -150, x1: 150, z0: -115, z1: 135, top: 0.12 };
 
-export function groundHeightAt(x, z) {
+export function groundHeightAt(x, z, currentFeetY = null, stepUp = 1.25) {
+  let baseY;
+  if (z <= HILL.toeZ) {
+    const onPlaza = x > PLAZA.x0 && x < PLAZA.x1 && z > PLAZA.z0 && z < PLAZA.z1;
+    baseY = (onPlaza ? PLAZA.top : 0) + 0.02;
+  } else {
+    const base = terrainHeightAt(x, z);
+    const dProm = Math.abs(x - promenadeCenterX(z));
+    const roadHalf = _activeSpec.roads.promenadeWidth;
+    const walkLimit = roadHalf + _activeSpec.roads.promenadeWalkRenderWidth + 0.05;
+    if (z <= _activeSpec.roads.promenadeTo + 6 && dProm < walkLimit) {
+      baseY = base + (dProm > roadHalf ? 0.20 : 0.11) + 0.02;
+    } else {
+      baseY = base + 0.08;
+    }
+  }
+
+  let bestY = baseY;
+  const considerSurface = (surfY) => {
+    if (currentFeetY === null || surfY <= currentFeetY + stepUp) {
+      if (surfY > bestY) bestY = surfY;
+    }
+  };
+
   // 1. Walkable PCG shrine plateaus & stone stairs
   for (let i = 0; i < _activeShrineWalkZones.length; i++) {
     const s = _activeShrineWalkZones[i];
@@ -730,11 +753,10 @@ export function groundHeightAt(x, z) {
     const halfW = s.terraceW * 0.5;
     const halfD = s.terraceD * 0.5;
     if (Math.abs(lx) <= halfW && Math.abs(lz) <= halfD) {
-      return s.terraceY + 0.08;
-    }
-    if (Math.abs(lx) <= 3.6 * s.scale && lz > halfD && lz <= halfD + s.stairLen) {
+      considerSurface(s.terraceY + 0.08);
+    } else if (Math.abs(lx) <= 3.6 * s.scale && lz > halfD && lz <= halfD + s.stairLen) {
       const t = clamp01((lz - halfD) / Math.max(1, s.stairLen));
-      return s.terraceY * (1 - t) + s.toeGroundY * t + 0.06;
+      considerSurface(s.terraceY * (1 - t) + s.toeGroundY * t + 0.06);
     }
   }
 
@@ -754,27 +776,19 @@ export function groundHeightAt(x, z) {
     const pOut = (st.platOuter ?? 6.82) + 0.06;
     const sOut = (st.stairCenter ?? 8.15) + 1.35;
     if (absLx >= pIn && absLx <= pOut && Math.abs(lz) <= halfLen) {
-      return st.platformY + 0.06;
+      considerSurface(st.platformY + 0.06);
     }
     if (absLx > pOut && absLx <= sOut && lz >= -3.6 && lz <= 15.2) {
-      if (lz <= 0) return st.platformY + 0.06;
-      const t = clamp01(lz / 14.5);
-      return st.platformY * (1 - t) + (st.groundY + 0.14) * t + 0.06;
+      if (lz <= 0) {
+        considerSurface(st.platformY + 0.06);
+      } else {
+        const t = clamp01(lz / 14.5);
+        considerSurface(st.platformY * (1 - t) + (st.groundY + 0.14) * t + 0.06);
+      }
     }
   }
 
-  if (z <= HILL.toeZ) {
-    const onPlaza = x > PLAZA.x0 && x < PLAZA.x1 && z > PLAZA.z0 && z < PLAZA.z1;
-    return (onPlaza ? PLAZA.top : 0) + 0.02;
-  }
-  const base = terrainHeightAt(x, z);
-  const dProm = Math.abs(x - promenadeCenterX(z));
-  const roadHalf = _activeSpec.roads.promenadeWidth;
-  const walkLimit = roadHalf + _activeSpec.roads.promenadeWalkRenderWidth + 0.05;
-  if (z <= _activeSpec.roads.promenadeTo + 6 && dProm < walkLimit) {
-    return base + (dProm > roadHalf ? 0.20 : 0.11) + 0.02;
-  }
-  return base + 0.08;
+  return bestY;
 }
 
 rebuildSpatialCaches();

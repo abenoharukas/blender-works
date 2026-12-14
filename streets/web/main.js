@@ -11,6 +11,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { buildStreet, disposeStreet, updateStreetCulling } from './street.js';
 import { loadMetroConsists } from './metro-train.js';
+import { createRoadTraffic } from './road-traffic.js';
 import { tramLines } from './pcg-layers.js';
 import {
   MODELS,
@@ -28,6 +29,8 @@ import {
   focalMmToVerticalFovDeg,
 } from './town-spec.js';
 import { createWalkController } from './walk.js';
+import { createMeshFloorIndex } from './walk-surfaces.js';
+import { createCinematicTour } from './cinematic-tour.js';
 import {
   createAtmosphereSystem,
   classifyEmissiveMaterial,
@@ -213,11 +216,27 @@ controls.maxDistance = 2600;
 const walkToggleBtn = document.querySelector('#walk-toggle');
 const walkHud = document.querySelector('#walk-hud');
 
+function surfaceHeightAt(x, z, currentFeetY = null, stepUp = 1.25) {
+  let y = groundHeightAt(x, z, currentFeetY, stepUp);
+  const idx = streetGroup?.userData?.surfaceIndex;
+  if (idx) {
+    const sy = idx.sampleHeight(x, z, currentFeetY, reservedPlots, stepUp);
+    if (sy > y) y = sy;
+  }
+  for (let i = 0; i < placed.length; i++) {
+    const entry = placed[i];
+    if (!entry || entry.hidden || !entry._floorIndex) continue;
+    const hy = entry._floorIndex.sampleHeight(x, z, currentFeetY, stepUp);
+    if (hy > y) y = hy;
+  }
+  return y;
+}
+
 const walk = createWalkController({
   camera,
   controls,
   domElement: renderer.domElement,
-  groundHeightAt,
+  groundHeightAt: surfaceHeightAt,
   onChange: (active) => {
     walkToggleBtn.classList.toggle('is-active', active);
     walkHud.classList.toggle('is-visible', active);
@@ -345,7 +364,7 @@ atmosphere.registerStreetMaterials(streetGroup.userData.mats);
 atmosphere.registerLampSpots(streetGroup.userData.lampSpots);
 animeStyle.registerStreetGroup(streetGroup);
 syncPlotFillers();
-window.__playground = { THREE, scene, camera, controls, renderer, placed, atmosphere, animeStyle, metroTrain: null };
+window.__playground = { THREE, scene, camera, controls, renderer, placed, atmosphere, animeStyle, metroTrain: null, roadTraffic: null };
 
 // 5500 series metro sets for the elevated line, from the model file extracted in
 // `streets/vehicles_raw/train13r/` (18.5 m cars, 3 cars = 55.9 m, fits the 56 m
@@ -376,7 +395,39 @@ async function syncMetroTrain() {
   }
 }
 
+let roadTraffic = null;
+let roadTrafficToken = 0;
+
+async function syncRoadTraffic() {
+  const token = ++roadTrafficToken;
+  const previous = roadTraffic;
+  roadTraffic = null;
+  if (previous) {
+    previous.group.removeFromParent();
+    previous.dispose();
+  }
+  window.__playground.roadTraffic = null;
+
+  try {
+    const traffic = await createRoadTraffic({
+      mats: streetGroup?.userData?.mats,
+      spec: getActiveTownSpec(),
+    });
+    if (token !== roadTrafficToken) {
+      traffic.dispose();
+      return;
+    }
+    scene.add(traffic.group);
+    roadTraffic = traffic;
+    window.__playground.roadTraffic = traffic;
+    markDirty(2);
+  } catch (err) {
+    console.warn('[road-traffic] could not initialize moving vehicles', err);
+  }
+}
+
 syncMetroTrain();
+syncRoadTraffic();
 let nextTicket = 1;
 let loadDepth = 0;
 
@@ -509,6 +560,7 @@ async function addModel(id, { focus = true, plotIndex = null, yawRad = null } = 
       group,
       plot: targetPlot,
       hidden: false,
+      _floorIndex: createMeshFloorIndex(group, { minWorldY: group.position.y - 1.0 }),
     };
     scene.add(group);
     placed.push(entry);
@@ -582,6 +634,7 @@ async function _runApplyTownSpec(rawSpec, { animateCamera = false, forceRebuild 
     animeStyle.registerStreetGroup(streetGroup);
     syncPlotFillers();
     syncMetroTrain();
+    syncRoadTraffic();
     rebuiltGeometry = true;
 
     // Re-ground existing placed buildings cleanly
@@ -593,6 +646,7 @@ async function _runApplyTownSpec(rawSpec, { animateCamera = false, forceRebuild 
         entry.group.position.set(pos.x, groundHeightAt(plot.x, plot.z), pos.z);
         entry.group.updateMatrixWorld(true);
         entry._occluderBoxes = null;
+        entry._floorIndex = createMeshFloorIndex(entry.group, { minWorldY: entry.group.position.y - 1.0 });
       }
     }
     setStatus(`${spec.name} rebuilt in ${Math.round(performance.now() - t0)} ms`);
@@ -618,6 +672,7 @@ async function _runApplyTownSpec(rawSpec, { animateCamera = false, forceRebuild 
           entry.group.position.set(pos.x, groundHeightAt(plot.x, plot.z), pos.z);
         }
         entry.group.updateMatrixWorld(true);
+        entry._floorIndex = createMeshFloorIndex(entry.group, { minWorldY: entry.group.position.y - 1.0 });
         atmosphere.requestShadowUpdate();
       }
     }
@@ -1166,7 +1221,7 @@ function updateCameraHud() {
     camAnglesEl.textContent = anglesText;
   }
 
-  const agl = Math.max(0, y - groundHeightAt(x, z));
+  const agl = Math.max(0, y - surfaceHeightAt(x, z, y - 1.7));
   const fovText = `${camera.fov.toFixed(0)}° · ${agl.toFixed(1)}m`;
   if (fovText !== _camCache.fov) {
     _camCache.fov = fovText;
@@ -1411,14 +1466,16 @@ function resize() {
 }
 
 function animateFrame(now) {
-  if (document.hidden) {
+  if (document.hidden || tour.stepping) {
     lastFrame = now;
     return;
   }
 
   const dt = lastFrame ? Math.min((now - lastFrame) / 1000, 0.1) : 0;
   lastFrame = now;
-  if (walk.active) {
+  if (tour.active) {
+    tour.update(now);
+  } else if (walk.active) {
     // OrbitControls.update() re-aims the camera at its stale target, so it
     // stays parked until the walk ends.
     walk.update(dt);
@@ -1428,8 +1485,8 @@ function animateFrame(now) {
   }
   // A tall target puts the orbit above the horizon on purpose; keep the eye
   // itself off the ground.
-  const minOrbitY = groundHeightAt(camera.position.x, camera.position.z) + 0.8;
-  if (!walk.active && camera.position.y < minOrbitY) camera.position.y = minOrbitY;
+  const minOrbitY = surfaceHeightAt(camera.position.x, camera.position.z, camera.position.y - 0.8, 0.25) + 0.8;
+  if (!walk.active && !tour.active && camera.position.y < minOrbitY) camera.position.y = minOrbitY;
 
   const camMoved =
     _lastCamPos.distanceToSquared(camera.position) > 1e-8 ||
@@ -1442,10 +1499,12 @@ function animateFrame(now) {
   const hasContinuousAnim =
     atmosphere.state.playing ||
     atmosphere.state.weather === 'rain' ||
-    atmosphere.state.weather === 'snow';
+    atmosphere.state.weather === 'snow' ||
+    Boolean(roadTraffic?.hasCars && roadTraffic.group.visible);
 
   const shadowPending = atmosphere.needsShadowUpdate();
   let needsRender =
+    tour.active ||
     dirtyFrames > 0 ||
     camMoved ||
     Boolean(tween) ||
@@ -1473,6 +1532,7 @@ function animateFrame(now) {
     atmosphere.applyAtmosphere({ forceEnv: false, interactive: true });
   }
 
+  roadTraffic?.update(dt);
   atmosphere.update(now);
   if (atmosphere.state.playing) {
     updateTimeDial(atmosphere.state.hour);
@@ -1547,6 +1607,32 @@ function getHeroOccluderBoxes() {
 window.addEventListener('resize', resize);
 
 // ------------------------------------------------------------------ start
+function renderTourFrame(simMs) {
+  atmosphere.update(simMs);
+  if (!fogEnabled && scene.fog) {
+    scene.fog.near = 1e8;
+    scene.fog.far = 1e9;
+  }
+  updateStreetCulling(streetGroup, camera, {
+    shadowBakeTier0: false,
+    occluderBoxes: getHeroOccluderBoxes(),
+  });
+  bloomPass.strength.value = bloomEnabled ? 0.15 * atmosphere.getGlowFactor() : 0.0;
+  postProcessing.render();
+}
+
+const tour = createCinematicTour({
+  camera,
+  controls,
+  walk,
+  atmosphere,
+  placed,
+  renderer,
+  canvas: renderer.domElement,
+  renderNow: renderTourFrame,
+  syncEnvUI,
+  markDirty,
+});
 Object.assign(window.__playground, {
   addModel,
   removeEntry,
@@ -1555,6 +1641,8 @@ Object.assign(window.__playground, {
   getCameraTelemetry,
   setAnimeMode,
   walk,
+  tour,
+  playStackSunsetTour: (opts) => tour.playStackSunsetTour(opts),
 });
 renderEnvControls();
 const wantRealistic =
@@ -1601,6 +1689,16 @@ if (initialComfySpec) {
     addModel('stack', { focus: false, plotIndex: 0 });
     addModel('house', { focus: false, plotIndex: 1 });
   }
+}
+
+if (urlParams.get('tour') === 'stack_sunset') {
+  tour.playStackSunsetTour({
+    record: urlParams.get('record') === '1',
+    frames: urlParams.get('frames') === '1',
+    fps: Number(urlParams.get('fps') || 60),
+    upload: urlParams.get('upload') || null,
+    download: urlParams.get('download') === '1',
+  });
 }
 
 if (window.parent && window.parent !== window) {
