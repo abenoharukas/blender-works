@@ -67,7 +67,7 @@ function yBeltAt(z) {
   return 0.962 - hoodDrop + rearRise - trunkDrop;
 }
 
-function hullSDF(x, y, z) {
+function hullLowSDF(x, y, z) {
   const ax = Math.abs(x);
 
   const rockerTuck = 0.038 * Math.pow(clamp((0.36 - y) / 0.18, 0, 1), 2);
@@ -124,19 +124,25 @@ function hullSDF(x, y, z) {
   const yFloor = 0.200 + frontFloorRise + rearFloorRise;
   dLow = smaxC2(dLow, yFloor - y, 0.026);
 
-  // 1:1 Blueprint Formal Sedan Greenhouse (low, sleek 1/3 cabin height with 48 mm transverse roof crown!):
-  // Cowl z = +1.065 m (~1.57 m V12 hood), ~50° windshield rake to +0.465 m,
-  // ~1.54 m formal VIP roof (+0.465..-1.080 m), rear backlight down to z = -1.655 m (~0.98 m rear trunk!).
+  return dLow;
+}
+
+function hullUpSDF(x, y, z) {
+  const ax = Math.abs(x);
+  // 1:1 Blueprint Formal Sedan Greenhouse (flush with beltline, crisp formal A/B/C pillars & 48 mm roof crown):
+  // Cowl z = +1.065 m (~1.57 m V12 hood), raked windshield to +0.39 m,
+  // formal VIP roof (+0.39..-1.00 m), matching formal rear backlight down to z = -1.665 m (~0.97 m trunk).
   const tUp = clamp((y - 0.960) / 0.515, 0, 1);
-  const wUp = 0.892
-    - 0.152 * Math.pow(tUp, 1.08)
-    - 0.012 * Math.pow(clamp((z - 0.36) / 0.74, 0, 1), 2)
-    - 0.014 * Math.pow(clamp((-0.96 - z) / 0.74, 0, 1), 2);
+  const wUp = 0.912
+    - 0.162 * Math.pow(tUp, 1.06)
+    - 0.012 * tUp * Math.pow(clamp((z - 0.32) / 0.74, 0, 1), 2)
+    - 0.014 * tUp * Math.pow(clamp((-0.92 - z) / 0.74, 0, 1), 2);
 
-  const zWindshield = 1.065 - Math.max(0, y - 0.962) * 1.20 - 0.088 * Math.pow(ax / 0.82, 2);
-  const zRearGlass = -1.655 + Math.max(0, y - 0.976) * 1.16 + 0.082 * Math.pow(ax / 0.80, 2);
+  const glassCamber = Math.sin(tUp * Math.PI);
+  const zWindshield = 1.075 - (y - 0.962) * 1.28 - 0.082 * Math.pow(ax / 0.82, 2) + 0.012 * glassCamber;
+  const zRearGlass = -1.675 + (y - 0.976) * 1.32 + 0.076 * Math.pow(ax / 0.80, 2) - 0.010 * glassCamber;
 
-  const rPlanUp = 0.094;
+  const rPlanUp = 0.042;
   const qxUp = ax - (wUp - rPlanUp);
   const qzUp = Math.max(z - (zWindshield - rPlanUp), (zRearGlass + rPlanUp) - z);
   const dPlanUp = Math.hypot(Math.max(qxUp, 0), Math.max(qzUp, 0)) + Math.min(Math.max(qxUp, qzUp), 0) - rPlanUp;
@@ -144,41 +150,57 @@ function hullSDF(x, y, z) {
   // Authentic 48 mm transverse roof crown so centerline = 1.475 m while side drip rail = 1.427 m!
   const yRoof = 1.475
     - 0.048 * Math.pow(ax / 0.74, 2.0)
-    - 0.015 * Math.pow(clamp((-0.96 - z) / 0.42, 0, 1), 2)
-    - 0.015 * Math.pow(clamp((z - 0.34) / 0.42, 0, 1), 2);
+    - 0.015 * Math.pow(clamp((-0.92 - z) / 0.42, 0, 1), 2)
+    - 0.015 * Math.pow(clamp((z - 0.30) / 0.42, 0, 1), 2);
 
-  const rRoof = 0.040;
+  const rRoof = 0.032;
   const dyRoof = y - (yRoof - rRoof);
   const dpRoof = dPlanUp + rRoof;
   let dUp = Math.hypot(Math.max(dpRoof, 0), Math.max(dyRoof, 0)) + Math.min(Math.max(dpRoof, dyRoof), 0) - rRoof;
   dUp = smaxC2(dUp, 0.88 - y, 0.032);
 
-  return sminC2(dLow, dUp, 0.028);
+  return dUp;
 }
 
-function hullGrad(x, y, z) {
-  const e = 0.0007;
-  const gx = hullSDF(x + e, y, z) - hullSDF(x - e, y, z);
-  const gy = hullSDF(x, y + e, z) - hullSDF(x, y - e, z);
-  const gz = hullSDF(x, y, z + e) - hullSDF(x, y, z - e);
-  const l = Math.hypot(gx, gy, gz) || 1;
-  return [gx / l, gy / l, gz / l, l / (2 * e)];
+
+function hullSDF(x, y, z) {
+  return Math.min(hullLowSDF(x, y, z), hullUpSDF(x, y, z));
 }
 
-function projectToHull(x, y, z, offset = 0, iters = 7) {
-  let px = x, py = y, pz = z;
-  for (let i = 0; i < iters; i++) {
-    const f = hullSDF(px, py, pz) - offset;
-    if (Math.abs(f) < 1e-6) break;
-    const [nx, ny, nz, gradMag] = hullGrad(px, py, pz);
-    const step = clamp(f / Math.max(0.25, gradMag), -0.06, 0.06);
-    px -= nx * step;
-    py -= ny * step;
-    pz -= nz * step;
-  }
-  const [nx, ny, nz] = hullGrad(px, py, pz);
-  return [px, py, pz, nx, ny, nz];
+function makeGrad(sdfFn) {
+  return (x, y, z) => {
+    const e = 0.0007;
+    const gx = sdfFn(x + e, y, z) - sdfFn(x - e, y, z);
+    const gy = sdfFn(x, y + e, z) - sdfFn(x, y - e, z);
+    const gz = sdfFn(x, y, z + e) - sdfFn(x, y, z - e);
+    const l = Math.hypot(gx, gy, gz) || 1;
+    return [gx / l, gy / l, gz / l, l / (2 * e)];
+  };
 }
+
+function makeProjector(sdfFn, gradFn) {
+  return (x, y, z, offset = 0, iters = 7) => {
+    let px = x, py = y, pz = z;
+    for (let i = 0; i < iters; i++) {
+      const f = sdfFn(px, py, pz) - offset;
+      if (Math.abs(f) < 1e-6) break;
+      const [nx, ny, nz, gradMag] = gradFn(px, py, pz);
+      const step = clamp(f / Math.max(0.25, gradMag), -0.06, 0.06);
+      px -= nx * step;
+      py -= ny * step;
+      pz -= nz * step;
+    }
+    const [nx, ny, nz] = gradFn(px, py, pz);
+    return [px, py, pz, nx, ny, nz];
+  };
+}
+
+const lowGrad = makeGrad(hullLowSDF);
+const upGrad = makeGrad(hullUpSDF);
+const hullGrad = makeGrad(hullSDF);
+const projectToLow = makeProjector(hullLowSDF, lowGrad);
+const projectToUp = makeProjector(hullUpSDF, upGrad);
+const projectToHull = makeProjector(hullSDF, hullGrad);
 
 function solveHullZ(x, y, isFront) {
   let lo = isFront ? 2.10 : -2.68;
@@ -211,48 +233,46 @@ function phiBottomUndertrayOpening(x, y, z) {
 }
 
 function phiWindshield(x, y, z) {
-  if (z < 0.30 || z > 1.15 || y < 0.96 || y > 1.46) return 1.0;
-  const tY = clamp((y - 0.985) / (1.431 - 0.985), 0, 1);
-  const halfW = 0.768 - 0.118 * tY;
-  const arch = 0.012 * (1 - Math.pow(clamp(Math.abs(x) / 0.76, 0, 1), 2));
-  return sdRoundRect2(x, y - arch, 0, 1.208, halfW, 0.223, 0.028);
+  if (z < 0.26 || z > 1.15 || y < 0.96 || y > 1.45) return 1.0;
+  const tY = clamp((y - 0.972) / (1.418 - 0.972), 0, 1);
+  const halfW = 0.828 - 0.148 * tY;
+  const arch = 0.014 * (1 - Math.pow(clamp(Math.abs(x) / 0.78, 0, 1), 2));
+  return sdRoundRect2(x, y - arch, 0, 1.195, halfW, 0.223, 0.026);
 }
 
 function phiRearWindow(x, y, z) {
-  if (z > -0.94 || z < -1.75 || y < 0.97 || y > 1.46) return 1.0;
-  const tY = clamp((y - 0.996) / (1.428 - 0.996), 0, 1);
-  const halfW = 0.746 - 0.110 * tY;
-  const arch = 0.012 * (1 - Math.pow(clamp(Math.abs(x) / 0.74, 0, 1), 2));
-  return sdRoundRect2(x, y - arch, 0, 1.212, halfW, 0.216, 0.028);
+  if (z > -0.88 || z < -1.75 || y < 0.97 || y > 1.45) return 1.0;
+  const tY = clamp((y - 0.978) / (1.414 - 0.978), 0, 1);
+  const halfW = 0.794 - 0.139 * tY;
+  const arch = 0.014 * (1 - Math.pow(clamp(Math.abs(x) / 0.76, 0, 1), 2));
+  return sdRoundRect2(x, y - arch, 0, 1.196, halfW, 0.218, 0.026);
 }
 
-// Side Windows: outer chrome frame y in [0.976, 1.390] (41.4 cm), glass pane 37.8 cm tall vs 77.6 cm tall doors!
-// Front window: z = +0.915 -> +0.095; Rear VIP window + quarter glass: z = +0.095 -> -1.135!
+// Side Windows: outer chrome frame y in [0.976, 1.390] (41.4 cm), parallel slim A-pillar & formal sweeping C-pillar
 function phiSideWindows(x, y, z) {
   if (Math.abs(x) < 0.45 || y < 0.95 || y > 1.42 || z > 0.98 || z < -1.22) return 1.0;
   const tY = clamp((y - 0.976) / (1.390 - 0.976), 0, 1);
-  const zFront = 0.915 - tY * 0.485;
-  const zRear = -1.135 + tY * 0.235;
+  const zFront = 0.922 - tY * 0.506;
+  const zRear = -1.145 + tY * 0.305;
   const yBot = 0.976 + 0.012 * smoothstep(0.85, -1.15, z);
   const yTop = 1.390
-    - 0.012 * Math.pow(clamp((z - 0.26) / 0.40, 0, 1), 2)
-    - 0.014 * Math.pow(clamp((-0.82 - z) / 0.36, 0, 1), 2);
+    - 0.012 * Math.pow(clamp((z - 0.24) / 0.40, 0, 1), 2)
+    - 0.014 * Math.pow(clamp((-0.78 - z) / 0.36, 0, 1), 2);
   return sdRoundRect2(
     z, y,
     (zRear + zFront) * 0.5, (yBot + yTop) * 0.5,
     Math.max(0.05, (zFront - zRear) * 0.5), Math.max(0.05, (yTop - yBot) * 0.5),
-    0.022,
+    0.020,
   );
 }
 
 function phiSideWindowPanes(x, y, z) {
-  const outer = phiSideWindows(x, y, z) + 0.018;
-  const tY = clamp((y - 0.976) / (1.390 - 0.976), 0, 1);
-  // Centered slim chrome B-pillar at z = -0.055 (1:1 front/rear door length ratio)
-  // & slim vertical rear-door quarter-window chrome divider at z = -0.865
-  const zBPillar = -0.055 - tY * 0.022;
-  const dB = 0.026 - Math.abs(z - zBPillar);
-  const dQ = 0.014 - Math.abs(z + 0.865);
+  const outer = phiSideWindows(x, y, z) + 0.012;
+  // Strictly vertical slim chrome B-pillar dead-aligned with center door seam z = -0.055
+  // & crisp vertical rear-door quarter-window chrome divider at z = -0.885
+  const zBPillar = -0.055;
+  const dB = 0.020 - Math.abs(z - zBPillar);
+  const dQ = 0.011 - Math.abs(z + 0.885);
   return smaxC2(outer, Math.max(dB, dQ), 0.005);
 }
 
@@ -299,16 +319,12 @@ function phiRearBumperPlateAlcove(x, y, z) {
 // ============================================================================
 // 3. Half-Integer Symmetric Dual Surface Nets (H = 22 mm) + 4-Pass Relaxation
 // ============================================================================
-const seedTrisRight = [];
-{
-  const H = 0.022;
-  const NX = 45;
-  const NY = 65;
-  const NZ = 248;
 
+function extractSDFMesh(sdfFn, projFn, H, NX, NY, NZ, y0, z0) {
+  const outTris = [];
   const xOf = (ix) => (ix - 0.5) * H;
-  const yOf = (iy) => 0.110 + iy * H;
-  const zOf = (iz) => -2.728 + iz * H;
+  const yOf = (iy) => y0 + iy * H;
+  const zOf = (iz) => z0 + iz * H;
 
   const SX = NX + 1, SY = NY + 1, SZ = NZ + 1;
   const gIdx = (ix, iy, iz) => (ix * SY + iy) * SZ + iz;
@@ -319,7 +335,7 @@ const seedTrisRight = [];
     for (let iy = 0; iy <= NY; iy++) {
       const y = yOf(iy);
       for (let iz = 0; iz <= NZ; iz++) {
-        sdfGrid[gIdx(ix, iy, iz)] = hullSDF(x, y, zOf(iz));
+        sdfGrid[gIdx(ix, iy, iz)] = sdfFn(x, y, zOf(iz));
       }
     }
   }
@@ -345,14 +361,14 @@ const seedTrisRight = [];
         if (mask === 0 || mask === 255) continue;
 
         let sx = 0, sy = 0, sz = 0, cnt = 0;
-        for (const [x0, y0, z0, x1, y1, z1] of CUBE_EDGES) {
-          const f0 = sdfGrid[gIdx(cx + x0, cy + y0, cz + z0)];
-          const f1 = sdfGrid[gIdx(cx + x1, cy + y1, cz + z1)];
+        for (const [x0, y0e, z0e, x1, y1e, z1e] of CUBE_EDGES) {
+          const f0 = sdfGrid[gIdx(cx + x0, cy + y0e, cz + z0e)];
+          const f1 = sdfGrid[gIdx(cx + x1, cy + y1e, cz + z1e)];
           if ((f0 < 0) !== (f1 < 0)) {
             const t = f0 / (f0 - f1);
             sx += xOf(cx + x0) + (x1 - x0) * H * t;
-            sy += yOf(cy + y0) + (y1 - y0) * H * t;
-            sz += zOf(cz + z0) + (z1 - z0) * H * t;
+            sy += yOf(cy + y0e) + (y1e - y0e) * H * t;
+            sz += zOf(cz + z0e) + (z1e - z0e) * H * t;
             cnt++;
           }
         }
@@ -360,7 +376,7 @@ const seedTrisRight = [];
         const px = cx === 0 ? 0.0 : sx / cnt;
         const py = sy / cnt;
         const pz = sz / cnt;
-        const p = projectToHull(px, py, pz, 0, 7);
+        const p = projFn(px, py, pz, 0, 7);
         if (cx === 0) {
           p[0] = 0; p[3] = 0;
           const nl = Math.hypot(p[4], p[5]) || 1;
@@ -453,7 +469,7 @@ const seedTrisRight = [];
     }
     for (let i = 0; i < verts.length; i++) {
       const isSym = verts[i][6];
-      const p = projectToHull(nextPos[i][0], nextPos[i][1], nextPos[i][2], 0, 6);
+      const p = projFn(nextPos[i][0], nextPos[i][1], nextPos[i][2], 0, 6);
       if (isSym) {
         p[0] = 0; p[3] = 0;
         const nl = Math.hypot(p[4], p[5]) || 1;
@@ -468,8 +484,8 @@ const seedTrisRight = [];
     const bx = vc[0] - va[0], by = vc[1] - va[1], bz = vc[2] - va[2];
     const cx = ay * bz - az * by, cy = az * bx - ax * bz, cz = ax * by - ay * bx;
     const nx = va[3] + vb[3] + vc[3], ny = va[4] + vb[4] + vc[4], nz = va[5] + vb[5] + vc[5];
-    if (cx * nx + cy * ny + cz * nz >= 0) seedTrisRight.push([va, vb, vc]);
-    else seedTrisRight.push([va, vc, vb]);
+    if (cx * nx + cy * ny + cz * nz >= 0) outTris.push([va, vb, vc]);
+    else outTris.push([va, vc, vb]);
   };
 
   for (const [ia, ib, ic, id] of quads) {
@@ -484,10 +500,12 @@ const seedTrisRight = [];
       pushOrientedTri(b, c, d);
     }
   }
+  return outTris;
 }
 
-// ============================================================================
-// 4. Clean Indexed Mesh Builder + Bisection Clipper + Moulded Lamp Splines
+const seedLowRight = extractSDFMesh(hullLowSDF, projectToLow, 0.022, 45, 65, 248, 0.11, -2.728);
+const seedUpRight = extractSDFMesh(hullUpSDF, projectToUp, 0.022, 45, 32, 248, 0.84, -2.728);
+
 // ============================================================================
 class PartMesh {
   constructor(name) {
@@ -553,7 +571,7 @@ class PartMesh {
   }
 }
 
-function clipTriByPhi(tri, phiFn, hullOffset = 0) {
+function clipTriByPhi(tri, phiFn, hullOffset = 0, projFn = projectToHull) {
   const [v0, v1, v2] = tri;
   const d0 = phiFn(v0[0], v0[1], v0[2]);
   const d1 = phiFn(v1[0], v1[1], v1[2]);
@@ -570,7 +588,7 @@ function clipTriByPhi(tri, phiFn, hullOffset = 0) {
       const mx = lo[0] + (hi[0] - lo[0]) * t;
       const my = lo[1] + (hi[1] - lo[1]) * t;
       const mz = lo[2] + (hi[2] - lo[2]) * t;
-      mid = projectToHull(mx, my, mz, hullOffset, 5);
+      mid = projFn(mx, my, mz, hullOffset, 5);
       if (Math.abs(lo[0]) < 1e-6 && Math.abs(hi[0]) < 1e-6) {
         mid[0] = 0; mid[3] = 0;
         const nl = Math.hypot(mid[4], mid[5]) || 1;
@@ -621,10 +639,10 @@ function clipTriByPhi(tri, phiFn, hullOffset = 0) {
   return { outside, inside, edges };
 }
 
-function clipTriList(tris, phiFn, hullOffset = 0) {
+function clipTriList(tris, phiFn, hullOffset = 0, projFn = projectToHull) {
   const outside = [], inside = [], edges = [];
   for (const t of tris) {
-    const res = clipTriByPhi(t, phiFn, hullOffset);
+    const res = clipTriByPhi(t, phiFn, hullOffset, projFn);
     for (const o of res.outside) outside.push(o);
     for (const ins of res.inside) inside.push(ins);
     for (const e of res.edges) edges.push(e);
@@ -916,30 +934,87 @@ function addSymmetricTris(part, tris) {
   }
 }
 
-let bodyTris = seedTrisRight;
-bodyTris = clipTriList(bodyTris, phiBottomUndertrayOpening, 0).outside;
-const archClip = clipTriList(bodyTris, phiWheelArch, 0);
-bodyTris = archClip.outside;
 
-const wsOuterClip = clipTriList(bodyTris, phiWindshield, 0);
-bodyTris = wsOuterClip.outside;
-const wsGlassClip = clipTriList(wsOuterClip.inside, (x, y, z) => phiWindshield(x, y, z) + 0.018, 0);
+function emitPanelGapSeal() {
+  // Clean parametric uniform-winding hood cowl seam (|x| <= 0.785) & trunk leading seam (|x| <= 0.76)
+  // Solved directly along hullUpSDF = 0 on the lower deck so there are ZERO flipped tris or jagged shards!
+  function solveDeckSeamZ(x, isFront) {
+    let lo = isFront ? 0.85 : -1.85;
+    let hi = isFront ? 1.25 : -1.45;
+    const yRef = isFront ? 0.98 : 0.99;
+    for (let it = 0; it < 18; it++) {
+      const mid = (lo + hi) * 0.5;
+      const p = projectToLow(x, yRef, mid, 0, 5);
+      const dUp = hullUpSDF(p[0], p[1], p[2]);
+      if (isFront) {
+        if (dUp < 0) lo = mid; else hi = mid;
+      } else {
+        if (dUp < 0) hi = mid; else lo = mid;
+      }
+    }
+    return (lo + hi) * 0.5;
+  }
 
-const rwOuterClip = clipTriList(bodyTris, phiRearWindow, 0);
-bodyTris = rwOuterClip.outside;
-const rwGlassClip = clipTriList(rwOuterClip.inside, (x, y, z) => phiRearWindow(x, y, z) + 0.018, 0);
+  function emitCleanDeckLine(xMax, isFront) {
+    const N = 24;
+    const wSeam = 0.0038;
+    const lift = 0.0018;
+    const yRef = isFront ? 0.98 : 0.99;
+    const dir = isFront ? 1 : -1;
+    const ptsA = [], ptsB = [];
+    for (let i = 0; i <= N; i++) {
+      const x = (i / N) * xMax;
+      const z0 = solveDeckSeamZ(x, isFront);
+      const p0 = projectToLow(x, yRef, z0 + dir * 0.002, lift, 6);
+      const p1 = projectToLow(x, yRef, z0 + dir * (0.002 + wSeam), lift, 6);
+      ptsA.push(p0);
+      ptsB.push(p1);
+    }
+    const tris = [];
+    for (let i = 0; i < N; i++) {
+      if (isFront) {
+        tris.push([ptsA[i], ptsB[i], ptsB[i + 1]], [ptsA[i], ptsB[i + 1], ptsA[i + 1]]);
+      } else {
+        tris.push([ptsA[i], ptsA[i + 1], ptsB[i + 1]], [ptsA[i], ptsB[i + 1], ptsB[i]]);
+      }
+    }
+    addSymmetricTris(parts.trimBlack, tris);
+  }
 
-const swOuterClip = clipTriList(bodyTris, phiSideWindows, 0);
-bodyTris = swOuterClip.outside;
-const swGlassClip = clipTriList(swOuterClip.inside, phiSideWindowPanes, 0);
+  emitCleanDeckLine(0.785, true);
+  emitCleanDeckLine(0.76, false);
+}
 
-bodyTris = clipTriList(bodyTris, (x, y, z) => phiFrontGrille(x, y, z) + 0.0012, 0).outside;
-bodyTris = clipTriList(bodyTris, (x, y, z) => phiFrontHeadlampMain(x, y, z) + 0.0012, 0).outside;
-bodyTris = clipTriList(bodyTris, (x, y, z) => phiFrontBumperBand(x, y, z) + 0.0012, 0).outside;
-bodyTris = clipTriList(bodyTris, (x, y, z) => phiRearTaillamps(x, y, z) + 0.0012, 0).outside;
-bodyTris = clipTriList(bodyTris, (x, y, z) => phiRearCenterGarnish(x, y, z) + 0.0012, 0).outside;
-bodyTris = clipTriList(bodyTris, (x, y, z) => phiRearBumperPlateAlcove(x, y, z) + 0.0012, 0).outside;
+const lowSep = clipTriList(seedLowRight, hullUpSDF, 0, projectToLow);
+const upSep = clipTriList(seedUpRight, hullLowSDF, 0, projectToUp);
+emitPanelGapSeal();
 
+let lowBodyTris = lowSep.outside;
+lowBodyTris = clipTriList(lowBodyTris, phiBottomUndertrayOpening, 0, projectToLow).outside;
+const archClip = clipTriList(lowBodyTris, phiWheelArch, 0, projectToLow);
+lowBodyTris = archClip.outside;
+
+let upBodyTris = upSep.outside;
+const wsOuterClip = clipTriList(upBodyTris, phiWindshield, 0, projectToUp);
+upBodyTris = wsOuterClip.outside;
+const wsGlassClip = clipTriList(wsOuterClip.inside, (x, y, z) => phiWindshield(x, y, z) + 0.012, 0, projectToUp);
+
+const rwOuterClip = clipTriList(upBodyTris, phiRearWindow, 0, projectToUp);
+upBodyTris = rwOuterClip.outside;
+const rwGlassClip = clipTriList(rwOuterClip.inside, (x, y, z) => phiRearWindow(x, y, z) + 0.012, 0, projectToUp);
+
+const swOuterClip = clipTriList(upBodyTris, phiSideWindows, 0, projectToUp);
+upBodyTris = swOuterClip.outside;
+const swGlassClip = clipTriList(swOuterClip.inside, phiSideWindowPanes, 0, projectToUp);
+
+lowBodyTris = clipTriList(lowBodyTris, (x, y, z) => phiFrontGrille(x, y, z) + 0.0012, 0, projectToLow).outside;
+lowBodyTris = clipTriList(lowBodyTris, (x, y, z) => phiFrontHeadlampMain(x, y, z) + 0.0012, 0, projectToLow).outside;
+lowBodyTris = clipTriList(lowBodyTris, (x, y, z) => phiFrontBumperBand(x, y, z) + 0.0012, 0, projectToLow).outside;
+lowBodyTris = clipTriList(lowBodyTris, (x, y, z) => phiRearTaillamps(x, y, z) + 0.0012, 0, projectToLow).outside;
+lowBodyTris = clipTriList(lowBodyTris, (x, y, z) => phiRearCenterGarnish(x, y, z) + 0.0012, 0, projectToLow).outside;
+lowBodyTris = clipTriList(lowBodyTris, (x, y, z) => phiRearBumperPlateAlcove(x, y, z) + 0.0012, 0, projectToLow).outside;
+
+const bodyTris = [...lowBodyTris, ...upBodyTris];
 // Lower two-tone satin-silver cladding split (y = 0.292 m along rocker below axle center 0.338 m!)
 function phiUpperPaintSplit(x, y, z) {
   const ySplit = z > 1.85 ? 0.372 : (z < -1.60 ? 0.382 : 0.292);
@@ -1677,10 +1752,10 @@ function addBox(part, cx, cy, cz, hx, hy, hz) {
     emitLeftQuad(fz1 - t, fz1, fy0, fy1);
   }
 
-  // Signature Formal VIP C-Pillar Gold Phoenix Crest Badge (z = -1.31, y = 1.135, directly above rear axle!)
+  // Signature Formal VIP C-Pillar Gold Phoenix Crest Badge (centered in C-pillar sail panel)
   {
     const cSilver = [], cGold = [];
-    const cz = -1.31, cy = 1.135;
+    const cz = -1.21, cy = 1.145;
     const cCenterS = projectToHull(X_SIDE_SEED, cy, cz, 0.0024, 5);
     const cCenterG = projectToHull(X_SIDE_SEED, cy, cz, 0.0036, 5);
     for (let i = 0; i < 12; i++) {
@@ -1695,23 +1770,6 @@ function addBox(part, cx, cy, cz, hx, hy, hz) {
     addSymmetricTris(parts.silver, cSilver);
     addSymmetricTris(parts.gold, cGold);
   }
-
-  // Front windshield wipers
-  function addWiper(x0, x1, y0, y1, zSeed) {
-    const steps = 8;
-    for (let i = 0; i < steps; i++) {
-      const t0 = i / steps, t1 = (i + 1) / steps;
-      const xa = x0 + (x1 - x0) * t0, xb = x0 + (x1 - x0) * t1;
-      const ya = y0 + (y1 - y0) * t0, yb = y0 + (y1 - y0) * t1;
-      const p0 = projectToHull(xa, ya, zSeed, 0.005, 5);
-      const p1 = projectToHull(xb, yb, zSeed, 0.005, 5);
-      const p2 = projectToHull(xb, yb + 0.012, zSeed - 0.02, 0.005, 5);
-      const p3 = projectToHull(xa, ya + 0.012, zSeed - 0.02, 0.005, 5);
-      parts.trimBlack.addQuadVerts(p0, p1, p2, p3);
-    }
-  }
-  addWiper(-0.62, 0.02, 0.978, 0.994, 1.04);
-  addWiper(0.00, 0.62, 0.978, 0.994, 1.04);
 
   // Single Right-Side (-X = car's right side) Round Chrome Exhaust Tip
   {
