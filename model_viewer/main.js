@@ -9,6 +9,9 @@ const viewer = document.querySelector('#viewer');
 const status = document.querySelector('#load-status');
 const loadingCard = document.querySelector('#loading-card');
 const styleButtons = [...document.querySelectorAll('.style-button')];
+const detailBlock = document.querySelector('#detail-block');
+const detailReadout = document.querySelector('#detail-readout');
+const detailButtons = [...document.querySelectorAll('.detail-button')];
 const viewButtons = [...document.querySelectorAll('.view-button')];
 const resetButton = document.querySelector('#reset-view');
 const modelList = document.querySelector('#model-list');
@@ -687,44 +690,63 @@ const models = {
     metrics: ['—', '—', '—'],
   },
   nbox: {
-    label: 'Honda N-BOX', meta: '06 / Kei car · 3.39 m', asset: './assets/vehicles/honda_nbox_clean.glb',
+    label: 'Honda N-BOX', meta: '06 / Kei car · 3.39 m',
+    asset: './assets/vehicles/honda_nbox.optimized.glb',
+    hiAsset: './assets/vehicles/honda_nbox_clean.glb',
     eyebrow: 'Procedural CAD vehicle / 1:1 scale',
     title: 'Honda N-BOX<br /><i>JF3 Kei tall wagon.</i>',
     intro: 'Analytic C² SDF hull with flush cutout glass, moulded LED headlamps, dual-tone wheels and JDM yellow Kei plates.',
     metrics: ['1.79', '—', '3.39 × 1.48'],
   },
   r32: {
-    label: 'Nissan GT-R (R32)', meta: '07 / JDM coupe · 4.55 m', asset: './assets/vehicles/nissan_r32_gtr_clean.glb',
+    label: 'Nissan GT-R (R32)', meta: '07 / JDM coupe · 4.55 m',
+    asset: './assets/vehicles/nissan_r32_gtr.optimized.glb',
+    hiAsset: './assets/vehicles/nissan_r32_gtr_clean.glb',
     eyebrow: 'Procedural CAD vehicle / 1:1 scale',
     title: 'Skyline GT-R<br /><i>BNR32 Godzilla.</i>',
     intro: 'Box-flared BNR32 coupe with twin-round projector lamps, intercooler ducting and signature afterburner quad taillamps.',
     metrics: ['1.34', '—', '4.55 × 1.76'],
   },
   fc3s: {
-    label: 'Mazda RX-7 (FC3S)', meta: '08 / rotary coupe · 4.32 m', asset: './assets/vehicles/mazda_rx7_fc3s_clean.glb',
+    label: 'Mazda RX-7 (FC3S)', meta: '08 / rotary coupe · 4.32 m',
+    asset: './assets/vehicles/mazda_rx7_fc3s.optimized.glb',
+    hiAsset: './assets/vehicles/mazda_rx7_fc3s_clean.glb',
     eyebrow: 'Procedural CAD vehicle / 1:1 scale',
     title: 'Savanna RX-7<br /><i>FC3S Series 5.</i>',
     intro: 'Crisp wedge-nose rotary coupe with pop-up headlamp seams, Turbo II hood scoop, fastback glasshouse and tri-cluster taillamps.',
     metrics: ['1.27', '—', '4.32 × 1.69'],
   },
   century: {
-    label: 'Toyota Century', meta: '09 / V12 limousine · 5.27 m', asset: './assets/vehicles/toyota_century_clean.glb',
+    label: 'Toyota Century', meta: '09 / V12 limousine · 5.27 m',
+    asset: './assets/vehicles/toyota_century.optimized.glb',
+    hiAsset: './assets/vehicles/toyota_century_clean.glb',
     eyebrow: 'Procedural CAD vehicle / 1:1 scale',
     title: 'Toyota Century<br /><i>GZG50 V12.</i>',
     intro: 'Formal 3-box executive limousine with vertical-slat chrome grille, fender-mounted wing mirrors and full chrome brightwork.',
     metrics: ['1.48', '—', '5.27 × 1.89'],
   },
 };
-function getModelIdFromHash() {
+function parseHashRoute() {
   const raw = window.location.hash.replace(/^#\/?/, '').trim();
-  if (!raw) return null;
-  const match = raw.match(/^(?:model=)?([a-z0-9_-]+)/i);
-  const candidate = (match ? match[1] : raw).toLowerCase();
-  return Object.prototype.hasOwnProperty.call(models, candidate) ? candidate : null;
+  if (!raw) return { id: null, detail: null };
+  const match = raw.match(/^(?:model=)?([a-z0-9_-]+)(?::(high|clean|optimized|low))?/i);
+  if (!match) return { id: null, detail: null };
+  const candidate = match[1].toLowerCase();
+  const id = Object.prototype.hasOwnProperty.call(models, candidate) ? candidate : null;
+  const rawDetail = match[2] ? match[2].toLowerCase() : null;
+  const detail = rawDetail === 'high' || rawDetail === 'clean'
+    ? 'high'
+    : (rawDetail === 'optimized' || rawDetail === 'low' ? 'optimized' : null);
+  return { id, detail };
+}
+function getModelIdFromHash() {
+  return parseHashRoute().id;
 }
 
 let model;
-let activeModelId = getModelIdFromHash() || 'stack';
+const initialRoute = parseHashRoute();
+let activeModelId = initialRoute.id || 'stack';
+let activeDetail = initialRoute.detail || 'optimized';
 let modelBounds;
 let defaultView;
 
@@ -1076,14 +1098,51 @@ function renderModelList() {
   });
 }
 
-function loadModel(id, { updateHash = true } = {}) {
+function countObjectTriangles(root) {
+  let tris = 0;
+  root.traverse((object) => {
+    if (!object.isMesh || !object.geometry) return;
+    const index = object.geometry.index;
+    const pos = object.geometry.attributes?.position;
+    if (index) tris += Math.floor(index.count / 3);
+    else if (pos) tris += Math.floor(pos.count / 3);
+  });
+  return tris;
+}
+
+function syncDetailUI(config, triCount = null) {
+  if (!detailBlock) return;
+  const hasVariants = Boolean(config?.hiAsset);
+  detailBlock.classList.toggle('is-hidden', !hasVariants);
+  detailButtons.forEach((button) => {
+    button.classList.toggle('is-active', button.dataset.detail === activeDetail);
+  });
+  if (detailReadout) {
+    detailReadout.textContent = triCount !== null
+      ? `${triCount.toLocaleString()} tris`
+      : (activeDetail === 'high' ? 'cad master' : 'optimized');
+  }
+}
+
+function formatModelHash(id, config) {
+  return config?.hiAsset && activeDetail === 'high' ? `#${id}:high` : `#${id}`;
+}
+
+function loadModel(id, { updateHash = true, preserveCamera = false } = {}) {
   const config = models[id];
   if (!config) return;
+  const savedCamera = preserveCamera && modelBounds ? {
+    position: activeCamera.position.clone(),
+    target: controls.target.clone(),
+    orthoZoom: orthoCamera.zoom,
+  } : null;
   activeModelId = id;
-  if (updateHash && window.location.hash !== `#${id}`) {
-    window.location.hash = `#${id}`;
+  const targetHash = formatModelHash(id, config);
+  if (updateHash && window.location.hash !== targetHash) {
+    window.location.hash = targetHash;
   }
   updateModelMeta(config);
+  syncDetailUI(config);
   renderModelList();
   if (model) {
     disposeModel(model);
@@ -1091,12 +1150,15 @@ function loadModel(id, { updateHash = true } = {}) {
   }
   modelBounds = null;
   defaultView = null;
-  loadingCard.innerHTML = '<span class="spinner"></span><span>Preparing the building</span>';
+  const noun = config.hiAsset ? 'vehicle' : 'building';
+  loadingCard.innerHTML = `<span class="spinner"></span><span>Preparing the ${noun}</span>`;
   loadingCard.classList.remove('is-hidden');
-  status.textContent = `Loading ${config.label}`;
+  const assetUrl = config.hiAsset && activeDetail === 'high' ? config.hiAsset : config.asset;
+  const variantTag = config.hiAsset ? ` (${activeDetail === 'high' ? 'high-detail' : 'optimized'})` : '';
+  status.textContent = `Loading ${config.label}${variantTag}`;
   const token = ++loadToken;
   loader.load(
-    config.asset,
+    assetUrl,
     (gltf) => {
       if (token !== loadToken) {
         disposeModel(gltf.scene);
@@ -1105,10 +1167,21 @@ function loadModel(id, { updateHash = true } = {}) {
       model = gltf.scene;
       modelGroup.add(model);
       frameModel(model);
+      if (savedCamera) {
+        activeCamera.position.copy(savedCamera.position);
+        controls.target.copy(savedCamera.target);
+        if (activeCamera === orthoCamera) {
+          orthoCamera.zoom = savedCamera.orthoZoom;
+          updateOrthoFrustum();
+        }
+        controls.update();
+      }
       collectLampMaterials();
       applyRenderStyle(activeStyle, { syncCamera: false });
+      const triCount = countObjectTriangles(model);
+      syncDetailUI(config, triCount);
       requestRender();
-      status.textContent = 'Model ready';
+      status.textContent = `Model ready · ${triCount.toLocaleString()} tris`;
       loadingCard.classList.add('is-hidden');
     },
     (progress) => {
@@ -1394,6 +1467,14 @@ function bindSunDial() {
 styleButtons.forEach((button) => {
   button.addEventListener('click', () => applyRenderStyle(button.dataset.style));
 });
+detailButtons.forEach((button) => {
+  button.addEventListener('click', () => {
+    const nextDetail = button.dataset.detail;
+    if (!nextDetail || nextDetail === activeDetail) return;
+    activeDetail = nextDetail;
+    loadModel(activeModelId, { preserveCamera: true });
+  });
+});
 bindSunDial();
 window.addEventListener('keydown', (event) => {
   if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
@@ -1408,12 +1489,16 @@ window.addEventListener('keydown', (event) => {
 });
 
 if (!getModelIdFromHash()) {
-  history.replaceState(null, '', `#${activeModelId}`);
+  history.replaceState(null, '', formatModelHash(activeModelId, models[activeModelId]));
 }
 window.addEventListener('hashchange', () => {
-  const nextId = getModelIdFromHash();
-  if (nextId && nextId !== activeModelId) {
-    loadModel(nextId, { updateHash: false });
+  const route = parseHashRoute();
+  if (!route.id) return;
+  const nextDetail = route.detail || (models[route.id]?.hiAsset ? activeDetail : 'optimized');
+  if (route.id !== activeModelId || nextDetail !== activeDetail) {
+    const sameModel = route.id === activeModelId;
+    activeDetail = nextDetail;
+    loadModel(route.id, { updateHash: false, preserveCamera: sameModel });
   }
 });
 

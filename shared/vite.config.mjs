@@ -296,16 +296,48 @@ function ensureWebAssetFresh(modelKey) {
   }
 }
 
+function ensureVehicleAssetFresh(vehicleBase) {
+  const lockKey = `vehicle:${vehicleBase}`;
+  if (rebuildLocks.has(lockKey)) return;
+  const vehiclesDir = path.join(WEB_ASSETS_DIR, 'vehicles');
+  const cleanGlb = path.join(vehiclesDir, `${vehicleBase}_clean.glb`);
+  const optGlb = path.join(vehiclesDir, `${vehicleBase}.optimized.glb`);
+  const script = path.join(REPO_ROOT, 'shared/optimize_vehicles.mjs');
+  if (!fs.existsSync(cleanGlb) || !fs.existsSync(script)) return;
+
+  let needsBuild = !fs.existsSync(optGlb);
+  if (!needsBuild) {
+    const optMtime = fs.statSync(optGlb).mtimeMs;
+    needsBuild =
+      fs.statSync(cleanGlb).mtimeMs > optMtime ||
+      fs.statSync(script).mtimeMs > optMtime;
+  }
+  if (!needsBuild) return;
+
+  console.log(`\n[vite:glb] Optimizing stale/missing vehicles/${vehicleBase}.optimized.glb ...`);
+  rebuildLocks.add(lockKey);
+  try {
+    const res = spawnSync(process.execPath, [script, `${vehicleBase}.optimized.glb`], {
+      cwd: REPO_ROOT,
+      stdio: 'inherit',
+    });
+    if (res.status !== 0) {
+      console.error(`[vite:glb] Vehicle optimize exited with status ${res.status}`);
+    }
+  } finally {
+    rebuildLocks.delete(lockKey);
+  }
+}
+
 function copyDirFiles(srcDir, dstDir, filterFn = () => true) {
   if (!fs.existsSync(srcDir)) return;
   fs.mkdirSync(dstDir, { recursive: true });
   for (const entry of fs.readdirSync(srcDir, { withFileTypes: true })) {
-    if (!filterFn(entry.name)) continue;
     const srcPath = path.join(srcDir, entry.name);
     const dstPath = path.join(dstDir, entry.name);
     if (entry.isDirectory()) {
       copyDirFiles(srcPath, dstPath, filterFn);
-    } else if (entry.isFile()) {
+    } else if (entry.isFile() && filterFn(entry.name)) {
       fs.copyFileSync(srcPath, dstPath);
     }
   }
@@ -378,6 +410,12 @@ function blenderWorksWebPlugin() {
         );
         if (glbMatch) {
           ensureWebAssetFresh(glbMatch[1]);
+        }
+        const vehMatch = pathname.match(
+          /^\/(?:model_viewer|plateau\/web)\/assets\/vehicles\/([a-z0-9_]+)\.optimized\.glb$/,
+        );
+        if (vehMatch) {
+          ensureVehicleAssetFresh(vehMatch[1]);
         }
         return next();
       });

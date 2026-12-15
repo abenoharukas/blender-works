@@ -4,7 +4,7 @@ import { createRequire } from 'module';
 import { fileURLToPath, pathToFileURL } from 'url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const REPO = path.resolve(__dirname, '../../..');
+const REPO = path.resolve(__dirname, '..');
 const require = createRequire(path.join(REPO, 'package.json'));
 
 const { Document, NodeIO } = await import(pathToFileURL(require.resolve('@gltf-transform/core')).href);
@@ -2358,7 +2358,7 @@ io.registerDependencies({
 });
 await doc.transform(meshopt({ encoder: MeshoptEncoder, level: 'medium' }));
 
-const outGlb = path.join(REPO, 'streets/web/vehicles/nissan_r32_gtr_clean.glb');
+const outGlb = path.join(REPO, 'model_viewer/assets/vehicles/nissan_r32_gtr_clean.glb');
 const glbBytes = await io.writeBinary(doc);
 fs.writeFileSync(outGlb, glbBytes);
 console.log(`Wrote ${outGlb}: ${(glbBytes.byteLength / 1024).toFixed(1)} KB (${totalVerts} verts, ${totalTris} tris)`);

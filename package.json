@@ -29,7 +29,9 @@
     "// plateau:web:build": "Generate the Tokyo Plateau web scene (plateau/scripts/build_plateau_tokyo.mjs).",
     "plateau:web:build": "node plateau/scripts/build_plateau_tokyo.mjs",
     "// gltf:optimize": "gltf-transform optimize wrapper (--palette false preserves material names for Web lighting).",
-    "gltf:optimize": "gltf-transform optimize --palette false"
+    "gltf:optimize": "gltf-transform optimize --palette false",
+    "// vehicles:optimize": "Build low-poly meshopt-compressed vehicle GLBs (*.optimized.glb) from CAD masters (*_clean.glb).",
+    "vehicles:optimize": "node shared/optimize_vehicles.mjs"
   },
   "repository": {
     "type": "git",
