@@ -715,8 +715,16 @@ const models = {
     metrics: ['1.48', '—', '5.27 × 1.89'],
   },
 };
+function getModelIdFromHash() {
+  const raw = window.location.hash.replace(/^#\/?/, '').trim();
+  if (!raw) return null;
+  const match = raw.match(/^(?:model=)?([a-z0-9_-]+)/i);
+  const candidate = (match ? match[1] : raw).toLowerCase();
+  return Object.prototype.hasOwnProperty.call(models, candidate) ? candidate : null;
+}
+
 let model;
-let activeModelId = 'stack';
+let activeModelId = getModelIdFromHash() || 'stack';
 let modelBounds;
 let defaultView;
 
@@ -1068,10 +1076,13 @@ function renderModelList() {
   });
 }
 
-function loadModel(id) {
+function loadModel(id, { updateHash = true } = {}) {
   const config = models[id];
   if (!config) return;
   activeModelId = id;
+  if (updateHash && window.location.hash !== `#${id}`) {
+    window.location.hash = `#${id}`;
+  }
   updateModelMeta(config);
   renderModelList();
   if (model) {
@@ -1396,9 +1407,19 @@ window.addEventListener('keydown', (event) => {
   if (key === '4') applyView('axon');
 });
 
+if (!getModelIdFromHash()) {
+  history.replaceState(null, '', `#${activeModelId}`);
+}
+window.addEventListener('hashchange', () => {
+  const nextId = getModelIdFromHash();
+  if (nextId && nextId !== activeModelId) {
+    loadModel(nextId, { updateHash: false });
+  }
+});
+
 renderModelList();
 updateModelMeta(models[activeModelId]);
-loadModel(activeModelId);
+loadModel(activeModelId, { updateHash: false });
 
 function resize() {
   const width = Math.max(1, viewer.clientWidth);

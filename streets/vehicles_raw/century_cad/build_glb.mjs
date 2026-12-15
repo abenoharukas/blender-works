@@ -107,17 +107,19 @@ function hullLowSDF(x, y, z) {
   const hoodPlateauMask = smoothstep(0.465, 0.395, ax) * smoothstep(1.06, 1.62, z);
   const hoodPlateau = (0.012 + 0.034 * smoothstep(1.62, 2.48, z)) * hoodPlateauMask;
   const trunkCrown = 0.014 * smoothstep(0.72, 0.56, ax) * smoothstep(-1.62, -2.05, z);
-  const yTopLow = yBeltAt(z) + hoodPlateau + trunkCrown - 0.014 * Math.pow(ax / 0.90, 2.2);
+  const fenderRoll = 0.020 * smoothstep(0.50, 0.89, ax) * smoothstep(2.45, 1.95, z);
+  const yTopLow = yBeltAt(z) + hoodPlateau + trunkCrown - 0.014 * Math.pow(ax / 0.90, 2.2) - fenderRoll;
 
   const rPlanLow = 0.128;
   const qxLow = ax - (wLow - rPlanLow);
   const qzLow = Math.max(z - (zFrontLow - rPlanLow), (zRearLow + rPlanLow) - z);
   const dPlanLow = Math.hypot(Math.max(qxLow, 0), Math.max(qzLow, 0)) + Math.min(Math.max(qxLow, qzLow), 0) - rPlanLow;
 
-  const rTopLow = 0.028;
+  const rTopLow = 0.056 - 0.024 * smoothstep(2.00, 2.50, z) - 0.020 * smoothstep(-2.05, -2.52, z);
   const dyTopLow = y - (yTopLow - rTopLow);
   const dpTopLow = dPlanLow + rTopLow;
   let dLow = Math.hypot(Math.max(dpTopLow, 0), Math.max(dyTopLow, 0)) + Math.min(Math.max(dpTopLow, dyTopLow), 0) - rTopLow;
+  dLow = smaxC2(dLow, y - yTopLow, 0.032);
 
   const frontFloorRise = 0.042 * smoothstep(1.95, 2.52, z);
   const rearFloorRise = 0.070 * smoothstep(-1.85, -2.52, z);
@@ -132,9 +134,9 @@ function hullUpSDF(x, y, z) {
   // 1:1 Blueprint Formal Sedan Greenhouse (flush with beltline, crisp formal A/B/C pillars & 48 mm roof crown):
   // Cowl z = +1.065 m (~1.57 m V12 hood), raked windshield to +0.39 m,
   // formal VIP roof (+0.39..-1.00 m), matching formal rear backlight down to z = -1.665 m (~0.97 m trunk).
-  const tUp = clamp((y - 0.960) / 0.515, 0, 1);
-  const wUp = 0.912
-    - 0.162 * Math.pow(tUp, 1.06)
+  const tUp = clamp((y - 0.940) / 0.535, 0, 1);
+  const wUp = 0.892
+    - 0.144 * Math.pow(tUp, 1.06)
     - 0.012 * tUp * Math.pow(clamp((z - 0.32) / 0.74, 0, 1), 2)
     - 0.014 * tUp * Math.pow(clamp((-0.92 - z) / 0.74, 0, 1), 2);
 
@@ -164,7 +166,9 @@ function hullUpSDF(x, y, z) {
 
 
 function hullSDF(x, y, z) {
-  return Math.min(hullLowSDF(x, y, z), hullUpSDF(x, y, z));
+  // Smooth C2 fillet where A-pillar meets cowl and C-pillar meets rear deck, plus gentle beltline blend
+  const kJunc = 0.022 + 0.030 * smoothstep(0.35, 0.95, z) + 0.032 * smoothstep(-0.85, -1.45, z);
+  return sminC2(hullLowSDF(x, y, z), hullUpSDF(x, y, z), kJunc);
 }
 
 function makeGrad(sdfFn) {
@@ -503,8 +507,7 @@ function extractSDFMesh(sdfFn, projFn, H, NX, NY, NZ, y0, z0) {
   return outTris;
 }
 
-const seedLowRight = extractSDFMesh(hullLowSDF, projectToLow, 0.022, 45, 65, 248, 0.11, -2.728);
-const seedUpRight = extractSDFMesh(hullUpSDF, projectToUp, 0.022, 45, 32, 248, 0.84, -2.728);
+const seedHullRight = extractSDFMesh(hullSDF, projectToHull, 0.022, 45, 68, 248, 0.11, -2.728);
 
 // ============================================================================
 class PartMesh {
@@ -965,8 +968,8 @@ function emitPanelGapSeal() {
     for (let i = 0; i <= N; i++) {
       const x = (i / N) * xMax;
       const z0 = solveDeckSeamZ(x, isFront);
-      const p0 = projectToLow(x, yRef, z0 + dir * 0.002, lift, 6);
-      const p1 = projectToLow(x, yRef, z0 + dir * (0.002 + wSeam), lift, 6);
+      const p0 = projectToHull(x, yRef, z0 + dir * 0.002, lift, 6);
+      const p1 = projectToHull(x, yRef, z0 + dir * (0.002 + wSeam), lift, 6);
       ptsA.push(p0);
       ptsB.push(p1);
     }
@@ -985,36 +988,31 @@ function emitPanelGapSeal() {
   emitCleanDeckLine(0.76, false);
 }
 
-const lowSep = clipTriList(seedLowRight, hullUpSDF, 0, projectToLow);
-const upSep = clipTriList(seedUpRight, hullLowSDF, 0, projectToUp);
 emitPanelGapSeal();
 
-let lowBodyTris = lowSep.outside;
-lowBodyTris = clipTriList(lowBodyTris, phiBottomUndertrayOpening, 0, projectToLow).outside;
-const archClip = clipTriList(lowBodyTris, phiWheelArch, 0, projectToLow);
-lowBodyTris = archClip.outside;
+let bodyTris = seedHullRight;
+bodyTris = clipTriList(bodyTris, phiBottomUndertrayOpening, 0, projectToHull).outside;
+const archClip = clipTriList(bodyTris, phiWheelArch, 0, projectToHull);
+bodyTris = archClip.outside;
 
-let upBodyTris = upSep.outside;
-const wsOuterClip = clipTriList(upBodyTris, phiWindshield, 0, projectToUp);
-upBodyTris = wsOuterClip.outside;
-const wsGlassClip = clipTriList(wsOuterClip.inside, (x, y, z) => phiWindshield(x, y, z) + 0.012, 0, projectToUp);
+const wsOuterClip = clipTriList(bodyTris, phiWindshield, 0, projectToHull);
+bodyTris = wsOuterClip.outside;
+const wsGlassClip = clipTriList(wsOuterClip.inside, (x, y, z) => phiWindshield(x, y, z) + 0.012, 0, projectToHull);
 
-const rwOuterClip = clipTriList(upBodyTris, phiRearWindow, 0, projectToUp);
-upBodyTris = rwOuterClip.outside;
-const rwGlassClip = clipTriList(rwOuterClip.inside, (x, y, z) => phiRearWindow(x, y, z) + 0.012, 0, projectToUp);
+const rwOuterClip = clipTriList(bodyTris, phiRearWindow, 0, projectToHull);
+bodyTris = rwOuterClip.outside;
+const rwGlassClip = clipTriList(rwOuterClip.inside, (x, y, z) => phiRearWindow(x, y, z) + 0.012, 0, projectToHull);
 
-const swOuterClip = clipTriList(upBodyTris, phiSideWindows, 0, projectToUp);
-upBodyTris = swOuterClip.outside;
-const swGlassClip = clipTriList(swOuterClip.inside, phiSideWindowPanes, 0, projectToUp);
+const swOuterClip = clipTriList(bodyTris, phiSideWindows, 0, projectToHull);
+bodyTris = swOuterClip.outside;
+const swGlassClip = clipTriList(swOuterClip.inside, phiSideWindowPanes, 0, projectToHull);
 
-lowBodyTris = clipTriList(lowBodyTris, (x, y, z) => phiFrontGrille(x, y, z) + 0.0012, 0, projectToLow).outside;
-lowBodyTris = clipTriList(lowBodyTris, (x, y, z) => phiFrontHeadlampMain(x, y, z) + 0.0012, 0, projectToLow).outside;
-lowBodyTris = clipTriList(lowBodyTris, (x, y, z) => phiFrontBumperBand(x, y, z) + 0.0012, 0, projectToLow).outside;
-lowBodyTris = clipTriList(lowBodyTris, (x, y, z) => phiRearTaillamps(x, y, z) + 0.0012, 0, projectToLow).outside;
-lowBodyTris = clipTriList(lowBodyTris, (x, y, z) => phiRearCenterGarnish(x, y, z) + 0.0012, 0, projectToLow).outside;
-lowBodyTris = clipTriList(lowBodyTris, (x, y, z) => phiRearBumperPlateAlcove(x, y, z) + 0.0012, 0, projectToLow).outside;
-
-const bodyTris = [...lowBodyTris, ...upBodyTris];
+bodyTris = clipTriList(bodyTris, (x, y, z) => phiFrontGrille(x, y, z) + 0.0012, 0, projectToHull).outside;
+bodyTris = clipTriList(bodyTris, (x, y, z) => phiFrontHeadlampMain(x, y, z) + 0.0012, 0, projectToHull).outside;
+bodyTris = clipTriList(bodyTris, (x, y, z) => phiFrontBumperBand(x, y, z) + 0.0012, 0, projectToHull).outside;
+bodyTris = clipTriList(bodyTris, (x, y, z) => phiRearTaillamps(x, y, z) + 0.0012, 0, projectToHull).outside;
+bodyTris = clipTriList(bodyTris, (x, y, z) => phiRearCenterGarnish(x, y, z) + 0.0012, 0, projectToHull).outside;
+bodyTris = clipTriList(bodyTris, (x, y, z) => phiRearBumperPlateAlcove(x, y, z) + 0.0012, 0, projectToHull).outside;
 // Lower two-tone satin-silver cladding split (y = 0.292 m along rocker below axle center 0.338 m!)
 function phiUpperPaintSplit(x, y, z) {
   const ySplit = z > 1.85 ? 0.372 : (z < -1.60 ? 0.382 : 0.292);

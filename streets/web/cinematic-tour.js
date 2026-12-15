@@ -2,78 +2,7 @@
 // Drives camera motion + time-of-day (morning -> sunset -> night) smoothly
 // along The Stack's 40 m Mall Sky-Garden observation deck.
 import * as THREE from 'three/webgpu';
-
-function clamp01(t) {
-  return t < 0 ? 0 : (t > 1 ? 1 : t);
-}
-
-function smootherstep(t) {
-  const x = clamp01(t);
-  return x * x * x * (x * (x * 6 - 15) + 10);
-}
-
-function lerp(a, b, t) {
-  return a + (b - a) * t;
-}
-
-/**
- * Evaluates a piecewise-smooth keyframe timeline.
- * Each keyframe: { t: seconds, pos: [x,y,z], yawDeg, pitchDeg, hour }
- * - yawDeg: compass-like heading where 0 = -Z (North), 180 = +Z (South),
- *   270 = -X (West / sunset), 90 = +X (East).
- *   Matches Three.js camera Euler('YXZ') with euler.y = -degToRad(yawDeg).
- */
-function sampleTimeline(keyframes, timeSec) {
-  if (timeSec <= keyframes[0].t) return { ...keyframes[0], walking: false, moveWeight: 0 };
-  const last = keyframes[keyframes.length - 1];
-  if (timeSec >= last.t) return { ...last, walking: false, moveWeight: 0 };
-
-  let i = 0;
-  while (i < keyframes.length - 2 && timeSec > keyframes[i + 1].t) i++;
-  const a = keyframes[i];
-  const b = keyframes[i + 1];
-  const rawU = clamp01((timeSec - a.t) / Math.max(1e-4, b.t - a.t));
-  const u = smootherstep(rawU);
-
-  const pos = [
-    lerp(a.pos[0], b.pos[0], u),
-    lerp(a.pos[1], b.pos[1], u),
-    lerp(a.pos[2], b.pos[2], u),
-  ];
-
-  // Shortest-angle yaw interpolation
-  let dYaw = ((b.yawDeg - a.yawDeg + 540) % 360) - 180;
-  const yawDeg = a.yawDeg + dYaw * u;
-  const pitchDeg = lerp(a.pitchDeg, b.pitchDeg, u);
-  const hour = lerp(a.hour, b.hour, u);
-
-  const moveDist = Math.hypot(b.pos[0] - a.pos[0], b.pos[2] - a.pos[2]);
-  const walking = moveDist > 1.0 && rawU > 0.02 && rawU < 0.98;
-  return { pos, yawDeg, pitchDeg, hour, walking, moveWeight: walking ? Math.sin(rawU * Math.PI) : 0 };
-}
-
-// The Stack sits at Plot A1 (0, 0.14, 60), footprint X: [-57.5, +57.5], Z: [40, 80].
-// 1st Sky-Garden observation deck (REFUGE_MALL) floor is at y = 40.14 m -> eye y = 41.84 m.
-// Walks from North (Z = 48.0) to South (Z = 77.2) along the solid East side wing
-// (X = +51.75, clear of the east core [+20, +43.5] and centered in the easternmost
-// open chevron bay [+46.0, +57.5]), facing our main street (+Z) and panning West (-X)
-// toward the sunset from morning to night, finishing at --dir -0.035,0.020,0.999.
-const STACK_SUNSET_KEYFRAMES = [
-  // 0.0s: North end of the solid East side-wing gallery (morning 09:30), facing south-southwest
-  { t: 0.0,  pos: [51.50, 41.84, 48.0], yawDeg: 188.0, pitchDeg: 2.00, hour: 9.5 },
-  // 2.8s: Slowly walking south along the east wing toward the open south edge & main street
-  { t: 2.8,  pos: [51.60, 41.84, 53.5], yawDeg: 194.0, pitchDeg: 1.50, hour: 10.6 },
-  // 7.8s: Arrive at the south edge in the centered open bay, facing southwest across the main street
-  { t: 7.8,  pos: [51.75, 41.84, 76.8], yawDeg: 212.0, pitchDeg: 1.00, hour: 14.2 },
-  // 11.8s: Gaze west-southwest across the main street toward the golden sunset (17:34)
-  { t: 11.8, pos: [51.75, 41.84, 77.2], yawDeg: 234.0, pitchDeg: 3.00, hour: 17.56 },
-  // 13.8s: Hold through twilight as warm streetlamps & hillside town lights awaken
-  { t: 13.8, pos: [51.75, 41.84, 77.2], yawDeg: 232.0, pitchDeg: 2.20, hour: 19.25 },
-  // 15.8s: Deepen into starry night (22:51) overlooking the illuminated main street
-  { t: 15.8, pos: [51.75, 41.84, 77.2], yawDeg: 212.0, pitchDeg: 1.40, hour: 22.85 },
-  // 18.0s: Smoothly pan back to straight ahead (--dir -0.035,0.020,0.999)
-  { t: 18.0, pos: [51.75, 41.84, 77.2], yawDeg: 182.0, pitchDeg: 1.15, hour: 23.15 },
-];
+import { STACK_SUNSET_KEYFRAMES, sampleTourTimeline as sampleTimeline } from './town-sim.js';
 
 export function createCinematicTour({
   camera,

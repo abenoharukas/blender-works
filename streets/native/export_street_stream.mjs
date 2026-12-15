@@ -96,6 +96,31 @@ globalThis.document = {
 
 const t0 = performance.now();
 const THREE = await import('three');
+
+// Enable GLTFLoader to fetch local file:// assets in Node.js so parked cars use the
+// clean CAD vehicle GLBs (honda_nbox_clean, nissan_r32_gtr_clean, mazda_rx7_fc3s_clean, toyota_century_clean).
+if (typeof globalThis.ProgressEvent === 'undefined') {
+  globalThis.ProgressEvent = class ProgressEvent extends Event {
+    constructor(type, init = {}) {
+      super(type, init);
+      this.lengthComputable = Boolean(init.lengthComputable);
+      this.loaded = init.loaded ?? 0;
+      this.total = init.total ?? 0;
+    }
+  };
+}
+const origFetch = globalThis.fetch;
+globalThis.fetch = async (input, init) => {
+  const urlStr = typeof input === 'string' ? input : (input?.url ?? String(input));
+  if (urlStr.startsWith('file://')) {
+    const buf = fs.readFileSync(fileURLToPath(urlStr));
+    return new Response(buf, { status: 200 });
+  }
+  return origFetch ? origFetch(input, init) : Promise.reject(new Error(`unsupported fetch: ${urlStr}`));
+};
+
+const { loadCleanVehicles } = await import('../web/japanese-buildings.js');
+await loadCleanVehicles();
 const { buildStreet } = await import('../web/street.js');
 
 let customSpec = null;

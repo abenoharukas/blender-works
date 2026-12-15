@@ -64,7 +64,7 @@ function hullLowSDF(x, y, z) {
 
   // Rocker tuck, crisp shoulder crease & signature FC3S box-flared fenders (max halfW = 0.845 m -> 1.690 m)
   const rockerTuck = 0.032 * Math.pow(clamp((0.30 - y) / 0.16, 0, 1), 2);
-  const shoulderTuck = 0.018 * Math.pow(clamp((y - 0.68) / 0.20, 0, 1), 2);
+  const shoulderTuck = 0.020 * Math.pow(clamp((y - 0.68) / 0.20, 0, 1), 2);
   const archVertF = smoothstep(0.18, 0.32, y) * smoothstep(0.76, 0.60, y);
   const archVertR = smoothstep(0.18, 0.33, y) * smoothstep(0.84, 0.66, y);
   const flareF = 0.034 * Math.exp(-Math.pow((z - WHEEL_Z_F) / 0.40, 2)) * archVertF;
@@ -98,17 +98,20 @@ function hullLowSDF(x, y, z) {
     smoothstep(1.16, 1.24, z) * smoothstep(1.62, 1.56, z);
   const hoodScoop = 0.022 * scoopMask;
   const hoodCrown = 0.005 * Math.exp(-Math.pow(ax / 0.38, 2)) * smoothstep(0.84, 1.22, z) * smoothstep(2.10, 1.72, z);
-  const yTopLow = yBeltAt(z) + hoodScoop + hoodCrown - 0.012 * Math.pow(ax / 0.80, 2.2);
+  const fenderRoll = 0.026 * smoothstep(0.46, 0.82, ax) * smoothstep(0.92, 1.30, z) * smoothstep(2.05, 1.60, z);
+  const yTopLow = yBeltAt(z) + hoodScoop + hoodCrown - 0.012 * Math.pow(ax / 0.80, 2.2) - fenderRoll;
 
   const rPlanLow = z >= 0 ? 0.122 : 0.112;
   const qxLow = ax - (wLow - rPlanLow);
   const qzLow = Math.max(z - (zFrontLow - rPlanLow), (zRearLow + rPlanLow) - z);
   const dPlanLow = Math.hypot(Math.max(qxLow, 0), Math.max(qzLow, 0)) + Math.min(Math.max(qxLow, qzLow), 0) - rPlanLow;
 
-  const rTopLow = 0.026 - 0.010 * smoothstep(1.30, 1.95, z);
+  // C2-smooth shoulder fillet along hood/fenders (tapered at nose/tail tips to keep lamps crisp)
+  const rTopLow = 0.060 - 0.036 * smoothstep(1.65, 2.08, z) - 0.026 * smoothstep(-1.75, -2.12, z);
   const dyTopLow = y - (yTopLow - rTopLow);
   const dpTopLow = dPlanLow + rTopLow;
   let dLow = Math.hypot(Math.max(dpTopLow, 0), Math.max(dyTopLow, 0)) + Math.min(Math.max(dpTopLow, dyTopLow), 0) - rTopLow;
+  dLow = smaxC2(dLow, y - yTopLow, 0.030);
 
   const frontLipDip = -0.014 * smoothstep(1.52, 1.88, z);
   const rearValanceRise = 0.088 * smoothstep(-1.45, -2.06, z);
@@ -124,9 +127,9 @@ function hullUpSDF(x, y, z) {
   // Blueprint-matched FC3S Fastback Coupe Greenhouse:
   // Flush beltline-to-pillar shoulder (wUp=0.790 vs wLow=0.804), 57° raked windshield from z=+0.955,
   // spacious ~0.86 m steel roof (+0.216..-0.647), and long sweeping panoramic fastback glass hatch to z=-1.865!
-  const tUp = clamp((y - 0.826) / 0.439, 0, 1);
-  const wUp = 0.794
-    - 0.156 * Math.pow(tUp, 1.05)
+  const tUp = clamp((y - 0.815) / 0.450, 0, 1);
+  const wUp = 0.774
+    - 0.138 * Math.pow(tUp, 1.05)
     - (0.005 + 0.012 * tUp) * Math.pow(clamp((z - 0.28) / 0.68, 0, 1), 2)
     - (0.008 + 0.018 * tUp) * Math.pow(clamp((-0.70 - z) / 1.15, 0, 1), 2);
 
@@ -154,7 +157,9 @@ function hullUpSDF(x, y, z) {
 
 
 function hullSDF(x, y, z) {
-  return Math.min(hullLowSDF(x, y, z), hullUpSDF(x, y, z));
+  // Smooth C2 fillet where A-pillar meets cowl and fastback C-pillar meets rear deck, plus gentle beltline blend
+  const kJunc = 0.022 + 0.028 * smoothstep(0.28, 0.88, z) + 0.030 * smoothstep(-0.75, -1.55, z);
+  return sminC2(hullLowSDF(x, y, z), hullUpSDF(x, y, z), kJunc);
 }
 
 function makeGrad(sdfFn) {
@@ -485,8 +490,7 @@ function extractSDFMesh(sdfFn, projFn, H, NX, NY, NZ, y0, z0) {
   return outTris;
 }
 
-const seedLowRight = extractSDFMesh(hullLowSDF, projectToLow, 0.02, 45, 62, 224, 0.09, -2.24);
-const seedUpRight = extractSDFMesh(hullUpSDF, projectToUp, 0.02, 45, 30, 224, 0.72, -2.24);
+const seedHullRight = extractSDFMesh(hullSDF, projectToHull, 0.02, 45, 62, 224, 0.09, -2.24);
 
 // ============================================================================
 class PartMesh {
@@ -945,8 +949,8 @@ function emitPanelGapSeal() {
     for (let i = 0; i <= N; i++) {
       const x = (i / N) * xMax;
       const z0 = solveDeckSeamZ(x, isFront);
-      const p0 = projectToLow(x, yRef, z0 + dir * 0.002, lift, 6);
-      const p1 = projectToLow(x, yRef, z0 + dir * (0.002 + wSeam), lift, 6);
+      const p0 = projectToHull(x, yRef, z0 + dir * 0.002, lift, 6);
+      const p1 = projectToHull(x, yRef, z0 + dir * (0.002 + wSeam), lift, 6);
       ptsA.push(p0);
       ptsB.push(p1);
     }
@@ -965,36 +969,31 @@ function emitPanelGapSeal() {
   emitCleanDeckLine(0.68, false);
 }
 
-const lowSep = clipTriList(seedLowRight, hullUpSDF, 0, projectToLow);
-const upSep = clipTriList(seedUpRight, hullLowSDF, 0, projectToUp);
 emitPanelGapSeal();
 
-let lowBodyTris = lowSep.outside;
-lowBodyTris = clipTriList(lowBodyTris, phiBottomUndertrayOpening, 0, projectToLow).outside;
-const archClip = clipTriList(lowBodyTris, phiWheelArch, 0, projectToLow);
-lowBodyTris = archClip.outside;
+let bodyTris = seedHullRight;
+bodyTris = clipTriList(bodyTris, phiBottomUndertrayOpening, 0, projectToHull).outside;
+const archClip = clipTriList(bodyTris, phiWheelArch, 0, projectToHull);
+bodyTris = archClip.outside;
 
-let upBodyTris = upSep.outside;
-const wsOuterClip = clipTriList(upBodyTris, phiWindshield, 0, projectToUp);
-upBodyTris = wsOuterClip.outside;
-const wsGlassClip = clipTriList(wsOuterClip.inside, (x, y, z) => phiWindshield(x, y, z) + 0.018, 0, projectToUp);
+const wsOuterClip = clipTriList(bodyTris, phiWindshield, 0, projectToHull);
+bodyTris = wsOuterClip.outside;
+const wsGlassClip = clipTriList(wsOuterClip.inside, (x, y, z) => phiWindshield(x, y, z) + 0.018, 0, projectToHull);
 
-const rwOuterClip = clipTriList(upBodyTris, phiRearWindow, 0, projectToUp);
-upBodyTris = rwOuterClip.outside;
-const rwGlassClip = clipTriList(rwOuterClip.inside, (x, y, z) => phiRearWindow(x, y, z) + 0.018, 0, projectToUp);
+const rwOuterClip = clipTriList(bodyTris, phiRearWindow, 0, projectToHull);
+bodyTris = rwOuterClip.outside;
+const rwGlassClip = clipTriList(rwOuterClip.inside, (x, y, z) => phiRearWindow(x, y, z) + 0.018, 0, projectToHull);
 
-const swOuterClip = clipTriList(upBodyTris, phiSideWindows, 0, projectToUp);
-upBodyTris = swOuterClip.outside;
-const swGlassClip = clipTriList(swOuterClip.inside, phiSideWindowPanes, 0, projectToUp);
+const swOuterClip = clipTriList(bodyTris, phiSideWindows, 0, projectToHull);
+bodyTris = swOuterClip.outside;
+const swGlassClip = clipTriList(swOuterClip.inside, phiSideWindowPanes, 0, projectToHull);
 
-lowBodyTris = clipTriList(lowBodyTris, (x, y, z) => phiFrontBumperMouth(x, y, z) + 0.0012, 0, projectToLow).outside;
-lowBodyTris = clipTriList(lowBodyTris, (x, y, z) => phiFrontOuterDucts(x, y, z) + 0.0012, 0, projectToLow).outside;
-lowBodyTris = clipTriList(lowBodyTris, (x, y, z) => phiFrontFtpLamps(x, y, z) + 0.0010, 0, projectToLow).outside;
-lowBodyTris = clipTriList(lowBodyTris, (x, y, z) => phiFrontBumperLamps(x, y, z) + 0.0010, 0, projectToLow).outside;
-lowBodyTris = clipTriList(lowBodyTris, (x, y, z) => phiRearTaillampBand(x, y, z) + 0.0012, 0, projectToLow).outside;
-lowBodyTris = clipTriList(lowBodyTris, (x, y, z) => phiRearPlateAlcove(x, y, z) + 0.0012, 0, projectToLow).outside;
-
-const bodyTris = [...lowBodyTris, ...upBodyTris];
+bodyTris = clipTriList(bodyTris, (x, y, z) => phiFrontBumperMouth(x, y, z) + 0.0012, 0, projectToHull).outside;
+bodyTris = clipTriList(bodyTris, (x, y, z) => phiFrontOuterDucts(x, y, z) + 0.0012, 0, projectToHull).outside;
+bodyTris = clipTriList(bodyTris, (x, y, z) => phiFrontFtpLamps(x, y, z) + 0.0010, 0, projectToHull).outside;
+bodyTris = clipTriList(bodyTris, (x, y, z) => phiFrontBumperLamps(x, y, z) + 0.0010, 0, projectToHull).outside;
+bodyTris = clipTriList(bodyTris, (x, y, z) => phiRearTaillampBand(x, y, z) + 0.0012, 0, projectToHull).outside;
+bodyTris = clipTriList(bodyTris, (x, y, z) => phiRearPlateAlcove(x, y, z) + 0.0012, 0, projectToHull).outside;
 addSymmetricTris(parts.body, bodyTris);
 {
   const flangeRight = new PartMesh('flangeR');
