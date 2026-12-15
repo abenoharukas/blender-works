@@ -10,6 +10,7 @@ out/
 
 # Generated web GLB assets (rebuilt on demand from Blender scenes when serving)
 model_viewer/assets/*.glb
+!model_viewer/assets/*.optimized.glb
 
 # Forge Blender: chat + building script for hancock.blend
 *.forge.json
