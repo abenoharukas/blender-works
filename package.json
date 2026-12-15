@@ -10,10 +10,10 @@
     "// test": "No test suite in this repo; kept only because npm expects the key.",
     "test": "echo \"Error: no test specified\" && exit 1",
 
-    "// web:dev": "Start here: Vite dev server with hot reload -> http://localhost:8123/streets/web/",
-    "web:dev": "vite --config works/shared/vite.config.mjs",
-    "// web:build": "Bundle model_viewer + streets/web for Cloudflare -> model_viewer/out/cloudflare/",
-    "web:build": "vite build --config works/shared/vite.config.mjs",
+    "// web:dev": "Start here: Vite dev server with hot reload -> http://localhost:8123/model_viewer/",
+    "web:dev": "vite --config shared/vite.config.mjs",
+    "// web:build": "Bundle model_viewer for Cloudflare -> model_viewer/out/cloudflare/",
+    "web:build": "vite build --config shared/vite.config.mjs",
     "// web:deploy": "web:build, then deploy to Cloudflare Workers with wrangler.",
     "web:deploy": "npm run web:build && wrangler deploy --config model_viewer/wrangler.jsonc",
 
