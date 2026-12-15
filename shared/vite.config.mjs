@@ -5,40 +5,40 @@ import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const REPO_ROOT = path.resolve(__dirname, '../..');
+const REPO_ROOT = path.resolve(__dirname, '..');
 const WEB_ASSETS_DIR = path.join(REPO_ROOT, 'model_viewer/assets');
 const OUT_CLOUDFLARE = path.join(REPO_ROOT, 'model_viewer/out/cloudflare');
 
 const ASSET_SOURCES = {
   the_stack: [
-    'works/shared/materials.py',
-    'works/the_stack/build_the_stack.py',
-    'works/the_stack/export_the_stack.py',
-    'works/the_stack/out/the_stack.blend',
+    'shared/materials.py',
+    'the_stack/build_the_stack.py',
+    'the_stack/export_the_stack.py',
+    'the_stack/out/the_stack.blend',
   ],
   abeno_harukas: [
-    'works/shared/materials.py',
-    'works/abeno_harukas/build_abeno_harukas.py',
-    'works/the_stack/export_the_stack.py',
-    'works/abeno_harukas/out/abeno_harukas.blend',
+    'shared/materials.py',
+    'abeno_harukas/build_abeno_harukas.py',
+    'the_stack/export_the_stack.py',
+    'abeno_harukas/out/abeno_harukas.blend',
   ],
   centre_pompidou: [
-    'works/shared/materials.py',
-    'works/centre_pompidou/build_pompidou.py',
-    'works/the_stack/export_the_stack.py',
-    'works/centre_pompidou/out/centre_pompidou.blend',
+    'shared/materials.py',
+    'centre_pompidou/build_pompidou.py',
+    'the_stack/export_the_stack.py',
+    'centre_pompidou/out/centre_pompidou.blend',
   ],
   highrise_house: [
-    'works/shared/materials.py',
-    'works/highrise_house/build_house.py',
-    'works/the_stack/export_the_stack.py',
-    'works/highrise_house/out/highrise_house.blend',
+    'shared/materials.py',
+    'highrise_house/build_house.py',
+    'the_stack/export_the_stack.py',
+    'highrise_house/out/highrise_house.blend',
   ],
   office_tower: [
-    'works/shared/materials.py',
-    'works/office_tower/build_office.py',
-    'works/the_stack/export_the_stack.py',
-    'works/office_tower/out/office_tower.blend',
+    'shared/materials.py',
+    'office_tower/build_office.py',
+    'the_stack/export_the_stack.py',
+    'office_tower/out/office_tower.blend',
   ],
 };
 
@@ -158,7 +158,6 @@ const LIVERELOAD_SNIPPET = `<script type="module" data-bw-livereload>
 
 const WEB_WATCH_DIRS = [
   path.join(REPO_ROOT, 'model_viewer'),
-  path.join(REPO_ROOT, 'streets', 'web'),
   path.join(REPO_ROOT, 'plateau', 'web'),
 ];
 const WATCH_EXTS = new Set(['.html', '.css', '.js', '.mjs', '.ts', '.json', '.svg', '.glb']);
@@ -254,7 +253,6 @@ function liveReloadPlugin() {
         const addr = server.httpServer.address();
         const port = typeof addr === 'object' && addr ? addr.port : 8123;
         console.log(`\n  model_viewer: http://localhost:${port}/model_viewer/`);
-        console.log(`  streets/web:  http://localhost:${port}/streets/web/`);
         console.log(`  plateau/web:  http://localhost:${port}/plateau/web/\n`);
       });
     },
@@ -282,7 +280,7 @@ function ensureWebAssetFresh(modelKey) {
 
   const venvPy = path.join(REPO_ROOT, '.venv/bin/python');
   const pythonBin = fs.existsSync(venvPy) ? venvPy : 'python3';
-  const script = path.join(REPO_ROOT, 'works/shared/rebuild_web_assets.py');
+  const script = path.join(REPO_ROOT, 'shared/rebuild_web_assets.py');
   console.log(`\n[vite:glb] Rebuilding stale/missing ${modelKey}.optimized.glb ...`);
   rebuildLocks.add(modelKey);
   try {
@@ -332,7 +330,7 @@ function blenderWorksWebPlugin() {
           return next();
         }
 
-        if (pathname === '/model_viewer' || pathname === '/streets/web' || pathname === '/plateau/web') {
+        if (pathname === '/model_viewer' || pathname === '/plateau/web') {
           res.statusCode = 302;
           res.setHeader('Location', `${pathname}/${qs}`);
           res.end();
@@ -376,7 +374,7 @@ function blenderWorksWebPlugin() {
         }
 
         const glbMatch = pathname.match(
-          /^\/(?:model_viewer|streets\/web|plateau\/web)\/assets\/([a-z0-9_]+)\.optimized\.glb$/,
+          /^\/(?:model_viewer|plateau\/web)\/assets\/([a-z0-9_]+)\.optimized\.glb$/,
         );
         if (glbMatch) {
           ensureWebAssetFresh(glbMatch[1]);
@@ -397,24 +395,9 @@ function blenderWorksWebPlugin() {
         fs.mkdirSync(path.join(OUT_CLOUDFLARE, 'model_viewer'), { recursive: true });
         fs.copyFileSync(viewerFavicon, path.join(OUT_CLOUDFLARE, 'model_viewer/favicon.svg'));
       }
-      const streetFavicon = path.join(REPO_ROOT, 'streets/web/favicon.svg');
-      if (fs.existsSync(streetFavicon)) {
-        fs.mkdirSync(path.join(OUT_CLOUDFLARE, 'streets/web'), { recursive: true });
-        fs.copyFileSync(streetFavicon, path.join(OUT_CLOUDFLARE, 'streets/web/favicon.svg'));
-      }
       copyDirFiles(
         WEB_ASSETS_DIR,
         path.join(OUT_CLOUDFLARE, 'model_viewer/assets'),
-        (name) => name.endsWith('.glb'),
-      );
-      copyDirFiles(
-        WEB_ASSETS_DIR,
-        path.join(OUT_CLOUDFLARE, 'streets/web/assets'),
-        (name) => name.endsWith('.glb'),
-      );
-      copyDirFiles(
-        path.join(REPO_ROOT, 'streets/web/vehicles'),
-        path.join(OUT_CLOUDFLARE, 'streets/web/vehicles'),
         (name) => name.endsWith('.glb'),
       );
     },
@@ -442,7 +425,6 @@ export default defineConfig({
     rollupOptions: {
       input: {
         model_viewer: path.join(REPO_ROOT, 'model_viewer/index.html'),
-        streets_web: path.join(REPO_ROOT, 'streets/web/index.html'),
       },
     },
   },
