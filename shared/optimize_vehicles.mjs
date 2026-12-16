@@ -30,7 +30,7 @@ const require = createRequire(path.join(REPO, 'package.json'));
 const importPkg = (name) => import(pathToFileURL(require.resolve(name)).href);
 
 const { Logger, NodeIO } = await importPkg('@gltf-transform/core');
-const { EXTMeshoptCompression, KHRMeshQuantization } = await importPkg('@gltf-transform/extensions');
+const { EXTMeshoptCompression, KHRMeshQuantization, KHRMaterialsClearcoat } = await importPkg('@gltf-transform/extensions');
 const {
   dequantize,
   weld,
@@ -46,7 +46,7 @@ const { MeshoptDecoder, MeshoptEncoder, MeshoptSimplifier } = await importPkg('m
 await Promise.all([MeshoptDecoder.ready, MeshoptEncoder.ready, MeshoptSimplifier.ready]);
 
 const io = new NodeIO()
-  .registerExtensions([EXTMeshoptCompression, KHRMeshQuantization])
+  .registerExtensions([EXTMeshoptCompression, KHRMeshQuantization, KHRMaterialsClearcoat])
   .registerDependencies({
     'meshopt.decoder': MeshoptDecoder,
     'meshopt.encoder': MeshoptEncoder,
@@ -78,13 +78,14 @@ export const VEHICLES = [
 //    every curved wheel arch, rounded window corner, steering wheel, and lamp bezel
 //    retains 30-55+ smooth circular segments.
 const PART_RULES = {
-  body:          { ratio: 0.055, maxErrorM: 0.00045, normalWeightM: 0.00025, borderTolM: 0.00035, keepComponentUnder: 96,  minComponentTris: 32 },
-  lowerCladding: { ratio: 0.055, maxErrorM: 0.00045, normalWeightM: 0.00025, borderTolM: 0.00035, keepComponentUnder: 96,  minComponentTris: 32 },
-  glass:         { ratio: 0.036, maxErrorM: 0.00075, normalWeightM: 0.00020, borderTolM: 0.00035, keepComponentUnder: 64,  minComponentTris: 24 },
-  trimBlack:     { ratio: 0.080, maxErrorM: 0.00085, normalWeightM: 0.00025, borderTolM: 0.00040, keepComponentUnder: 140, minComponentTris: 28 },
-  silver:        { ratio: 0.120, maxErrorM: 0.00075, normalWeightM: 0.00030, borderTolM: 0.00035, keepComponentUnder: 140, minComponentTris: 28 },
-  clearLens:     { ratio: 0.250, maxErrorM: 0.00060, normalWeightM: 0.00030, borderTolM: 0.00030, keepComponentUnder: 100, minComponentTris: 28 },
-  undercarriage: { ratio: 0.380, maxErrorM: 0.00200, normalWeightM: 0.00020, borderTolM: 0.00150, keepComponentUnder: 64,  minComponentTris: 28 },
+  body:          { ratio: 0.090, maxErrorM: 0.00055, normalWeightM: 0.75000, borderTolM: 0.00038, keepComponentUnder: 72,  minComponentTris: 24, keepIfUnderTris: 16000 },
+  lowerCladding: { ratio: 0.090, maxErrorM: 0.00045, normalWeightM: 0.90000, borderTolM: 0.00035, keepComponentUnder: 96,  minComponentTris: 32, keepIfUnderTris: 8000 },
+  glass:         { ratio: 0.060, maxErrorM: 0.00075, normalWeightM: 0.01200, borderTolM: 0.00035, keepComponentUnder: 64,  minComponentTris: 24, keepIfUnderTris: 2500 },
+  trimBlack:     { ratio: 0.085, maxErrorM: 0.00095, normalWeightM: 0.00600, borderTolM: 0.00045, keepComponentUnder: 96,  minComponentTris: 20, keepIfUnderTris: 4500 },
+  silver:        { ratio: 0.120, maxErrorM: 0.00085, normalWeightM: 0.00600, borderTolM: 0.00040, keepComponentUnder: 96,  minComponentTris: 20, keepIfUnderTris: 2500 },
+  clearLens:     { ratio: 0.250, maxErrorM: 0.00060, normalWeightM: 0.00600, borderTolM: 0.00030, keepComponentUnder: 100, minComponentTris: 28, keepIfUnderTris: 600 },
+  smokedLens:    { keep: true },
+  undercarriage: { ratio: 0.320, maxErrorM: 0.00180, normalWeightM: 0.00400, borderTolM: 0.00140, keepComponentUnder: 96,  minComponentTris: 20, keepIfUnderTris: 1800 },
   wheelTire:     { keep: true },
   wheelRim:      { keep: true },
   wheelWhite:    { keep: true },
@@ -92,10 +93,13 @@ const PART_RULES = {
   taillamp:      { keep: true },
   amber:         { keep: true },
   gold:          { keep: true },
+  mirrorGlass:   { keep: true },
+  caliperRed:    { keep: true },
   plateBacking:  { keep: true },
   plateFace:     { keep: true },
+  badgeDecal:    { keep: true },
 };
-const DEFAULT_RULE = { ratio: 0.30, maxErrorM: 0.00080, normalWeightM: 0.00025, borderTolM: 0.00035, keepComponentUnder: 100, minComponentTris: 28 };
+const DEFAULT_RULE = { ratio: 0.30, maxErrorM: 0.00080, normalWeightM: 0.00800, borderTolM: 0.00035, keepComponentUnder: 100, minComponentTris: 28 };
 
 function pointSegmentDistSq3D(p, a, b) {
   const abx = b[0] - a[0], aby = b[1] - a[1], abz = b[2] - a[2];
@@ -269,7 +273,7 @@ function buildCurvedBorderLock(localPos, localIdx, borderTolM) {
   return lock;
 }
 
-function simplifyByConnectedComponents(posArr, normArr, idxArr, rule) {
+function simplifyByConnectedComponents(posArr, normArr, uvArr, colArr, colSize, idxArr, rule) {
   const vCnt = posArr.length / 3;
   const tCnt = idxArr.length / 3;
 
@@ -353,16 +357,27 @@ function simplifyByConnectedComponents(posArr, normArr, idxArr, rule) {
 
     const lvCnt = localToGlobal.length;
     const localPos = new Float32Array(lvCnt * 3);
-    const localNorm = normArr ? new Float32Array(lvCnt * 3) : null;
+    const attrStride = (normArr ? 3 : 0) + (uvArr ? 2 : 0) + (colArr ? 1 : 0);
+    const localAttr = attrStride > 0 ? new Float32Array(lvCnt * attrStride) : null;
     for (let lv = 0; lv < lvCnt; lv++) {
       const gv = localToGlobal[lv];
       localPos[lv * 3] = posArr[gv * 3];
       localPos[lv * 3 + 1] = posArr[gv * 3 + 1];
       localPos[lv * 3 + 2] = posArr[gv * 3 + 2];
-      if (localNorm) {
-        localNorm[lv * 3] = normArr[gv * 3];
-        localNorm[lv * 3 + 1] = normArr[gv * 3 + 1];
-        localNorm[lv * 3 + 2] = normArr[gv * 3 + 2];
+      if (localAttr) {
+        let off = lv * attrStride;
+        if (normArr) {
+          localAttr[off++] = normArr[gv * 3];
+          localAttr[off++] = normArr[gv * 3 + 1];
+          localAttr[off++] = normArr[gv * 3 + 2];
+        }
+        if (uvArr) {
+          localAttr[off++] = uvArr[gv * 2];
+          localAttr[off++] = uvArr[gv * 2 + 1];
+        }
+        if (colArr) {
+          localAttr[off++] = colArr[gv * colSize];
+        }
       }
       globalToLocal[gv] = -1; // reset scratch map in O(lvCnt)
     }
@@ -373,15 +388,27 @@ function simplifyByConnectedComponents(posArr, normArr, idxArr, rule) {
     const targetTris = Math.max(rule.minComponentTris, Math.floor(tris.length * rule.ratio));
     const targetCount = targetTris * 3;
     let simpLocalIdx;
-    if (localNorm) {
-      const w = rule.normalWeightM / compScale;
+    if (localAttr) {
+      const weights = [];
+      if (normArr) {
+        const wN = rule.normalWeightM / compScale;
+        weights.push(wN, wN, wN);
+      }
+      if (uvArr) {
+        const wUV = 0.015 / compScale;
+        weights.push(wUV, wUV);
+      }
+      if (colArr) {
+        const wAO = 0.003 / compScale;
+        weights.push(wAO);
+      }
       [simpLocalIdx] = MeshoptSimplifier.simplifyWithAttributes(
         localIdx,
         localPos,
         3,
-        localNorm,
-        3,
-        [w, w, w],
+        localAttr,
+        attrStride,
+        weights,
         vertexLock,
         targetCount,
         localError,
@@ -459,9 +486,11 @@ for (const { src, out } of selected) {
 
   for (const mesh of doc.getRoot().listMeshes()) {
     const partName = mesh.getName();
-    const rule = PART_RULES[partName] ?? DEFAULT_RULE;
 
     for (const prim of mesh.listPrimitives()) {
+      const mat = prim.getMaterial();
+      const matName = mat ? mat.getName() : '';
+      const rule = PART_RULES[partName] ?? PART_RULES[matName] ?? DEFAULT_RULE;
       stripUnusedZeroTexcoord(prim, partName);
 
       const srcRenderVerts = getPrimitiveVertexCount(prim, VertexCountMethod.RENDER);
@@ -470,10 +499,13 @@ for (const { src, out } of selected) {
       trisBefore += srcTris;
       vertsBefore += srcUploadVerts;
 
-      if (!rule.keep && srcTris > rule.keepComponentUnder) {
+      const skipStructuredLowPoly = Boolean(rule.keepIfUnderTris && srcTris <= rule.keepIfUnderTris);
+      if (!rule.keep && !skipStructuredLowPoly && srcTris > rule.keepComponentUnder) {
         compactPrimitive(prim);
         const posAcc = prim.getAttribute('POSITION');
         const normAcc = prim.getAttribute('NORMAL');
+        const uvAcc = materialUsesTextures(mat) ? prim.getAttribute('TEXCOORD_0') : null;
+        const colAcc = prim.getAttribute('COLOR_0');
         const idxAcc = prim.getIndices();
 
         const posArr = posAcc.getArray() instanceof Float32Array
@@ -484,11 +516,22 @@ for (const { src, out } of selected) {
             ? normAcc.getArray()
             : new Float32Array(normAcc.getArray()))
           : null;
+        const uvArr = uvAcc
+          ? (uvAcc.getArray() instanceof Float32Array
+            ? uvAcc.getArray()
+            : new Float32Array(uvAcc.getArray()))
+          : null;
+        const colArr = colAcc
+          ? (colAcc.getArray() instanceof Float32Array
+            ? colAcc.getArray()
+            : new Float32Array(colAcc.getArray()))
+          : null;
+        const colSize = colAcc ? colAcc.getElementSize() : 0;
         const idxArr = idxAcc.getArray() instanceof Uint32Array
           ? idxAcc.getArray()
           : new Uint32Array(idxAcc.getArray());
 
-        const dstIdx = simplifyByConnectedComponents(posArr, normArr, idxArr, rule);
+        const dstIdx = simplifyByConnectedComponents(posArr, normArr, uvArr, colArr, colSize, idxArr, rule);
         idxAcc.setArray(dstIdx);
         compactPrimitive(prim);
         if (getPrimitiveVertexCount(prim, VertexCountMethod.UPLOAD) <= 65534) {
