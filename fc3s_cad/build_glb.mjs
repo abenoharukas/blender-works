@@ -50,8 +50,8 @@ const ARCH_R = 0.338;
 const POP_X0 = 0.362, POP_X1 = 0.674;
 const POP_Z0 = 1.665;
 const zHeaderAt = (x) => 1.988 - 0.044 * Math.pow(clamp(Math.abs(x) / 0.75, 0, 1), 2.1);
-const zHoodRearAt = (x) => 0.750 - 0.076 * Math.pow(clamp(Math.abs(x) / 0.674, 0, 1), 2.0);
-const zWsBaseAt = (x) => 0.712 - 0.080 * Math.pow(clamp(Math.abs(x) / 0.678, 0, 1), 2.0);
+const zHoodRearAt = (x) => 0.855 - 0.080 * Math.pow(clamp(Math.abs(x) / 0.674, 0, 1), 2.0);
+const zWsBaseAt = (x) => 0.816 - 0.082 * Math.pow(clamp(Math.abs(x) / 0.678, 0, 1), 2.0);
 const yWsBaseEdgeAt = (x) => 0.8125 + 0.0110 * (1.0 - Math.pow(clamp(Math.abs(x) / 0.678, 0, 1), 2.0));
 
 // Shared wrap-around convex A-pillar / cantrail cross-section (zero propeller twist, exact match at fender-to-pillar foot!)
@@ -67,12 +67,12 @@ function evalArchCrossSection(Pin, Pout, u, wrapWeight = 1.0) {
 
 // Master longitudinal beltline height yBelt(z) calibrated 1:1 to 1989 FC3S Side Blueprint:
 function yBeltAt(z) {
-  if (z >= 0.665) {
-    const t = clamp((z - 0.665) / (1.988 - 0.665), 0, 1);
-    return 0.810 - 0.086 * t - 0.162 * Math.pow(t, 1.95);
+  if (z >= 0.765) {
+    const t = clamp((z - 0.765) / (1.988 - 0.765), 0, 1);
+    return 0.810 - 0.082 * t - 0.166 * Math.pow(t, 1.95);
   }
   if (z >= -1.300) {
-    const t = (0.665 - z) / (0.665 - (-1.300));
+    const t = (0.765 - z) / (0.765 - (-1.300));
     return 0.810 + 0.056 * Math.pow(t, 0.90);
   }
   const t = clamp((-1.300 - z) / (-1.300 - (-2.080)), 0, 1);
@@ -86,11 +86,11 @@ function xBaseAt(z) {
   return 0.826 - noseTaper - tailTaper;
 }
 
-// Smooth G^1 outer front-fender crown drop ahead of A-pillar foot (z > 0.595) so the fender top crown
+// Smooth G^1 outer front-fender crown drop ahead of A-pillar foot (z > 0.695) so the fender top crown
 // slopes continuously from the hood shutline directly into the inward-canted upper fender shoulder!
 function crownDropAt(z) {
-  if (z <= 0.595) return 0.0;
-  const rampIn = smoothstep(0.595, 0.880, z);
+  if (z <= 0.695) return 0.0;
+  const rampIn = smoothstep(0.695, 0.960, z);
   const noseTaper = 1.0 - 0.36 * smoothstep(1.480, 1.960, z);
   return 0.023 * rampIn * noseTaper;
 }
@@ -107,7 +107,7 @@ function yWaistAt(z) {
 }
 
 function shoulderInwardAt(z) {
-  const frontFade = Math.pow(clamp((z - 0.75) / (1.98 - 0.75), 0, 1), 1.45);
+  const frontFade = Math.pow(clamp((z - 0.82) / (1.98 - 0.82), 0, 1), 1.45);
   return lerp(0.068, 0.042, frontFade);
 }
 
@@ -631,7 +631,7 @@ function evalHoodY(x, z, withTurboScoop = true) {
   if (!withTurboScoop) return yBase;
 
   const uX = (x - (-0.236)) / (0.116 - (-0.236));
-  const uZ = (z - 0.890) / (1.515 - 0.890);
+  const uZ = (z - 0.975) / (1.515 - 0.975);
   if (uX <= 0 || uX >= 1 || uZ <= 0 || uZ >= 1.03) return yBase;
   const flankX = smoothstep(0.0, 0.14, uX) * (1.0 - smoothstep(0.86, 1.0, uX));
   const rampZ = smoothstep(0.0, 0.30, uZ) * (0.76 + 0.24 * smoothstep(0.30, 0.96, uZ)) * (1.0 - smoothstep(0.985, 1.028, uZ));
@@ -665,7 +665,7 @@ const wheelGroups = {
     -0.060, 0.0, 0.064, 0.092, 0.120, 0.24, 0.362, 0.52, 0.674,
   ];
   const hoodVKnots = [
-    0.0, 0.08, 0.16, 0.24, 0.34, 0.46, 0.58, 0.65, 0.68, 0.71,
+    0.0, 0.08, 0.16, 0.25, 0.36, 0.48, 0.57, 0.61, 0.64, 0.68,
     0.76, 0.84, 0.92, 1.0,
   ];
   const zHoodAt = (x, v) => {
@@ -737,7 +737,7 @@ const wheelGroups = {
         const zBack = zWsBaseAt(x) - 0.018;
         const zFront = ax <= 0.674
           ? zHoodRearAt(x) + 0.010
-          : lerp(zHoodRearAt(0.674) + 0.010, 0.635, (ax - 0.674) / (0.684 - 0.674));
+          : lerp(zHoodRearAt(0.674) + 0.010, 0.738, (ax - 0.674) / (0.684 - 0.674));
         const z = lerp(zBack, zFront, v);
         const y = yWsBaseEdgeAt(x) - 0.008;
         return [x, y, z];
@@ -797,7 +797,7 @@ const wheelGroups = {
   {
     const { tris: baffleTris } = buildStructuredPatch(
       (u, v) => {
-        const z = lerp(0.63, 1.94, v);
+        const z = lerp(0.73, 1.94, v);
         const xMax = xSillAt(z) - 0.022;
         const x = lerp(-xMax, xMax, u);
         const y = Math.min(evalHoodY(x, z, false), yFenderSeamAt(z)) - 0.014;
@@ -861,10 +861,10 @@ const wheelGroups = {
 //    Box-Flared Fenders + Glass-Smooth Coupe Door + Turbo II Aero Rocker Skirts
 // ============================================================================
 const Z_SEAM_FRONT_ARCH = 1.585;
-const Z_DOOR_FRONT = 0.595;
-const Z_DOOR_REAR = -0.620;
+const Z_DOOR_FRONT = 0.695;
+const Z_DOOR_REAR = -0.665;
 const Z_SEAM_REAR_ARCH = -1.615;
-const PILLAR_I_FOOT = [0.6780, yWsBaseEdgeAt(0.6780), 0.6320];
+const PILLAR_I_FOOT = [0.6780, yWsBaseEdgeAt(0.6780), zWsBaseAt(0.6780)];
 const PILLAR_O_FOOT = [xSillAt(Z_DOOR_FRONT), yBeltAt(Z_DOOR_FRONT), Z_DOOR_FRONT];
 let Z_HDR_END = 1.946;
 for (let it = 0; it < 12; it++) Z_HDR_END = zHeaderAt(xSillAt(Z_HDR_END));
@@ -1056,7 +1056,7 @@ const FRONT_SC = 0.68;
   // 7C. Pure Glass-Smooth Class-A Coupe Door Skin (`ao = 1.0` matching fenders 100%, `tY = 0.72` tracking yWaist(z)!)
   {
     const zD0 = Z_DOOR_REAR + 0.0024, zD1 = Z_DOOR_FRONT - 0.0024;
-    const doorZKnots = [zD0, -0.41, -0.19, 0.03, 0.24, 0.45, zD1];
+    const doorZKnots = [zD0, -0.44, -0.21, 0.02, 0.25, 0.48, zD1];
     const doorTKnots = [0.0, 0.18, 0.36, 0.54, 0.68, 0.72, 0.76, 0.88, 1.0];
 
     const evalDoorY = (z, tY) => {
@@ -1087,7 +1087,7 @@ const FRONT_SC = 0.68;
     {
       const { tris: hBezel } = buildStructuredPatch(
         (u, v) => {
-          const z = lerp(-0.561, -0.449, u);
+          const z = lerp(-0.606, -0.494, u);
           const y = lerp(0.752, 0.786, v);
           const [nx, ny, nz] = evalSideNormal(z, y, 0.0);
           const x = evalSideX(z, y, false);
@@ -1098,7 +1098,7 @@ const FRONT_SC = 0.68;
       );
       const { tris: hPull } = buildStructuredPatch(
         (u, v) => {
-          const z = lerp(-0.548, -0.476, u);
+          const z = lerp(-0.593, -0.521, u);
           const y = lerp(0.761, 0.777, v);
           const [nx, ny, nz] = evalSideNormal(z, y, 0.0);
           const x = evalSideX(z, y, false);
@@ -1110,10 +1110,10 @@ const FRONT_SC = 0.68;
       addSymmetricTris(parts.trimBlack, hBezel);
       addSymmetricTris(parts.trimBlack, hPull);
 
-      const [nxK, nyK] = evalSideNormal(-0.461, 0.769, 0.0);
-      const xK0 = evalSideX(-0.461, 0.769, false);
+      const [nxK, nyK] = evalSideNormal(-0.506, 0.769, 0.0);
+      const xK0 = evalSideX(-0.506, 0.769, false);
       addSymmetricTris(parts.silver, buildSuperellipsoidTris({
-        cx: xK0 + nxK * 0.0028, cy: 0.769 + nyK * 0.0028, cz: -0.461,
+        cx: xK0 + nxK * 0.0028, cy: 0.769 + nyK * 0.0028, cz: -0.506,
         rx: 0.0020, ry: 0.0044, rz: 0.0044,
         ex: 0.7, ey: 0.7, ez: 0.7, latSegs: 4, lonSegs: 6,
       }));
@@ -1122,7 +1122,7 @@ const FRONT_SC = 0.68;
 
   // 7D. Continuous Turbo II / GT-X Body-Colored Aero Rocker Skirt (`z in [-0.902, +0.870]`, `y in [0.168, 0.225]`)
   {
-    const skirtZ = [-0.902, -0.78, Z_DOOR_REAR, -0.34, 0.0, 0.34, Z_DOOR_FRONT, 0.870];
+    const skirtZ = [-0.902, -0.78, Z_DOOR_REAR, -0.34, 0.0, 0.36, Z_DOOR_FRONT, 0.870];
     const skirtProf = [
       [-0.044, 0.168],
       [-0.010, 0.170],
@@ -1869,18 +1869,18 @@ function evalRearPlan(s, y) {
 //     & Full-Width 3-Zone Ruled Prismatic Rear Hatch Canopy (Zero Bulge!)
 // ============================================================================
 {
-  const Z_ROOF_REAR = -0.585;
-  const Z_BPILLAR_TOP_FRONT = -0.435;
-  const Z_BPILLAR_BASE = -0.945;
+  const Z_ROOF_REAR = -0.640;
+  const Z_BPILLAR_TOP_FRONT = -0.490;
+  const Z_BPILLAR_BASE = -0.965;
   const Z_GLASS_TAIL_CENTER = -1.845;
   const Z_GLASS_TAIL_CORNER = -1.805;
   const RAIL_W = 0.040;
 
   function yRoofRailAt(z) {
-    return 1.224 - 0.018 * Math.pow(clamp((-0.300 - z) / 0.285, 0, 1), 1.80);
+    return 1.224 - 0.018 * Math.pow(clamp((-0.355 - z) / 0.285, 0, 1), 1.80);
   }
   function xRoofRailAt(z) {
-    return 0.562 - 0.018 * Math.pow(clamp((-0.300 - z) / 0.285, 0, 1), 1.50);
+    return 0.562 - 0.018 * Math.pow(clamp((-0.355 - z) / 0.285, 0, 1), 1.50);
   }
   function xRoofSeamAt(z) {
     return xRoofRailAt(z) - RAIL_W;
@@ -1903,12 +1903,12 @@ function evalRearPlan(s, y) {
   }
 
   // Continuous C^1 One-Piece A-Pillar + Quadratic-Bezier Header Corner + Roof Cantrail Spines:
-  //   s in [0.00, 0.52]: A-Pillar from fender/beltline foot up to header fillet entry
+  //   s in [0.00, 0.52]: A-Pillar from fender/beltline foot (+0.695 m) up to header fillet entry
   //   s in [0.52, 0.72]: C^1 Quadratic-Bezier corner fillet (s = 0.62 = exact windshield-to-roof triple point!)
-  //   s in [0.72, 1.00]: Roof side cantrail back to Z_ROOF_REAR (-0.585 m)
+  //   s in [0.72, 1.00]: Long 1:1 blueprint roof side cantrail (+0.042 m back to Z_ROOF_REAR = -0.640 m!)
   const O_FOOT = PILLAR_O_FOOT;
-  const O_CTRL = [xRoofRailAt(-0.118), yRoofRailAt(-0.118), -0.025];
-  const O_RAIL = [xRoofRailAt(-0.118), yRoofRailAt(-0.118), -0.118];
+  const O_CTRL = [xRoofRailAt(0.042), yRoofRailAt(0.042), +0.135];
+  const O_RAIL = [xRoofRailAt(0.042), yRoofRailAt(0.042), +0.042];
   const pillarCurveX = (t) => t - 0.06 * t * (1.0 - t) * (1.0 - t);
   // Smooth 40 mm stamped sheetmetal foot-fillet curve (`fY'(0)` eased at fender seam, linear along main A-pillar!)
   const pillarCurveY = (t) => (1.022 * t * t) / (t + 0.022);
@@ -1920,9 +1920,9 @@ function evalRearPlan(s, y) {
   const O_ENTRY = evalAPillarOuterRay(0.86);
 
   const I_FOOT = PILLAR_I_FOOT;
-  const I_SEAM_Y = evalRoofSurfaceY(xRoofSeamAt(-0.088), -0.088);
-  const I_CTRL = [xRoofSeamAt(-0.088), I_SEAM_Y, +0.004];
-  const I_RAIL = [xRoofSeamAt(-0.088), I_SEAM_Y, -0.088];
+  const I_SEAM_Y = evalRoofSurfaceY(xRoofSeamAt(0.072), 0.072);
+  const I_CTRL = [xRoofSeamAt(0.072), I_SEAM_Y, +0.164];
+  const I_RAIL = [xRoofSeamAt(0.072), I_SEAM_Y, +0.072];
   const evalAPillarInnerRay = (tP) => [
     lerp(I_FOOT[0], I_CTRL[0], pillarCurveX(tP)),
     lerp(I_FOOT[1], I_CTRL[1], pillarCurveY(tP)),
@@ -1942,19 +1942,19 @@ function evalRearPlan(s, y) {
   function evalArchOuter(s) {
     if (s <= 0.52) return evalAPillarOuterRay((s / 0.52) * 0.86);
     if (s <= 0.72) return qBez3(O_ENTRY, O_CTRL, O_RAIL, (s - 0.52) / 0.20);
-    const z = lerp(-0.118, Z_ROOF_REAR, (s - 0.72) / 0.28);
+    const z = lerp(0.042, Z_ROOF_REAR, (s - 0.72) / 0.28);
     return [xRoofRailAt(z), yRoofRailAt(z), z];
   }
   function evalArchInner(s) {
     if (s <= 0.52) return evalAPillarInnerRay((s / 0.52) * 0.86);
     if (s <= 0.72) return qBez3(I_ENTRY, I_CTRL, I_RAIL, (s - 0.52) / 0.20);
-    const z = lerp(-0.088, Z_ROOF_REAR, (s - 0.72) / 0.28);
+    const z = lerp(0.072, Z_ROOF_REAR, (s - 0.72) / 0.28);
     const x = xRoofSeamAt(z);
     return [x, evalRoofSurfaceY(x, z), z];
   }
 
   const S_HDR = 0.62;
-  const S_BTOP = 0.72 + 0.28 * ((-0.118 - Z_BPILLAR_TOP_FRONT) / (-0.118 - Z_ROOF_REAR));
+  const S_BTOP = 0.72 + 0.28 * ((0.042 - Z_BPILLAR_TOP_FRONT) / (0.042 - Z_ROOF_REAR));
   const archSKnots = [0.0, 0.025, 0.06, 0.14, 0.26, 0.39, 0.52, 0.57, S_HDR, 0.67, 0.72, 0.78, 0.84, S_BTOP, 0.955, 1.00];
   const roofSKnots = [1.00, 0.955, S_BTOP, 0.84, 0.78, 0.72, 0.67, S_HDR];
   const wsSKnots = [0.0, 0.025, 0.06, 0.14, 0.26, 0.39, 0.52, 0.57, S_HDR];
@@ -1965,8 +1965,8 @@ function evalRearPlan(s, y) {
     const z = zSeam + bowZ * (1.0 - u * u);
     const x = u * xSeam;
     const zCenter = zSeam + bowZ;
-    const frontDrop = -0.012 * Math.pow(clamp((zCenter - (-0.088)) / (0.048 - (-0.088)), 0, 1), 2.0);
-    const yCenter = evalRoofSurfaceY(0, Math.min(-0.088, zCenter)) + frontDrop;
+    const frontDrop = -0.012 * Math.pow(clamp((zCenter - 0.072) / (0.208 - 0.072), 0, 1), 2.0);
+    const yCenter = evalRoofSurfaceY(0, Math.min(0.072, zCenter)) + frontDrop;
     const y = ySeam + (yCenter - ySeam) * (1.0 - Math.pow(u, 2.05));
     return [x, y, z];
   }
@@ -2033,7 +2033,7 @@ function evalRearPlan(s, y) {
     addSymmetricTris(parts.trimBlack, inner);
   }
 
-  // 10A. Crowned Coupe Roof Panel (`z in [-0.585, +0.048]`, peak `1.270 m`, terminating cleanly at drip-seam `u = 1`!) + Sunroof
+  // 10A. Crowned Coupe Roof Panel (`z in [-0.640, +0.208]`, 848 mm full coupe span, peak `1.270 m`!) + OEM Sunroof Seam
   {
     const NU_R = 10;
     const { tris: roofTris, grid: roofGrid } = buildStructuredPatch(
@@ -2046,6 +2046,22 @@ function evalRearPlan(s, y) {
     addInnerLining(roofTris, 0, -0.008, 0, 0.24);
     emitRolledEdgeFlange(parts.body, Array.from({ length: NU_R + 1 }, (_, iu) => roofGrid[iu][0]), 0, -0.010, 0.002, { aoOuter: 0.76, aoInner: 0.24 });
     emitRolledEdgeFlange(parts.trimBlack, Array.from({ length: NU_R + 1 }, (_, iu) => roofGrid[iu][roofSKnots.length - 1]), 0, -0.008, -0.006, { aoOuter: 0.36, aoInner: 0.22, flip: true });
+
+    // OEM Series 5 Turbo II / GT-X Rounded-Rectangular Sunroof Perimeter Seal (`z in [-0.455, +0.025]`, `x in [-0.385, +0.385]`)
+    const srPts = [];
+    const srCx = 0.0, srCz = -0.215, srHx = 0.385, srHz = 0.240, srR = 0.042;
+    for (let i = 0; i <= 32; i++) {
+      const a = (i / 32) * Math.PI * 2;
+      const ca = Math.cos(a), sa = Math.sin(a);
+      const sx = srCx + Math.sign(ca) * (srHx - srR) + ca * srR;
+      const sz = srCz + Math.sign(sa) * (srHz - srR) + sa * srR;
+      const xSeamSr = xRoofSeamAt(sz);
+      const ySeamSr = evalRoofSurfaceY(xSeamSr, sz);
+      const yCenterSr = evalRoofSurfaceY(0, sz);
+      const yExactRoof = ySeamSr + (yCenterSr - ySeamSr) * (1.0 - Math.pow(clamp(Math.abs(sx) / xSeamSr, 0, 1), 2.05));
+      srPts.push([sx, yExactRoof + 0.0018, sz]);
+    }
+    addSingleTris(parts.trimBlack, buildSweptTubeTris(srPts, 0.0014, { radialSegs: 4, closed: true, aoMult: 0.36 }));
   }
 
   // 10B. One-Piece Swept Body-Colored Wrap-Around A-Pillar + C^1 Bezier Header Corner + Roof Side Cantrail Arch
@@ -2353,7 +2369,7 @@ function evalRearPlan(s, y) {
 
     // 100% Sealed Flush 3D Matte-Black Door-Corner Mirror Sail Panel (tucked cleanly behind A-pillar front edge!)
     const mP0 = [O_FOOT[0] - 0.0015, O_FOOT[1] - 0.001, O_FOOT[2] - 0.002];
-    const mP1 = [xSillAt(0.450) - 0.001, yBeltAt(0.450) + 0.001, 0.450];
+    const mP1 = [xSillAt(0.550) - 0.001, yBeltAt(0.550) + 0.001, 0.550];
     const mTop = evalArchOuter(0.18);
     const mP2 = [mTop[0] - 0.0015, mTop[1], mTop[2] - 0.002];
     const mIn0 = [mP0[0] - 0.010, mP0[1], mP0[2]];
@@ -2495,7 +2511,7 @@ function evalRearPlan(s, y) {
   {
     const { tris: cabFloorTris } = buildStructuredPatch(
       (u, v) => {
-        const z = lerp(-1.92, 0.68, v);
+        const z = lerp(-1.92, 0.78, v);
         const rearInset = 0.036 * smoothstep(-1.45, -1.92, z);
         const xMax = xSillAt(z) - 0.022 - rearInset;
         return [u * xMax, 0.358, z];
@@ -2505,15 +2521,15 @@ function evalRearPlan(s, y) {
     );
     addSymmetricTris(cab, cabFloorTris);
 
-    const cabWFront = xSillAt(0.68) - 0.022;
+    const cabWFront = xSillAt(0.78) - 0.022;
     const cabWRear = xSillAt(-1.92) - 0.058;
-    cab.addFlatQuad([-cabWFront, 0.355, 0.68], [cabWFront, 0.355, 0.68], [cabWFront, 0.822, 0.68], [-cabWFront, 0.822, 0.68], [0, 0], [1, 0], [1, 1], [0, 1], 0.24);
-    cab.addFlatQuad([cabWFront, 0.355, 0.68], [-cabWFront, 0.355, 0.68], [-cabWFront, 0.822, 0.68], [cabWFront, 0.822, 0.68], [0, 0], [1, 0], [1, 1], [0, 1], 0.24);
+    cab.addFlatQuad([-cabWFront, 0.355, 0.78], [cabWFront, 0.355, 0.78], [cabWFront, 0.822, 0.78], [-cabWFront, 0.822, 0.78], [0, 0], [1, 0], [1, 1], [0, 1], 0.24);
+    cab.addFlatQuad([cabWFront, 0.355, 0.78], [-cabWFront, 0.355, 0.78], [-cabWFront, 0.822, 0.78], [cabWFront, 0.822, 0.78], [0, 0], [1, 0], [1, 1], [0, 1], 0.24);
     cab.addFlatQuad([cabWRear, 0.355, -1.92], [-cabWRear, 0.355, -1.92], [-cabWRear, 0.856, -1.92], [cabWRear, 0.856, -1.92], [0, 0], [1, 0], [1, 1], [0, 1], 0.24);
 
     const { tris: innerSideTris } = buildStructuredPatch(
       (u, v) => {
-        const z = lerp(-1.92, 0.68, u);
+        const z = lerp(-1.92, 0.78, u);
         const yTop = yBeltAt(z) - 0.006;
         const y = lerp(0.352, yTop, v);
         const rearInset = 0.036 * smoothstep(-1.45, -1.92, z);
@@ -2533,7 +2549,7 @@ function evalRearPlan(s, y) {
 
     const { tris: cargoDeck } = buildStructuredPatch(
       (u, v) => {
-        const z = lerp(-1.92, -0.88, v);
+        const z = lerp(-1.92, -0.90, v);
         const rearInset = 0.040 * smoothstep(-1.45, -1.92, z);
         const xMax = xSillAt(z) - 0.044 - rearInset;
         return [u * xMax, 0.68, z];
@@ -2542,22 +2558,22 @@ function evalRearPlan(s, y) {
       { centerSymX: true, outwardHintFn: () => [0, 1, 0], aoFn: () => 0.36 },
     );
     addSymmetricTris(cab, cargoDeck);
-    const bkW = xSillAt(-0.88) - 0.046;
-    cab.addFlatQuad([-bkW, 0.36, -0.88], [bkW, 0.36, -0.88], [bkW, 0.68, -0.88], [-bkW, 0.68, -0.88], [0, 0], [1, 0], [1, 1], [0, 1], 0.30);
+    const bkW = xSillAt(-0.90) - 0.046;
+    cab.addFlatQuad([-bkW, 0.36, -0.90], [bkW, 0.36, -0.90], [bkW, 0.68, -0.90], [-bkW, 0.68, -0.90], [0, 0], [1, 0], [1, 1], [0, 1], 0.30);
     addSingleTris(parts.silver, buildSweptTubeTris([[-0.52, 0.80, -1.23], [0.52, 0.80, -1.23]], 0.012, { radialSegs: 6, aoMult: 0.76 }));
   }
 
-  addBox(cab, 0, 0.47, -0.22, 0.105, 0.11, 0.68, 0.34);
+  addBox(cab, 0, 0.47, -0.16, 0.105, 0.11, 0.74, 0.34);
 
-  addSingleTris(cab, buildSuperellipsoidTris({ cx: 0, cy: 0.71, cz: 0.42, rx: 0.61, ry: 0.092, rz: 0.19, ex: 0.35, ey: 0.45, ez: 0.45, latSegs: 5, lonSegs: 8, aoMult: 0.48 }));
-  addSingleTris(cab, buildSuperellipsoidTris({ cx: -0.33, cy: 0.818, cz: 0.33, rx: 0.145, ry: 0.054, rz: 0.095, ex: 0.42, ey: 0.52, ez: 0.45, latSegs: 5, lonSegs: 8, aoMult: 0.56 }));
-  addSingleTris(cab, buildSuperellipsoidTris({ cx: 0.0, cy: 0.806, cz: 0.37, rx: 0.088, ry: 0.025, rz: 0.072, ex: 0.4, ey: 0.5, ez: 0.4, latSegs: 4, lonSegs: 6, aoMult: 0.54 }));
+  addSingleTris(cab, buildSuperellipsoidTris({ cx: 0, cy: 0.71, cz: 0.53, rx: 0.61, ry: 0.092, rz: 0.20, ex: 0.35, ey: 0.45, ez: 0.45, latSegs: 5, lonSegs: 8, aoMult: 0.48 }));
+  addSingleTris(cab, buildSuperellipsoidTris({ cx: -0.33, cy: 0.818, cz: 0.44, rx: 0.145, ry: 0.054, rz: 0.095, ex: 0.42, ey: 0.52, ez: 0.45, latSegs: 5, lonSegs: 8, aoMult: 0.56 }));
+  addSingleTris(cab, buildSuperellipsoidTris({ cx: 0.0, cy: 0.806, cz: 0.48, rx: 0.088, ry: 0.025, rz: 0.072, ex: 0.4, ey: 0.5, ez: 0.4, latSegs: 4, lonSegs: 6, aoMult: 0.54 }));
 
-  addBox(cab, 0, 1.155, -0.02, 0.010, 0.025, 0.010, 0.55);
-  addBox(cab, 0, 1.132, -0.04, 0.078, 0.021, 0.012, 0.58);
-  parts.mirrorGlass.addFlatQuad([-0.072, 1.114, -0.053], [-0.072, 1.148, -0.053], [0.072, 1.148, -0.053], [0.072, 1.114, -0.053], [0, 0], [1, 0], [1, 1], [0, 1], 0.78);
+  addBox(cab, 0, 1.155, 0.11, 0.010, 0.025, 0.010, 0.55);
+  addBox(cab, 0, 1.132, 0.09, 0.078, 0.021, 0.012, 0.58);
+  parts.mirrorGlass.addFlatQuad([-0.072, 1.114, 0.077], [-0.072, 1.148, 0.077], [0.072, 1.148, 0.077], [0.072, 1.114, 0.077], [0, 0], [1, 0], [1, 1], [0, 1], 0.78);
 
-  const swX = -0.33, swY = 0.785, swZ = 0.13, swTilt = 0.34;
+  const swX = -0.33, swY = 0.785, swZ = 0.24, swTilt = 0.34;
   const swRimPts = Array.from({ length: 12 }, (_, i) => {
     const a = (i / 12) * Math.PI * 2, dy = Math.sin(a) * 0.152;
     return [swX + Math.cos(a) * 0.152, swY + dy * Math.cos(swTilt), swZ - dy * Math.sin(swTilt)];
@@ -2570,12 +2586,12 @@ function evalRearPlan(s, y) {
   }
 
   for (const sx of [-0.33, 0.33]) {
-    addSingleTris(cab, buildSuperellipsoidTris({ cx: sx, cy: 0.450, cz: -0.24, rx: 0.195, ry: 0.050, rz: 0.22, latSegs: 4, lonSegs: 8, aoMult: 0.46 }));
-    addSingleTris(cab, buildSuperellipsoidTris({ cx: sx, cy: 0.688, cz: -0.43, rx: 0.185, ry: 0.205, rz: 0.055, rotX: -0.24, latSegs: 5, lonSegs: 8, aoMult: 0.56 }));
+    addSingleTris(cab, buildSuperellipsoidTris({ cx: sx, cy: 0.450, cz: -0.18, rx: 0.195, ry: 0.050, rz: 0.22, latSegs: 4, lonSegs: 8, aoMult: 0.46 }));
+    addSingleTris(cab, buildSuperellipsoidTris({ cx: sx, cy: 0.688, cz: -0.37, rx: 0.185, ry: 0.205, rz: 0.055, rotX: -0.24, latSegs: 5, lonSegs: 8, aoMult: 0.56 }));
     for (const bs of [-1, 1]) {
-      addSingleTris(cab, buildSuperellipsoidTris({ cx: sx + bs * 0.170, cy: 0.675, cz: -0.395, rx: 0.042, ry: 0.160, rz: 0.058, rotX: -0.24, rotY: bs * 0.25, latSegs: 4, lonSegs: 6, aoMult: 0.54 }));
+      addSingleTris(cab, buildSuperellipsoidTris({ cx: sx + bs * 0.170, cy: 0.675, cz: -0.335, rx: 0.042, ry: 0.160, rz: 0.058, rotX: -0.24, rotY: bs * 0.25, latSegs: 4, lonSegs: 6, aoMult: 0.54 }));
     }
-    addSingleTris(cab, buildSuperellipsoidTris({ cx: sx, cy: 0.935, cz: -0.495, rx: 0.100, ry: 0.090, rz: 0.044, rotX: -0.18, latSegs: 4, lonSegs: 8, aoMult: 0.66 }));
+    addSingleTris(cab, buildSuperellipsoidTris({ cx: sx, cy: 0.935, cz: -0.435, rx: 0.100, ry: 0.090, rz: 0.044, rotX: -0.18, latSegs: 4, lonSegs: 8, aoMult: 0.66 }));
   }
 
   for (const [isFront, wz] of [[true, WHEEL_Z_F], [false, WHEEL_Z_R]]) {
@@ -2794,8 +2810,8 @@ function evalRearPlan(s, y) {
   }
 
   for (const sSign of [1, -1]) {
-    const zA = 0.642, zB = 0.802, yA = 0.433, yB = 0.453;
-    const xD = sSign * (evalSideX(0.722, 0.443, false) + 0.0059);
+    const zA = 0.716, zB = 0.846, yA = 0.433, yB = 0.453;
+    const xD = sSign * (evalSideX(0.781, 0.443, false) + 0.0059);
     if (sSign > 0) {
       parts.badgeDecal.addFlatQuad([xD, yA, zA], [xD, yA, zB], [xD, yB, zB], [xD, yB, zA], [0.48, 0.94], [0.02, 0.94], [0.02, 0.54], [0.48, 0.54], 1.0);
     } else {

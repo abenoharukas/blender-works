@@ -38,6 +38,29 @@ blender --background --factory-startup --python-exit-code 1 \
   --sky blue --pos 14.3,45.6,519.5 --dir 0.07,0.12,-0.99 --fov 52 --tag clear-blue-walk
 ```
 
+## Procedural JDM Vehicle CAD Pipeline (`*_cad/`, `model_viewer/`)
+
+Pure Node.js parametric CAD generators (`fc3s_cad/`, `century_cad/`, `r32_cad/`, `nbox_cad/`) outputting ~20k-triangle browser-ready multi-material glTF assets (`model_viewer/assets/vehicles/*.optimized.glb`) at 1:1 physical scale without external `.blend` meshes or image files.
+
+### Seven Class-A Structured CAD Principles
+
+1. **Panel-by-panel structured quad surfaces over SDF voxelization + QEM decimation:** 2 cm Surface Nets / Marching Cubes extraction softens sharp body creases and then suffers surface crumpling under QEM simplification. Each stamped panel (hood, fenders, doors, bumpers, roof, A/B/C pillars) is built directly from five explicit parametric primitives — `buildStructuredPatch` (analytic-normal quad grids), `buildSuperellipsoidTris`, `buildSweptTubeTris`, `addLatheXSingle`, and `addBox` — targeting `~20k–24k` clean triangles that pass through `shared/optimize_vehicles.mjs` (`keepIfUnderTris`) with their edge loops intact.
+2. **1:1 four-view orthographic master curves first:** Every panel samples a single shared set of blueprint-calibrated master curves before local detailing: side elevation lines (`yBeltAt(z)`, `yWaistAt(z)`), plan-view half-width and curved parting lines (`xBaseAt(z)`, `zHoodRearAt(x)`, `zHeaderAt(x)`), and the **front/rear cross-section `evalSideX(z, y)`** encoding rocker tuck, rub-strip relief, longitudinal waist/shoulder crease radius (`R ≈ 14–18 mm`), and upper-body inward tumblehome.
+3. **Feature-aligned grid knots and world-`X/Y` pocket extrusion:** Character creases, two-tone cladding splits, rub-strips, and bumper openings sit directly on explicit `uKnots` / `vKnots` grid lines. Intake ducts, radiator grilles, and lamp housings use world-`X/Y`-aligned grid cells (`skipCellFn`) and extrude vertex-welded 3D rolled lips and dark inner cavities directly from the boundary vertices — never cross-grid dent deformations or post-mesh triangle clipping.
+4. **Zero-tolerance $C^0$ vertex welding and $G^1$ shared analytic normals:** Adjacent coachwork panels (fender crown to upper bodyside shoulder, bumper flanks to wheel-arch fenders) evaluate to identical `0.0000 mm` seam coordinates and share explicit `evalSideNormal(z, y)` boundary normals. Greenhouse framing uses a twist-free one-piece $C^1$ Bézier A-pillar-to-cantrail arch stitched vertex-for-vertex to the roof drip seam.
+5. **True 3D stamped shutline flanges (`emitRolledEdgeFlange`) with uniform outer skin AO (`ao = 1.0`):** Outer paint surfaces never darken vertex AO along panel borders and never use floating black gap ribbons, preventing gray shading drift between doors and fenders. Shutlines read naturally through `2.4 mm` physical gaps, inward-rolled 3D dark flanges (`ao: 0.72 -> 0.22`), and dark inner backing baffles; body-side mouldings share a single 3D bevel cross-section generator across doors and fenders.
+6. **Manufacturing-true ruled/cylindrical glazing and watertight double-walled liners:** Automotive windows use cylindrical or multi-zone ruled surfaces (never doubly curved spherical domes). Roofs, pillars, cabin tubs, full-depth wheelhouse drums (`y >= 0.15 m`), and outward-facing matte-black wheel brake dust shields seal all interior sightlines against backface-culled see-through gaps.
+7. **Build-time Clearcoat PBR, world-space `COLOR_0` AO, `@napi-rs/canvas` textures, and articulated nodes:** Generators embed `KHR_materials_clearcoat`, analytic world-space `COLOR_0` ambient occlusion, procedural PNG textures (JDM license plates, emblems, black ceramic glass frit + defroster wires, and tire tread normal/roughness maps), and articulated `Chassis`, `Wheel_FL/FR/RL/RR`, and `Headlight_L/R` scene nodes.
+
+```bash
+# Build clean CAD GLBs and run meshopt quantization/compression
+node fc3s_cad/build_glb.mjs && node shared/optimize_vehicles.mjs fc3s
+node century_cad/build_glb.mjs && node shared/optimize_vehicles.mjs century
+
+# Launch interactive WebGPU viewer (model_viewer/#century or #fc3s)
+npm run web:dev
+```
+
 ## Highrise House
 
 A procedural Blender model of a high-rise residential complex composed of two independently configured apartment towers, a continuous curved glass podium, open pilotis levels, sky gardens, and landscaped roofs. The project explores facade rhythm, public space, structure, and lighting at the scale of a dense vertical development.
@@ -362,8 +385,12 @@ works/
   the_stack2/       # The Stack, second generation
   the_stack3/       # The Stack, third generation (stacked bands)
   ship/             # Purple liner imported from longtest 25.skp
-  shared/           # materials.py, open_in_blender.py, check_stack_zfight.py, rebuild_web_assets.py
-model_viewer/       # Three.js standalone model viewer and web GLB assets
+  shared/           # materials.py, open_in_blender.py, check_stack_zfight.py, rebuild_web_assets.py, optimize_vehicles.mjs
+fc3s_cad/           # 1:1 1989 Mazda Savanna RX-7 FC3S Series 5 structured parametric CAD generator
+century_cad/        # 1:1 1997-2017 Toyota Century V12 (E-GZG50) structured parametric CAD generator
+r32_cad/            # Nissan Skyline GT-R (E-BNR32) vehicle generator & converter
+nbox_cad/           # Honda N-BOX (JF5) kei-car CAD generator
+model_viewer/       # Three.js WebGPU standalone architecture & JDM vehicle showcase
 streets/
   web/                # Three.js procedural Japanese streetscape, 24H atmosphere & GLSL Interior Mapping
   native/             # ThreeRT WGSL path-traced streetscape & Blender Cycles offline renderer
