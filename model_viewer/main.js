@@ -702,10 +702,10 @@ const models = {
     label: 'Nissan GT-R (R32)', meta: '07 / JDM coupe · 4.55 m',
     asset: './assets/vehicles/nissan_r32_gtr.optimized.glb',
     hiAsset: './assets/vehicles/nissan_r32_gtr_clean.glb',
-    eyebrow: 'Procedural CAD vehicle / 1:1 scale',
+    eyebrow: '326 Crystal White · CC BY 4.0 (Dan_man5000)',
     title: 'Skyline GT-R<br /><i>BNR32 Godzilla.</i>',
-    intro: 'Box-flared BNR32 coupe with twin-round projector lamps, intercooler ducting and signature afterburner quad taillamps.',
-    metrics: ['1.34', '—', '4.55 × 1.76'],
+    intro: '1:1 BNR32 coupe with RHD interior, gunmetal forged 5-spokes, quad round taillamps and JDM Shinagawa 33 plates. Model by Dan_man5000 (CC BY 4.0).',
+    metrics: ['1.29', '—', '4.55 × 1.91'],
   },
   fc3s: {
     label: 'Mazda RX-7 (FC3S)', meta: '08 / rotary coupe · 4.32 m',
