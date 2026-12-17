@@ -61,8 +61,24 @@ const Y_ROCKER_CHROME_TOP = 0.304;
 // Curved plan-view parting lines matching GZG50 Top Blueprint & Smooth Bullnose Headers
 const xHoodSideAt = (z) => lerp(0.776, 0.738, clamp((z - 1.02) / (2.54 - 1.02), 0, 1));
 const xTrunkSideAt = (z) => lerp(0.758, 0.724, clamp((-1.64 - z) / (2.54 - 1.64), 0, 1));
-const zNoseHeaderAt = (x) => 2.542 - 0.078 * Math.pow(clamp(Math.abs(x) / 0.885, 0, 1), 2.05);
 const zHoodRearAt = (x) => 1.078 - 0.052 * Math.pow(clamp(Math.abs(x) / 0.776, 0, 1), 2.0);
+const FRONT_SC = 0.68;
+const S_F_HL_WRAP = 0.704;
+const S_F_TURN_WRAP = 0.722;
+const Z_NOSE_CORNER = 2.466;
+function zNoseHeaderAt(x) {
+  const ax = Math.abs(x);
+  const ySill = yFenderSeamAt(Z_NOSE_CORNER);
+  if (ax <= 1e-6) return evalFrontPlan(0.0, ySill)[1];
+  const xMax = xSillAt(Z_NOSE_CORNER);
+  if (ax >= xMax - 1e-6) return Z_NOSE_CORNER;
+  let lo = 0.0, hi = FRONT_SC;
+  for (let it = 0; it < 20; it++) {
+    const mid = 0.5 * (lo + hi);
+    if (evalFrontPlan(mid, ySill)[0] < ax) lo = mid; else hi = mid;
+  }
+  return evalFrontPlan(0.5 * (lo + hi), ySill)[1];
+}
 const zWsBaseAt = (x) => 1.042 - 0.054 * Math.pow(clamp(Math.abs(x) / 0.784, 0, 1), 2.0);
 const yWsBaseEdgeAt = (x) => 0.964 + 0.012 * (1.0 - Math.pow(clamp(Math.abs(x) / 0.784, 0, 1), 2.0));
 
@@ -704,79 +720,85 @@ function emitConformalRoundedOpening({
     innerEvalFns.push(fnIn);
   };
 
-  // Emit one boundary side (`edgeVerts = [G_0 .. G_K]`, `K >= 1`) preserving every `G_m` verbatim!
+  // Project a 3D point onto polyline `edgeVerts` (`cum[0..K]`) and return the arc-length `d` of its closest point
+  const projectArcOnEdge = (edgeVerts, cum, pt) => {
+    let bestD2 = Infinity, bestArc = 0;
+    for (let m = 0; m < edgeVerts.length - 1; m++) {
+      const a = edgeVerts[m], b = edgeVerts[m + 1];
+      const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2];
+      const len2 = dx * dx + dy * dy + dz * dz;
+      const t = len2 > 1e-12 ? clamp(((pt[0] - a[0]) * dx + (pt[1] - a[1]) * dy + (pt[2] - a[2]) * dz) / len2, 0, 1) : 0;
+      const px = a[0] + t * dx - pt[0], py = a[1] + t * dy - pt[1], pz = a[2] + t * dz - pt[2];
+      const d2 = px * px + py * py + pz * pz;
+      if (d2 < bestD2) {
+        bestD2 = d2;
+        bestArc = lerp(cum[m], cum[m + 1], t);
+      }
+    }
+    return bestArc;
+  };
+
+  // Emit one boundary side (`edgeVerts = [G_0 .. G_K]`, `K >= 1`) preserving every `G_m` verbatim and aligning
+  // inner rounded-opening stations by true 3D polyline arc-length so uneven grid spacing never shears the collar!
   const emitSide = (edgeVerts, hasStartArc, hasEndArc, arcStart2ndHalf, straightFn, arcEnd1stHalf, includeEnd) => {
     const K = edgeVerts.length - 1;
-    if (!hasStartArc && hasEndArc) {
-      if (K === 1) {
-        for (let k = 0; k <= 3; k++) pushPair(edgeVerts[0], edgeVerts[1], k / 6, (ins) => straightFn(k / 3, ins));
-        pushPair(edgeVerts[0], edgeVerts[1], 4 / 6, (ins) => arcEnd1stHalf(1 / 3, ins));
-        pushPair(edgeVerts[0], edgeVerts[1], 5 / 6, (ins) => arcEnd1stHalf(2 / 3, ins));
-      } else {
-        const nPre = 2 * (K - 1);
-        const nStr = nPre + 1;
-        for (let m = 0; m < K - 1; m++) {
-          for (let sub = 0; sub < 2; sub++) {
-            const step = 2 * m + sub;
-            pushPair(edgeVerts[m], edgeVerts[m + 1], sub / 2, (ins) => straightFn(step / nStr, ins));
-          }
-        }
-        pushPair(edgeVerts[K - 1], edgeVerts[K], 0.00, (ins) => straightFn(nPre / nStr, ins));
-        pushPair(edgeVerts[K - 1], edgeVerts[K], 0.25, (ins) => straightFn(1.0, ins));
-        pushPair(edgeVerts[K - 1], edgeVerts[K], 0.50, (ins) => arcEnd1stHalf(1 / 3, ins));
-        pushPair(edgeVerts[K - 1], edgeVerts[K], 0.75, (ins) => arcEnd1stHalf(2 / 3, ins));
-      }
-      if (includeEnd) pushPair(edgeVerts[K - 1], edgeVerts[K], 1.0, (ins) => arcEnd1stHalf(1.0, ins));
-      return;
+    const cum = new Float64Array(K + 1);
+    for (let m = 0; m < K; m++) {
+      const a = edgeVerts[m], b = edgeVerts[m + 1];
+      cum[m + 1] = cum[m] + Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
     }
+    const totalLen = Math.max(1e-6, cum[K]);
+    const pStr0 = evalSurfByParam(...straightFn(0.0, 0.0));
+    const pStr1 = evalSurfByParam(...straightFn(1.0, 0.0));
+    const d0 = hasStartArc ? clamp(projectArcOnEdge(edgeVerts, cum, pStr0), 0.04 * totalLen, 0.46 * totalLen) : 0.0;
+    const d1 = hasEndArc
+      ? clamp(projectArcOnEdge(edgeVerts, cum, pStr1), Math.max(d0 + 0.04 * totalLen, 0.54 * totalLen), 0.96 * totalLen)
+      : totalLen;
 
-    if (hasStartArc && !hasEndArc) {
-      if (K === 1) {
-        for (let k = 0; k < 3; k++) pushPair(edgeVerts[0], edgeVerts[1], k / 6, (ins) => arcStart2ndHalf(k / 3, ins));
-        for (let k = 3; k < 6; k++) pushPair(edgeVerts[0], edgeVerts[1], k / 6, (ins) => straightFn((k - 3) / 3, ins));
-      } else {
-        const nRem = 2 * (K - 1);
-        const nStr = 1 + nRem;
-        pushPair(edgeVerts[0], edgeVerts[1], 0.00, (ins) => arcStart2ndHalf(0.0, ins));
-        pushPair(edgeVerts[0], edgeVerts[1], 0.25, (ins) => arcStart2ndHalf(1 / 3, ins));
-        pushPair(edgeVerts[0], edgeVerts[1], 0.50, (ins) => arcStart2ndHalf(2 / 3, ins));
-        pushPair(edgeVerts[0], edgeVerts[1], 0.75, (ins) => straightFn(0.0, ins));
-        for (let m = 1; m < K; m++) {
-          for (let sub = 0; sub < 2; sub++) {
-            const step = 1 + 2 * (m - 1) + sub;
-            pushPair(edgeVerts[m], edgeVerts[m + 1], sub / 2, (ins) => straightFn(step / nStr, ins));
-          }
-        }
+    // Collect mandatory outer-grid knots `cum[0..K-1]` (exact `m, f=0`) plus 3-step corner arc stations & midpoints on wide spans
+    const mandatory = [];
+    for (let m = 0; m < K; m++) {
+      mandatory.push({ d: cum[m], m, f: 0.0, isKnot: true });
+      const segLen = cum[m + 1] - cum[m];
+      if (segLen > 0.052) {
+        const nMid = Math.min(3, Math.ceil(segLen / 0.052));
+        for (let s = 1; s < nMid; s++) mandatory.push({ d: lerp(cum[m], cum[m + 1], s / nMid), m, f: s / nMid, isKnot: false });
       }
-      if (includeEnd) pushPair(edgeVerts[K - 1], edgeVerts[K], 1.0, (ins) => straightFn(1.0, ins));
-      return;
     }
+    const extraArcDs = [];
+    if (hasStartArc) extraArcDs.push(d0 / 3, (2 * d0) / 3, d0);
+    if (hasEndArc) extraArcDs.push(d1, lerp(d1, totalLen, 1 / 3), lerp(d1, totalLen, 2 / 3));
+    if (!hasStartArc && !hasEndArc) extraArcDs.push(totalLen * 0.5);
 
-    // Both ends are `90 deg` rounded corners (`hasStartArc && hasEndArc`)
-    if (K === 1) {
-      for (let k = 0; k < 3; k++) pushPair(edgeVerts[0], edgeVerts[1], k / 7, (ins) => arcStart2ndHalf(k / 3, ins));
-      pushPair(edgeVerts[0], edgeVerts[1], 3 / 7, (ins) => straightFn(0.0, ins));
-      pushPair(edgeVerts[0], edgeVerts[1], 4 / 7, (ins) => straightFn(1.0, ins));
-      pushPair(edgeVerts[0], edgeVerts[1], 5 / 7, (ins) => arcEnd1stHalf(1 / 3, ins));
-      pushPair(edgeVerts[0], edgeVerts[1], 6 / 7, (ins) => arcEnd1stHalf(2 / 3, ins));
-    } else {
-      const nStr = 2 * (K - 1);
-      pushPair(edgeVerts[0], edgeVerts[1], 0.00, (ins) => arcStart2ndHalf(0.0, ins));
-      pushPair(edgeVerts[0], edgeVerts[1], 0.25, (ins) => arcStart2ndHalf(1 / 3, ins));
-      pushPair(edgeVerts[0], edgeVerts[1], 0.50, (ins) => arcStart2ndHalf(2 / 3, ins));
-      pushPair(edgeVerts[0], edgeVerts[1], 0.75, (ins) => straightFn(0.0, ins));
-      for (let m = 1; m < K - 1; m++) {
-        for (let sub = 0; sub < 2; sub++) {
-          const step = 1 + 2 * (m - 1) + sub;
-          pushPair(edgeVerts[m], edgeVerts[m + 1], sub / 2, (ins) => straightFn(step / nStr, ins));
-        }
-      }
-      pushPair(edgeVerts[K - 1], edgeVerts[K], 0.00, (ins) => straightFn((nStr - 1) / nStr, ins));
-      pushPair(edgeVerts[K - 1], edgeVerts[K], 0.25, (ins) => straightFn(1.0, ins));
-      pushPair(edgeVerts[K - 1], edgeVerts[K], 0.50, (ins) => arcEnd1stHalf(1 / 3, ins));
-      pushPair(edgeVerts[K - 1], edgeVerts[K], 0.75, (ins) => arcEnd1stHalf(2 / 3, ins));
+    for (const dTarget of extraArcDs) {
+      if (dTarget <= 1e-5 || dTarget >= totalLen - 1e-5) continue;
+      if (mandatory.some((s) => Math.abs(s.d - dTarget) < 0.0018)) continue;
+      let m = 0;
+      while (m < K - 1 && cum[m + 1] < dTarget) m++;
+      const span = Math.max(1e-9, cum[m + 1] - cum[m]);
+      mandatory.push({ d: dTarget, m, f: clamp((dTarget - cum[m]) / span, 0, 1), isKnot: false });
     }
-    if (includeEnd) pushPair(edgeVerts[K - 1], edgeVerts[K], 1.0, (ins) => arcEnd1stHalf(1.0, ins));
+    mandatory.sort((a, b) => a.d - b.d);
+
+    const innerFnForArc = (d) => {
+      if (hasStartArc && d < d0 - 1e-7) {
+        const wA = clamp(d / Math.max(1e-6, d0), 0, 1);
+        return (ins) => arcStart2ndHalf(wA, ins);
+      }
+      if (hasEndArc && d > d1 + 1e-7) {
+        const wA = clamp((d - d1) / Math.max(1e-6, totalLen - d1), 0, 1);
+        return (ins) => arcEnd1stHalf(wA, ins);
+      }
+      const wS = clamp((d - d0) / Math.max(1e-6, d1 - d0), 0, 1);
+      return (ins) => straightFn(wS, ins);
+    };
+
+    for (const s of mandatory) {
+      pushPair(edgeVerts[s.m], edgeVerts[s.m + 1], s.f, innerFnForArc(s.d));
+    }
+    if (includeEnd) {
+      pushPair(edgeVerts[K - 1], edgeVerts[K], 1.0, hasEndArc ? (ins) => arcEnd1stHalf(1.0, ins) : (ins) => straightFn(1.0, ins));
+    }
   };
 
   const botEdge = Array.from({ length: iu1 - iu0 + 1 }, (_, k) => grid[iu0 + k][iv0]);
@@ -1087,7 +1109,7 @@ function evalArchCrossSection(Pin, Pout, u, wrapWeight = 1.0) {
 //    Smooth Circular-Arc Front Bullnose Roll (`R ~ 40 mm`), Hood Crest,
 //    Recessed Wiper Cowl Trough & Twin RHD Wipers
 // ============================================================================
-function evalHoodY(x, z) {
+function evalHoodYBase(x, z) {
   const ax = Math.abs(x);
   const xMax = xHoodSideAt(z);
   const yBase = yBeltAt(z) + 0.012 * (1.0 - Math.pow(clamp(ax / xMax, 0, 1), 2.0));
@@ -1096,13 +1118,18 @@ function evalHoodY(x, z) {
   const platMaskX = 1.0 - smoothstep(platHalfW - 0.085, platHalfW + 0.035, ax);
   const noseDrop = 1.0 - 0.72 * smoothstep(2.18, 2.53, z);
   const platAmpZ = lerp(0.008, 0.016, smoothstep(1.06, 2.18, z)) * smoothstep(1.03, 1.18, z) * noseDrop;
+  return yBase + platAmpZ * platMaskX;
+}
 
-  // Smooth circular-arc front hood bullnose roll (`R ~ 42 mm` over final 68 mm before `zNoseHeaderAt(x)`)!
-  const zFront = zNoseHeaderAt(x);
-  const tBull = clamp(1.0 - (zFront - z) / 0.068, 0, 1);
-  const bullDrop = -0.024 * Math.pow(tBull, 2.25);
+// Constant-curvature circular-arc front bullnose drop (`1 - sqrt(1 - k*t^2)`, zero flat-chamfer stall!)
+function evalFrontBullnoseDrop(z, zFront, amp = 0.025, span = 0.082) {
+  const t = clamp(1.0 - (zFront - z) / span, 0, 1);
+  const circ = (1.0 - Math.sqrt(Math.max(0.0, 1.0 - 0.84 * t * t))) / (1.0 - 0.4);
+  return -amp * circ;
+}
 
-  return yBase + platAmpZ * platMaskX + bullDrop;
+function evalHoodY(x, z) {
+  return evalHoodYBase(x, z) + evalFrontBullnoseDrop(z, zNoseHeaderAt(x), 0.0245, 0.080);
 }
 
 {
@@ -1193,9 +1220,7 @@ function evalHoodY(x, z) {
 // ============================================================================
 const PILLAR_I_FOOT = [0.7840, yWsBaseEdgeAt(0.7840), zWsBaseAt(0.7840)];
 const PILLAR_O_FOOT = [xBeltAt(Z_DOOR_FRONT), yBeltAt(Z_DOOR_FRONT), Z_DOOR_FRONT];
-
-let Z_NOSE_CORNER = 2.482;
-for (let it = 0; it < 12; it++) Z_NOSE_CORNER = zNoseHeaderAt(xSillAt(Z_NOSE_CORNER));
+const Z_HOOD_CORNER = zHoodRearAt(0.776);
 
 // Unified 3D Sculpted Bright Chrome Horizontal Rocker Moulding (`y in [0.288, 0.304]`, `+5.6 mm` proud)
 function emitChromeRockerMoulding(z0, z1, { taperZ0 = 0.004, taperZ1 = 0.004, midSegs = 4 } = {}) {
@@ -1244,59 +1269,101 @@ function emitChromeRockerMoulding(z0, z1, { taperZ0 = 0.004, taperZ1 = 0.004, mi
   addSymmetricTris(parts.silver, tris);
 }
 
-// Exact G^1 Front Fender Shoulder Cross-Section at station `z >= Z_HOOD_CORNER`
+// Exact G^1 Front Fender Shoulder Cross-Section at station `z >= Z_HOOD_CORNER` with unified circular-arc front bullnose roll
 function evalFrontCrownPointAtZ(z, u) {
   const xH = xHoodSideAt(z);
   const xIn = xH + 0.0004;
-  const yIn = evalHoodY(xH, z);
-  const s0 = (evalHoodY(xH, z) - evalHoodY(xH - 0.008, z)) / 0.008;
+  const yInBase = evalHoodYBase(xH, z);
+  const s0 = (evalHoodYBase(xH, z) - evalHoodYBase(xH - 0.008, z)) / 0.008;
   const xOut = xSillAt(z);
   const yOut = yFenderSeamAt(z);
   const [nxS, nyS, nzS] = evalSideNormal(z, yOut);
-  const [x, y] = evalG1ShoulderArch2D(xIn, yIn, s0, xOut, yOut, nxS, nyS, u);
+  const [x, yArch] = evalG1ShoulderArch2D(xIn, yInBase, s0, xOut, yOut, nxS, nyS, u);
+  const y = yArch + (1.0 - u * u) * evalFrontBullnoseDrop(z, zNoseHeaderAt(x), 0.0245, 0.080);
   return { x, y, z, nxS, nyS, nzS };
 }
 
+// Set back the front fender crown seam (`v = 1.0`) by ~22 mm along the circular bullnose curve so both
+// `fCrownGrid` and `fGrid` (`iv = 17..20`) share the exact same G^2 radius of curvature (`R ~ 58 mm`)!
+function zFrontCrownEndAt(x, u) {
+  const setback = (0.005 + 0.0185 * smoothstep(0.0, 0.16, u)) * (1.0 - u * u);
+  return zNoseHeaderAt(x) - setback;
+}
+
+function evalFrontCrownPatchPos(u, v) {
+  if (v < 0.09) {
+    const f = v / 0.09;
+    const [x0, y0, z0] = evalArchCrossSection(PILLAR_I_FOOT, PILLAR_O_FOOT, u, 1.0);
+    const c1 = evalFrontCrownPointAtZ(Z_HOOD_CORNER, u);
+    const z = lerp(z0, c1.z, f);
+    const fX = 0.40 * f + 0.60 * smoothstep(0.0, 1.0, f);
+    const x = u > 0.999 ? xSillAt(z) : lerp(x0, c1.x, fX);
+    const ySill = yFenderSeamAt(z);
+    const yBlend = lerp(y0, c1.y, f);
+    const y = u > 0.999 ? ySill : lerp(yBlend, ySill, u * u * (1.0 - Math.abs(2 * f - 1)));
+    const [nxS, nyS, nzS] = evalSideNormal(z, ySill);
+    return [x, y, z, nxS, nyS, nzS];
+  }
+  const f = (v - 0.09) / 0.91;
+  let z = lerp(Z_HOOD_CORNER, Z_NOSE_CORNER, f);
+  let c = evalFrontCrownPointAtZ(z, u);
+  z = lerp(Z_HOOD_CORNER, zFrontCrownEndAt(c.x, u), f);
+  c = evalFrontCrownPointAtZ(z, u);
+  z = lerp(Z_HOOD_CORNER, zFrontCrownEndAt(c.x, u), f);
+  c = evalFrontCrownPointAtZ(z, u);
+  return [c.x, c.y, z, c.nxS, c.nyS, c.nzS];
+}
+
+function evalFrontCrownPatchPtAndNormal(u, v) {
+  const p = evalFrontCrownPatchPos(u, v);
+  if (u >= 0.999 && v >= 0.05) {
+    return [p[0], p[1], p[2], p[3], p[4], p[5]];
+  }
+  const u0 = Math.max(0.0, u - 0.0015), u1 = Math.min(1.0, u + 0.0015);
+  const v0 = Math.max(0.0, v - 0.0006), v1 = Math.min(1.0, v + 0.0006);
+  const pU0 = evalFrontCrownPatchPos(u0, v);
+  const pU1 = evalFrontCrownPatchPos(u1, v);
+  const pV0 = evalFrontCrownPatchPos(u, v0);
+  const pV1 = evalFrontCrownPatchPos(u, v1);
+  const ux = pU1[0] - pU0[0], uy = pU1[1] - pU0[1], uz = pU1[2] - pU0[2];
+  const vx = pV1[0] - pV0[0], vy = pV1[1] - pV0[1], vz = pV1[2] - pV0[2];
+  // Outward normal on +X front fender crown: dP/dv (+Z/-Y) x dP/du (+X/-Y) -> (+X, +Y, +Z)
+  let nx = vy * uz - vz * uy;
+  let ny = vz * ux - vx * uz;
+  let nz = vx * uy - vy * ux;
+  if (ny < 0) { nx = -nx; ny = -ny; nz = -nz; }
+  const nl = Math.hypot(nx, ny, nz) || 1;
+  nx /= nl; ny /= nl; nz /= nl;
+  const wSide = smoothstep(0.86, 1.0, u) * smoothstep(0.03, 0.09, v);
+  if (wSide > 0) {
+    nx = lerp(nx, p[3], wSide);
+    ny = lerp(ny, p[4], wSide);
+    nz = lerp(nz, p[5], wSide);
+    const nl2 = Math.hypot(nx, ny, nz) || 1;
+    nx /= nl2; ny /= nl2; nz /= nl2;
+  }
+  return [p[0], p[1], p[2], nx, ny, nz];
+}
+
 {
-  // 6A. G^1 Circular-Arc Front Fender Top Crown Strip (7 transverse sub-strips w/ dense outer G^1 shoulder weld!)
-  const Z_HOOD_CORNER = zHoodRearAt(0.776);
+  // 6A. One-Piece G^1 Circular-Arc Front Fender Top Crown Strip (co-vertex & co-normal welded to front nose & flank!)
   const crownU = [0.0, 0.20, 0.40, 0.58, 0.74, 0.86, 0.94, 1.0];
-  const crownV = [0.0, 0.04, 0.09, 0.22, 0.38, 0.56, 0.74, 0.88, 0.95, 1.0];
+  const crownFlankVs = [1.00, 0.885, 0.795, S_F_TURN_WRAP, S_F_HL_WRAP].map((sF) => {
+    const zF = lerp(Z_NOSE_CORNER, Z_SEAM_FRONT_ARCH, (sF - FRONT_SC) / (1.0 - FRONT_SC));
+    return 0.09 + 0.91 * ((zF - Z_HOOD_CORNER) / (Z_NOSE_CORNER - Z_HOOD_CORNER));
+  });
+  const crownV = [
+    0.0, 0.04, 0.09, 0.22, 0.38, 0.56,
+    crownFlankVs[0], crownFlankVs[1], crownFlankVs[2], 0.950, crownFlankVs[3], crownFlankVs[4], 0.991, 1.0,
+  ];
   const { tris: fCrownTris, grid: fCrownGrid } = buildStructuredPatch(
-    (u, v) => {
-      if (v < 0.09) {
-        const f = v / 0.09;
-        const [x0, y0, z0] = evalArchCrossSection(PILLAR_I_FOOT, PILLAR_O_FOOT, u, 1.0);
-        const c1 = evalFrontCrownPointAtZ(Z_HOOD_CORNER, u);
-        const z = lerp(z0, c1.z, f);
-        const fX = 0.40 * f + 0.60 * smoothstep(0.0, 1.0, f);
-        const x = u > 0.999 ? xSillAt(z) : lerp(x0, c1.x, fX);
-        const ySill = yFenderSeamAt(z);
-        const yBlend = lerp(y0, c1.y, f);
-        const y = u > 0.999 ? ySill : lerp(yBlend, ySill, u * u * (1.0 - Math.abs(2 * f - 1)));
-        if (u > 0.999 && f > 0.5) {
-          const [nxS, nyS, nzS] = evalSideNormal(z, y);
-          return [x, y, z, nxS, nyS, nzS];
-        }
-        return [x, y, z];
-      }
-      const f = (v - 0.09) / 0.91;
-      let z = lerp(Z_HOOD_CORNER, Z_NOSE_CORNER, f);
-      const xApprox = lerp(xHoodSideAt(z) + 0.0004, xSillAt(z), u);
-      z = lerp(Z_HOOD_CORNER, zNoseHeaderAt(xApprox), f);
-      const c = evalFrontCrownPointAtZ(z, u);
-      if (u > 0.999) {
-        return [c.x, c.y, z, c.nxS, c.nyS, c.nzS];
-      }
-      return [c.x, c.y, z];
-    },
+    (u, v) => evalFrontCrownPatchPtAndNormal(u, v),
     crownU,
     crownV,
-    { outwardHintFn: (_u, v) => [0.45, 0.90, v > 0.90 ? 0.35 : 0.0], aoFn: () => 1.0 },
+    { aoFn: () => 1.0 },
   );
   addSymmetricTris(parts.body, fCrownTris);
   emitRolledEdgeFlange(parts.body, Array.from({ length: crownV.length }, (_, iv) => fCrownGrid[0][iv]), -0.002, -0.009, 0);
-  emitRolledEdgeFlange(parts.body, Array.from({ length: crownU.length }, (_, iu) => fCrownGrid[iu][crownV.length - 1]), 0, -0.008, -0.003);
 
   // 6B. Polar-Flared Front & Rear Wheel-Arch Fenders (dense upper vKnots for silky circular shoulder normals!)
   function emitHorizontalCladdingSkirt({
@@ -2328,9 +2395,6 @@ function evalRearCrownPatchPtAndNormal(u, v) {
 //    Conformal Rounded-Corner V12 5-Bar Radiator Grille (`R = 32 mm`),
 //    Rounded Crystal Headlamps (`R = 28 mm`) & Rounded Lower Bumper Lamps
 // ============================================================================
-const FRONT_SC = 0.68;
-const S_F_TURN_WRAP = 0.722;
-
 function evalFrontPlan(s, y) {
   const sC = FRONT_SC;
   const zCorner = Z_NOSE_CORNER;
@@ -2424,44 +2488,94 @@ function evalFrontPlan(s, y) {
     return [xp, y, zp, nxH / nl, ny / nl, nzH / nl];
   }
 
+  // True 3D physical horizontal arc-length LUT `ell(s)` in meters along `y = 0.690` so wrapped headlamp corners
+  // across `s = FRONT_SC = 0.68` remain exact isometric circular arcs with uniform bezel/lip width!
+  const N_FRONT_ARC = 320;
+  const FRONT_ARC_LUT = new Float64Array(N_FRONT_ARC + 1);
+  {
+    let [px, pz] = evalFrontPlan(0, 0.690);
+    for (let i = 1; i <= N_FRONT_ARC; i++) {
+      const [cx, cz] = evalFrontPlan(i / N_FRONT_ARC, 0.690);
+      FRONT_ARC_LUT[i] = FRONT_ARC_LUT[i - 1] + Math.hypot(cx - px, cz - pz);
+      px = cx; pz = cz;
+    }
+  }
+  function frontArcFromS(s) {
+    const sc = clamp(s, 0, 1) * N_FRONT_ARC;
+    const idx = Math.min(N_FRONT_ARC - 1, Math.floor(sc));
+    return lerp(FRONT_ARC_LUT[idx], FRONT_ARC_LUT[idx + 1], sc - idx);
+  }
+  function frontSFromArc(ell) {
+    const target = clamp(ell, 0, FRONT_ARC_LUT[N_FRONT_ARC]);
+    let lo = 0, hi = N_FRONT_ARC;
+    while (hi - lo > 1) {
+      const mid = (lo + hi) >> 1;
+      if (FRONT_ARC_LUT[mid] <= target) lo = mid; else hi = mid;
+    }
+    const span = Math.max(1e-9, FRONT_ARC_LUT[hi] - FRONT_ARC_LUT[lo]);
+    return (lo + (target - FRONT_ARC_LUT[lo]) / span) / N_FRONT_ARC;
+  }
+  const evalFrontPlanByArc = (ell, y) => evalFrontPlan(frontSFromArc(ell), y);
+  const evalFrontSurfByArc = (ell, y) => evalFrontSurfByS(frontSFromArc(ell), y);
+
+  const ySillNoseC = yFenderSeamAt(Z_NOSE_CORNER);
+
+  function findCrownUForX(xC) {
+    let loU = 0.0, hiU = 1.0;
+    for (let it = 0; it < 16; it++) {
+      const midU = 0.5 * (loU + hiU);
+      if (evalFrontCrownPatchPos(midU, 1.0)[0] < xC) loU = midU; else hiU = midU;
+    }
+    return 0.5 * (loU + hiU);
+  }
+
   function evalFrontTopSeam(s) {
     if (s >= FRONT_SC) {
       const u = (s - FRONT_SC) / (1.0 - FRONT_SC);
       const zT = lerp(Z_NOSE_CORNER, Z_SEAM_FRONT_ARCH, u);
-      return [xSillAt(zT), yFenderSeamAt(zT), zT];
+      const yT = yFenderSeamAt(zT);
+      const [nxS, nyS, nzS] = evalSideNormal(zT, yT);
+      return [xSillAt(zT), yT, zT, nxS, nyS, nzS, -1.0];
     }
-    const [xP] = evalFrontPlan(s, yFenderSeamAt(Z_NOSE_CORNER));
+    const [xP] = evalFrontPlan(s, ySillNoseC);
     const xMaxC = xSillAt(Z_NOSE_CORNER);
     const xC = Math.min(xP, xMaxC);
-    const zT = zNoseHeaderAt(xC);
-    const xHood = xHoodSideAt(zT);
-    if (xC <= xHood) {
-      return [xC, evalHoodY(xC, zT) - 0.0008, zT];
+    const xCrown0 = evalFrontCrownPatchPos(0.0, 1.0)[0];
+    if (xC < xCrown0 - 1e-4) {
+      const zT = zNoseHeaderAt(xC);
+      const [nxF, nyF, nzF] = evalFrontSurfByS(s, 0.814).slice(3);
+      return [xC, evalHoodY(xC, zT) - 0.0006, zT, nxF, nyF, nzF, -1.0];
     }
-    const uCrown = clamp((xC - xHood) / Math.max(1e-4, xSillAt(zT) - xHood), 0, 1);
-    const c = evalFrontCrownPointAtZ(zT, uCrown);
-    return [xC, c.y, zT];
+    // Exact binary-search inversion of `evalFrontCrownPatchPos(uCrown, 1.0)[0] === xC` so position & normal weld 1:1 to `fCrownGrid`!
+    const uCr = xC <= xCrown0 + 1e-5 ? 0.0 : findCrownUForX(xC);
+    const ptN = evalFrontCrownPatchPtAndNormal(uCr, 1.0);
+    return [ptN[0], ptN[1], ptN[2], ptN[3], ptN[4], ptN[5], uCr];
   }
 
-  // World-X aligned front grid columns (`u <= 0.56` -> exact X in `[0..0.820 m]`):
-  //   iu=0: 0.000, iu=1: 0.172, iu=2: 0.428 (grille outer box!), iu=3: 0.444 (headlamp inner box!),
-  //   iu=4: 0.552 (lower intake/fog outer box), iu=5: 0.562 (lower clear turn inner box), iu=6: 0.814 (headlamp outer box!),
-  //   iu=7: 0.820, iu=8: 0.60, iu=9: 0.64, iu=10: FRONT_SC (0.68), iu=11: S_F_TURN_WRAP (0.722), iu=12: 0.795, iu=13: 0.885, iu=14: 1.00
-  const X_F_MAX = 0.820;
-  const fXTargets = [0.000, 0.172, 0.428, 0.444, 0.552, 0.562, 0.814, X_F_MAX];
+  // World-X aligned front grid columns (`u <= U_F_SPLIT` -> exact X in `[0..0.7362 m]`), co-sampling
+  // every `fCrownGrid` front-edge vertex (`uc = 0.0..0.94`) across `(U_F_SPLIT..FRONT_SC)` and every flank crown knot across `[FRONT_SC..1.0]`!
+  const U_F_SPLIT = 0.50;
+  const X_F_MAX = 0.7362;
+  const fXTargets = [0.000, 0.172, 0.428, 0.444, 0.552, 0.562, 0.700, X_F_MAX];
+  const sMaxNoseC = findFrontSForX(X_F_MAX, ySillNoseC);
+  const fCrownCoKnots = [0.0, 0.20, 0.40, 0.58, 0.74, 0.86, 0.94]
+    .map((uc) => {
+      const xCr = evalFrontCrownPatchPos(uc, 1.0)[0];
+      const sCr = findFrontSForX(xCr, ySillNoseC);
+      return lerp(U_F_SPLIT, FRONT_SC, (sCr - sMaxNoseC) / Math.max(1e-5, FRONT_SC - sMaxNoseC));
+    })
+    .filter((uk) => uk > U_F_SPLIT + 0.0003 && uk < FRONT_SC - 0.002);
+  const uCrown0 = fCrownCoKnots[0];
   const uKnotsF = [
-    ...fXTargets.map((xx) => (xx / X_F_MAX) * 0.56),
-    0.60, 0.64, FRONT_SC, S_F_TURN_WRAP, 0.795, 0.885, 1.00,
+    ...fXTargets.map((xx) => (xx / X_F_MAX) * U_F_SPLIT),
+    ...fCrownCoKnots,
+    FRONT_SC, S_F_HL_WRAP, S_F_TURN_WRAP, 0.795, 0.885, 1.00,
   ];
-  // Dense vertical knots across every circular-arc bumper roll:
-  //   0..3:  [0.202, 0.252, 0.304, 0.346] dark tucked lower chin (`trimBlack`)
-  //   3..7:  [0.346, 0.365, 0.395, 0.425, 0.436] sleek 96 mm bright chrome bumper blade (`lowerCladding`), lower slots at iv 4..6 (`[0.365..0.425]`)
-  //   7..8:  [0.436..0.442] crisp bright chrome top bumper bead (`silver`)
-  //   8..22: [0.442..0.826] Kamui Black upper C-bullnose bumper + smooth grille/headlamp fascia (`body`)!
-  //     - Flank amber side-marker at iu 12..13 (`s in [0.795..0.885]`), iv 9..10 (`y in [0.468..0.494]`)
-  //     - Smooth bumper top S-curve at iv 11..15 (`0.522, 0.542, 0.560, 0.576`)
-  //     - Tapered rounded V12 grille at iu 0..2 (`|x| <= 0.428`), iv 15..19 (`y in [0.576..0.814]`)
-  //     - Rounded crystal headlamp at iu 3..6 (`x in [0.444..0.814]`), iv 16..18 (`y in [0.588..0.792]`)
+  const iuCrown0 = uKnotsF.indexOf(uCrown0);
+  const iuHLWrap = uKnotsF.indexOf(S_F_HL_WRAP);
+  const iuTurnWrap = uKnotsF.indexOf(S_F_TURN_WRAP);
+  const iuSideMarker = uKnotsF.indexOf(0.795);
+
   const yKnotsF = [
     0.202, 0.252, 0.304, 0.346,
     0.365, 0.395, 0.425,
@@ -2474,45 +2588,117 @@ function evalFrontPlan(s, y) {
 
   function frontSFromU(u, y) {
     const yC = clamp(y, 0.202, 0.814);
-    if (u <= 0.560001) return findFrontSForX((u / 0.56) * X_F_MAX, yC);
+    if (u <= U_F_SPLIT + 1e-6) return findFrontSForX((u / U_F_SPLIT) * X_F_MAX, yC);
     if (u < FRONT_SC) {
       const sMax = findFrontSForX(X_F_MAX, yC);
-      return lerp(sMax, FRONT_SC, (u - 0.56) / (FRONT_SC - 0.56));
+      return lerp(sMax, FRONT_SC, (u - U_F_SPLIT) / (FRONT_SC - U_F_SPLIT));
     }
     return u;
   }
 
   const evalFrontFasciaPt = (u, yRef) => {
-    if (yRef <= 0.814) {
-      const s = frontSFromU(u, yRef);
-      const [x0, z0] = evalFrontPlan(s, yRef);
-      if (u >= 0.999) {
-        const [nxS, nyS, nzS] = evalSideNormal(z0, yRef);
-        return [x0, yRef, z0, nxS, nyS, nzS];
+    const sTop = frontSFromU(u, ySillNoseC);
+    const [xTop, yTop, zTop, nxT, nyT, nzT, uCr] = evalFrontTopSeam(sTop);
+    // Exact G^1 Cubic-Hermite Circular-Arc Bullnose (`iv = 17..20`) on the front fender nose (`u in [uCrown0..FRONT_SC)`),
+    // matching both position & unit tangent of the vertical headlamp fascia at `iv = 17` and `fCrownGrid` at `iv = 20`!
+    if (uCr >= 0.0 && u < FRONT_SC && yRef > 0.792) {
+      let fN;
+      if (yRef <= 0.814) fN = (1.0 / 3.0) * ((yRef - 0.792) / (0.814 - 0.792));
+      else if (yRef <= 0.820) fN = lerp(1.0 / 3.0, 2.0 / 3.0, (yRef - 0.814) / (0.820 - 0.814));
+      else fN = lerp(2.0 / 3.0, 1.0, (yRef - 0.820) / (0.826 - 0.820));
+
+      const s17 = frontSFromU(u, 0.792);
+      const p0 = evalFrontSurfByS(s17, 0.792);
+      const p0Lo = evalFrontSurfByS(frontSFromU(u, 0.784), 0.784);
+      let t0x = p0[0] - p0Lo[0], t0y = p0[1] - p0Lo[1], t0z = p0[2] - p0Lo[2];
+      const l0 = Math.hypot(t0x, t0y, t0z) || 1;
+      t0x /= l0; t0y /= l0; t0z /= l0;
+
+      // Exact instantaneous upward-and-backward unit tangent `-dP/dv` entering `fCrownGrid` at `v = 1.0`
+      const pCrIn = evalFrontCrownPatchPos(uCr, 0.9985);
+      let t1x = pCrIn[0] - xTop, t1y = pCrIn[1] - yTop, t1z = pCrIn[2] - zTop;
+      const l1 = Math.hypot(t1x, t1y, t1z) || 1;
+      t1x /= l1; t1y /= l1; t1z /= l1;
+
+      // Goldapp's exact circular-arc Hermite tangent magnitude `4 * R * tan(dTheta / 4)` for constant G^2 curvature!
+      const chord = Math.hypot(xTop - p0[0], yTop - p0[1], zTop - p0[2]);
+      const dTheta = Math.acos(clamp(t0x * t1x + t0y * t1y + t0z * t1z, -1.0, 1.0));
+      const mScale = dTheta > 0.02
+        ? (2.0 * chord / Math.sin(0.5 * dTheta)) * Math.tan(0.25 * dTheta)
+        : chord;
+      const f2 = fN * fN, f3 = f2 * fN;
+      const h00 = 2 * f3 - 3 * f2 + 1;
+      const h10 = f3 - 2 * f2 + fN;
+      const h01 = -2 * f3 + 3 * f2;
+      const h11 = f3 - f2;
+      const xB = h00 * p0[0] + h10 * mScale * t0x + h01 * xTop + h11 * mScale * t1x;
+      const yB = h00 * p0[1] + h10 * mScale * t0y + h01 * yTop + h11 * mScale * t1y;
+      const zB = h00 * p0[2] + h10 * mScale * t0z + h01 * zTop + h11 * mScale * t1z;
+
+      const dh00 = 6 * f2 - 6 * fN;
+      const dh10 = 3 * f2 - 4 * fN + 1;
+      const dh01 = -6 * f2 + 6 * fN;
+      const dh11 = 3 * f2 - 2 * fN;
+      const tx = dh00 * p0[0] + dh10 * mScale * t0x + dh01 * xTop + dh11 * mScale * t1x;
+      const ty = dh00 * p0[1] + dh10 * mScale * t0y + dh01 * yTop + dh11 * mScale * t1y;
+      const tz = dh00 * p0[2] + dh10 * mScale * t0z + dh01 * zTop + dh11 * mScale * t1z;
+
+      // Spherical-linear normal rotation (`slerp`) projected orthogonal to `t` -> uniform angular rate across all 3 rows!
+      const nOmega = Math.acos(clamp(p0[3] * nxT + p0[4] * nyT + p0[5] * nzT, -1.0, 1.0));
+      let w0 = 1.0 - fN, w1 = fN;
+      if (nOmega > 0.02) {
+        const invSin = 1.0 / Math.sin(nOmega);
+        w0 = Math.sin((1.0 - fN) * nOmega) * invSin;
+        w1 = Math.sin(fN * nOmega) * invSin;
       }
-      return [x0, yRef, z0];
+      let nxB = w0 * p0[3] + w1 * nxT, nyB = w0 * p0[4] + w1 * nyT, nzB = w0 * p0[5] + w1 * nzT;
+      const tLen2 = tx * tx + ty * ty + tz * tz;
+      if (tLen2 > 1e-9 && fN > 1e-4 && fN < 0.9999) {
+        const dotNT = (nxB * tx + nyB * ty + nzB * tz) / tLen2;
+        nxB -= dotNT * tx; nyB -= dotNT * ty; nzB -= dotNT * tz;
+      }
+      const nlB = Math.hypot(nxB, nyB, nzB) || 1;
+      return [xB, yB, zB, nxB / nlB, nyB / nlB, nzB / nlB];
     }
-    const sTop = frontSFromU(u, 0.814);
-    const [xTop, yTop, zTop] = evalFrontTopSeam(sTop);
+    const y18 = Math.min(0.814, 0.792 + 0.65 * Math.max(0.004, yTop - 0.792));
+    if (yRef <= 0.814) {
+      const y = yRef <= 0.792 ? yRef : lerp(0.792, y18, (yRef - 0.792) / (0.814 - 0.792));
+      const s = frontSFromU(u, y);
+      if (u >= 0.999) {
+        const [x0, z0] = evalFrontPlan(s, y);
+        const [nxS, nyS, nzS] = evalSideNormal(z0, y);
+        return [x0, y, z0, nxS, nyS, nzS];
+      }
+      return evalFrontSurfByS(s, y);
+    }
     const fU = (yRef - 0.814) / (0.826 - 0.814);
-    const y = lerp(0.814, yTop, fU);
-    const [xPlan, zPlan] = evalFrontPlan(sTop, y);
-    const flankMask = 1.0 - smoothstep(FRONT_SC - 0.12, FRONT_SC, sTop);
-    const wHdr = smoothstep(0.15, 1.0, fU) * flankMask;
-    const x = lerp(xPlan, xTop, wHdr);
-    const z = lerp(zPlan, zTop, wHdr);
+    const y = lerp(y18, yTop, fU);
     if (u >= 0.999) {
-      const [nxS, nyS, nzS] = evalSideNormal(z, y);
-      return [x, y, z, nxS, nyS, nzS];
+      const [x0, z0] = evalFrontPlan(1.0, y);
+      const [nxS, nyS, nzS] = evalSideNormal(z0, y);
+      return [x0, y, z0, nxS, nyS, nzS];
     }
-    return [x, y, z];
+    const [xPlan18, zPlan18] = evalFrontPlan(frontSFromU(u, y18), y18);
+    const [xPlan, zPlan] = evalFrontPlan(sTop, y);
+    const [xPlan18S, zPlan18S] = evalFrontPlan(sTop, y18);
+    const [xPlanTop, zPlanTop] = evalFrontPlan(sTop, yTop);
+    const x = xPlan + lerp(xPlan18 - xPlan18S, xTop - xPlanTop, smoothstep(0.0, 1.0, fU));
+    const z = zPlan + lerp(zPlan18 - zPlan18S, zTop - zPlanTop, Math.pow(fU, 1.85));
+    const [, , , nx0, ny0, nz0] = evalFrontSurfByS(sTop, Math.min(0.818, y));
+    const wCrown = smoothstep(0.0, 1.0, fU) * smoothstep(U_F_SPLIT, U_F_SPLIT + 0.015, u);
+    let nx = lerp(nx0, nxT, wCrown);
+    let ny = lerp(ny0, nyT, wCrown);
+    let nz = lerp(nz0, nzT, wCrown);
+    if (u < 1e-5) nx = 0;
+    const nl = Math.hypot(nx, ny, nz) || 1;
+    return [x, y, z, nx / nl, ny / nl, nz / nl];
   };
 
   const isFrontOpeningCell = (iu, iv) => (
     (iu >= 1 && iu < 4 && iv >= 4 && iv < 6) ||
-    (iu >= 5 && iu < 11 && iv >= 4 && iv < 6) ||
+    (iu >= 5 && iu < iuTurnWrap && iv >= 4 && iv < 6) ||
     (iu >= 0 && iu < 2 && iv >= 14 && iv < 18) ||
-    (iu >= 3 && iu < 6 && iv >= 15 && iv < 17)
+    (iu >= 3 && iu < iuHLWrap && iv >= 15 && iv < 17)
   );
 
   // 1) Upper Kamui Black Front Bumper Bar & Fascia (`iv >= 8`, `y >= 0.442`)
@@ -2529,16 +2715,20 @@ function evalFrontPlan(s, y) {
         return [nxH, nyH, nzH];
       },
       skipCellFn: (_u0, _u1, _y0, _y1, iu, iv) => (
-        iv < 8 || isFrontOpeningCell(iu, iv) || (iu === 12 && iv === 9)
+        iv < 8 || isFrontOpeningCell(iu, iv) || (iu === iuSideMarker && iv === 9) || (iu === iuCrown0 - 1 && iv >= 18)
       ),
       aoFn: () => 1.0,
     },
   );
   addSymmetricTris(parts.body, fUpperTris);
+  // Clean rolled shutline return along the front-fender side of the hood-to-fender bullnose parting gap (`iu === iuCrown0, iv 17..20`)
+  if (iuCrown0 > 0) {
+    emitRolledEdgeFlange(parts.body, [17, 18, 19, 20].map((iv) => fGrid[iuCrown0][iv]), -0.002, -0.004, -0.006, { flip: true });
+  }
 
-  // Rounded-Pill Amber Side-Marker on Black Upper Bumper Flank (`iu 12..13, iv 9..10`)
+  // Rounded-Pill Amber Side-Marker on Black Upper Bumper Flank (`s in [0.804..0.876], iv 9..10`)
   emitConformalRoundedOpening({
-    grid: fGrid, iu0: 12, iu1: 13, iv0: 9, iv1: 10,
+    grid: fGrid, iu0: iuSideMarker, iu1: iuSideMarker + 1, iv0: 9, iv1: 10,
     halfSym: false,
     collarPart: parts.body, lipPart: parts.silver, cavPart: parts.amber,
     evalSurfByParam: evalFrontSurfByS,
@@ -2665,12 +2855,12 @@ function evalFrontPlan(s, y) {
     addSymmetricTris(parts.clearLens, fogLens);
   }
 
-  // 9B. Rounded-Corner Lower Chrome-Bumper Clear/Fluted Turn-Signal & Cornering Unit (`81511/81521`: `iu 5..11, iv 4..6`, `R = 15 mm`)
+  // 9B. Rounded-Corner Lower Chrome-Bumper Clear/Fluted Turn-Signal & Cornering Unit (`81511/81521`: `iu 5..iuTurnWrap, iv 4..6`, `R = 15 mm`)
   {
     const sTurnIn = findFrontSForX(0.568, 0.395);
     const sTurnOut = S_F_TURN_WRAP - 0.005;
     emitConformalRoundedOpening({
-      grid: fGrid, iu0: 5, iu1: 11, iv0: 4, iv1: 6,
+      grid: fGrid, iu0: 5, iu1: iuTurnWrap, iv0: 4, iv1: 6,
       halfSym: false,
       collarPart: parts.lowerCladding, lipPart: parts.silver, cavPart: parts.silver,
       evalSurfByParam: evalFrontSurfByS,
@@ -2822,56 +3012,65 @@ function evalFrontPlan(s, y) {
     );
   }
 
-  // 9D. Conformal Rounded-Corner Multi-Reflector Crystal Headlamps (`OEM 81110-40040`, `iu 3..6, iv 15..17`, `R = 30 mm` 6-segment circular-arc corners!)
-  //     Raked inner edge parallel to V12 grille + rounded dark gasket + stepped chrome inner bezel + deep dual multi-facet parabolic bowls + 3D chrome glare-shield bulb caps!
+  // 9D. Conformal Isometric-Circular-Arc Multi-Reflector Crystal Headlamps (`OEM Koito 81110-40040`, `iu 3..iuHLWrap, iv 15..17`, `R = 28..29 mm` 6-segment circular-arc corners!)
+  //     Parameterized by true physical horizontal arc-length `ell` (meters) so the outer rounded corner wraps smoothly around the front corner
+  //     and extends gently onto the front fender side (`z = 2.442..2.452 m`) with exact isometric `R = 28 mm` circular arcs & uniform `2.8 mm` bezel!
   {
     const hlY0 = 0.594, hlY1 = 0.786;
-    const rHL = 0.030;
+    const rHLIn = 0.029, rHLOut = 0.028;
     const xHLInAt = (y) => lerp(0.450, 0.468, clamp((y - hlY0) / (hlY1 - hlY0), 0, 1));
-    const xHLOutAt = (y) => lerp(0.808, 0.798, clamp((y - hlY0) / (hlY1 - hlY0), 0, 1));
+    const ellHLInAt = (y) => frontArcFromS(findFrontSForX(xHLInAt(y), y));
+    const ellOutBot = frontArcFromS(0.6995), ellOutTop = frontArcFromS(0.6915);
+    const ellHLOutAt = (y) => lerp(ellOutBot, ellOutTop, clamp((y - hlY0) / (hlY1 - hlY0), 0, 1));
+    const ellHLInMid = ellHLInAt(0.690), ellHLOutMid = ellHLOutAt(0.690);
 
     emitConformalRoundedOpening({
-      grid: fGrid, iu0: 3, iu1: 6, iv0: 15, iv1: 17,
+      grid: fGrid, iu0: 3, iu1: iuHLWrap, iv0: 15, iv1: 17,
       halfSym: false,
       collarPart: parts.body,
       lipPart: parts.trimBlack,
       cavPart: parts.silver,
-      evalSurfByParam: evalFrontSurfByX,
-      paramInAtY: xHLInAt,
-      paramOutAtY: xHLOutAt,
+      evalSurfByParam: evalFrontSurfByArc,
+      paramInAtY: ellHLInAt,
+      paramOutAtY: ellHLOutAt,
       y0: hlY0, y1: hlY1,
-      rIn: rHL, rOut: rHL,
+      rIn: rHLIn, rOut: rHLOut, rYIn: rHLIn, rYOut: rHLOut,
       lipProud: 0.0008,
-      lipWidth: 0.0046,
-      lipDepth: 0.0045,
-      cavDepth: 0.032,
+      lipWidth: 0.0028,
+      lipDepth: 0.0044,
+      cavDepth: 0.024,
       emitBackplate: false,
     });
 
-    const yR0 = hlY0 + 0.0050, yR1 = hlY1 - 0.0050, rR = rHL - 0.003;
-    const hlU = [0.0, 0.045, 0.12, 0.21, 0.30, 0.385, 0.40, 0.415, 0.53, 0.68, 0.83, 0.945, 1.0];
+    const yR0 = hlY0 + 0.0032, yR1 = hlY1 - 0.0032;
+    const rRI = rHLIn - 0.0022, rRO = rHLOut - 0.0022;
+    const hlU = [
+      0.0, 0.030, 0.115, 0.210, 0.304, 0.316, 0.328,
+      0.440, 0.551, 0.662, 0.774, 0.786, 0.798,
+      0.834, 0.870, 0.904, 0.938, 0.968, 0.986, 1.0,
+    ];
     const hlV = [0.0, 0.055, 0.16, 0.28, 0.365, 0.38, 0.395, 0.54, 0.69, 0.84, 0.945, 1.0];
 
-    // Stepped Chrome Perimeter Frame + Dual Deep Multi-Faceted Parabolic Crystal Reflector Bowls (`31 mm` deep)
+    // Stepped Mirror-Chrome Perimeter Frame + Dual Deep Parabolic Crystal Bowls + Wraparound Vertical-Fluted Corner Prism Chamber (`OEM 81110-40040`)
     const { tris: hlReflector } = buildStructuredPatch(
       (u, v) => {
         const y = lerp(yR0, yR1, v);
-        const ins = circularCornerInset(y, yR0, yR1, rR, rR);
-        const xMin = xHLInAt(y) + 0.0050 + ins;
-        const xMax = xHLOutAt(y) - 0.0050 - ins;
-        const xT = lerp(xMin, xMax, u);
-        const s = findFrontSForX(xT, y);
-        const [x, z, nxH, nzH] = evalFrontPlan(s, y);
+        const insI = circularCornerInset(y, yR0, yR1, rRI, rRI);
+        const insO = circularCornerInset(y, yR0, yR1, rRO, rRO);
+        const ellMin = ellHLInAt(y) + 0.0032 + insI;
+        const ellMax = ellHLOutAt(y) - 0.0032 - insO;
+        const ell = lerp(ellMin, ellMax, u);
+        const [x, z, nxH, nzH] = evalFrontPlanByArc(ell, y);
 
-        // Stepped bright chrome outer bezel frame (`u in [0..0.045]` or `[0.945..1]` or `v in [0..0.055]` or `[0.945..1]`)
-        const uInb = clamp((u - 0.045) / (0.385 - 0.045), 0, 1);
-        const uOut = clamp((u - 0.415) / (0.945 - 0.415), 0, 1);
+        const uInb = clamp((u - 0.030) / (0.304 - 0.030), 0, 1);
+        const uMain = clamp((u - 0.328) / (0.774 - 0.328), 0, 1);
+        const uWrap = clamp((u - 0.798) / (0.968 - 0.798), 0, 1);
         const vLow = clamp((v - 0.055) / (0.365 - 0.055), 0, 1);
         const vHigh = clamp((v - 0.395) / (0.945 - 0.395), 0, 1);
         const vFull = clamp((v - 0.055) / (0.945 - 0.055), 0, 1);
 
         let bowlDepth = 0.0;
-        if (u >= 0.045 && u <= 0.385) {
+        if (u >= 0.030 && u <= 0.304) {
           if (v >= 0.395 && v <= 0.945) {
             // Inboard upper high-beam crystal bowl (`24 mm` deep)
             const b = Math.sin(uInb * Math.PI) * Math.sin(vHigh * Math.PI);
@@ -2881,29 +3080,38 @@ function evalFrontPlan(s, y) {
             const b = Math.sin(uInb * Math.PI) * Math.sin(vLow * Math.PI);
             bowlDepth = 0.015 * Math.pow(b, 0.82) + 0.0007 * Math.cos(uInb * 8 * Math.PI) * b;
           }
-        } else if (u >= 0.415 && u <= 0.945 && v >= 0.055 && v <= 0.945) {
-          // Outboard main low-beam multi-facet parabolic bowl (`29 mm` deep)
-          const b = Math.sin(uOut * Math.PI) * Math.sin(vFull * Math.PI);
-          const facet = 0.0012 * Math.cos(uOut * 12 * Math.PI) * Math.cos(vFull * 4 * Math.PI) * b;
-          bowlDepth = 0.029 * Math.pow(b, 0.78) + facet;
+        } else if (u >= 0.328 && u <= 0.774 && v >= 0.055 && v <= 0.945) {
+          // Outboard main low-beam multi-facet parabolic bowl (`28.5 mm` deep)
+          const b = Math.sin(uMain * Math.PI) * Math.sin(vFull * Math.PI);
+          const facet = 0.0012 * Math.cos(uMain * 12 * Math.PI) * Math.cos(vFull * 4 * Math.PI) * b;
+          bowlDepth = 0.0285 * Math.pow(b, 0.78) + facet;
+        } else if (u >= 0.798 && u <= 0.968 && v >= 0.055 && v <= 0.945) {
+          // Outer wraparound vertical-fluted crystal corner clearance/marker chamber (`13.5 mm` deep, wraps smoothly onto fender side!)
+          const b = Math.sin(uWrap * Math.PI) * Math.sin(vFull * Math.PI);
+          const vFlute = 0.00115 * Math.cos(uWrap * 10 * Math.PI) * b;
+          bowlDepth = 0.0135 * Math.pow(b, 0.80) + vFlute;
         }
-        const d = 0.0046 + bowlDepth;
+        const d = 0.0045 + bowlDepth;
         return [x - nxH * d, y, z - nzH * d];
       },
       hlU,
       hlV,
       {
-        outwardHintFn: () => [0.22, 0, 0.97],
+        outwardHintFn: (u) => {
+          const [, , nxH, nzH] = evalFrontPlanByArc(lerp(ellHLInMid, ellHLOutMid, u), 0.690);
+          return [nxH, 0, nzH];
+        },
         aoFn: (u, v) => {
-          const isOuterFrame = u <= 0.046 || u >= 0.944 || v <= 0.056 || v >= 0.944;
+          const isOuterFrame = u <= 0.031 || u >= 0.967 || v <= 0.056 || v >= 0.944;
           if (isOuterFrame) return 1.00;
-          if (Math.abs(u - 0.40) <= 0.016) return Math.abs(u - 0.40) < 0.004 ? 1.00 : 0.70;
-          if (u < 0.39 && Math.abs(v - 0.38) <= 0.016) return Math.abs(v - 0.38) < 0.004 ? 0.98 : 0.72;
-          // Deep parabolic optical socket shading + bright chrome rim highlight
-          const uLoc = u < 0.40 ? (u - 0.045) / 0.34 : (u - 0.415) / 0.53;
-          const vLoc = u < 0.40 ? (v > 0.38 ? (v - 0.395) / 0.55 : (v - 0.055) / 0.31) : (v - 0.055) / 0.89;
+          if (Math.abs(u - 0.316) <= 0.012) return Math.abs(u - 0.316) < 0.0035 ? 1.00 : 0.72;
+          if (Math.abs(u - 0.786) <= 0.012) return Math.abs(u - 0.786) < 0.0035 ? 1.00 : 0.82;
+          if (u < 0.308 && Math.abs(v - 0.38) <= 0.016) return Math.abs(v - 0.38) < 0.004 ? 0.98 : 0.72;
+          const uLoc = u < 0.316 ? (u - 0.030) / 0.274 : (u < 0.786 ? (u - 0.328) / 0.446 : (u - 0.798) / 0.170);
+          const vLoc = u < 0.316 ? (v > 0.38 ? (v - 0.395) / 0.55 : (v - 0.055) / 0.31) : (v - 0.055) / 0.89;
           const rNorm = Math.hypot((uLoc - 0.5) * 2, (vLoc - 0.5) * 2);
-          return clamp(lerp(0.60, 1.00, smoothstep(0.10, 0.92, rNorm)), 0.58, 1.00);
+          const minAo = u > 0.786 ? 0.82 : 0.60;
+          return clamp(lerp(minAo, 1.00, smoothstep(0.10, 0.92, rNorm)), minAo - 0.02, 1.00);
         },
       },
     );
@@ -2911,8 +3119,8 @@ function evalFrontPlan(s, y) {
 
     // Compact OEM 3D Chrome Bulb Glare-Shield Hoods (`parts.silver`) + Slender Chrome Stalks + Warm Inner Filament Cores (`parts.headlamp`)
     for (const [bx, by, yBotStalk, rCap, rBulb, dCap] of [
-      [0.648, 0.690, 0.612, 0.0165, 0.0110, 0.017], // Outboard main low-beam chrome glare shield
-      [0.532, 0.718, 0.674, 0.0130, 0.0088, 0.016], // Inboard upper high-beam chrome bulb cap
+      [0.726, 0.690, 0.612, 0.0165, 0.0110, 0.017], // Outboard main low-beam chrome glare shield
+      [0.540, 0.718, 0.674, 0.0130, 0.0088, 0.016], // Inboard upper high-beam chrome bulb cap
     ]) {
       const sB = findFrontSForX(bx, by);
       const [xB, zB, nxB, nzB] = evalFrontPlan(sB, by);
@@ -2932,9 +3140,9 @@ function evalFrontPlan(s, y) {
         [xB - nxB * (dCap + 0.001), by - rCap * 0.80, zB - nzB * (dCap + 0.001)],
       ], 0.0022, { radialSegs: 5, aoMult: 0.88 }));
     }
-    // Compact inboard lower clearance/parking wedge bulb (`x = 0.530, y = 0.634`)
+    // Compact inboard lower clearance/parking wedge bulb (`x = 0.540, y = 0.634`)
     {
-      const sP = findFrontSForX(0.530, 0.634);
+      const sP = findFrontSForX(0.540, 0.634);
       const [xP, zP, nxP, nzP] = evalFrontPlan(sP, 0.634);
       addSymmetricTris(parts.headlamp, buildSuperellipsoidTris({
         cx: xP - nxP * 0.014, cy: 0.634, cz: zP - nzP * 0.014,
@@ -2942,21 +3150,27 @@ function evalFrontPlan(s, y) {
       }));
     }
 
-    // Gently Domed Conformal Rounded-Corner (`R = 28 mm`) Crystal Clear Polycarbonate Outer Lens!
-    const yL0 = hlY0 + 0.0040, yL1 = hlY1 - 0.0040, rL = rHL - 0.002;
+    // Gently Domed Conformal One-Piece Rounded-Corner (`R = 26..27 mm`) Crystal Clear Polycarbonate Outer Lens wrapping smoothly onto fender side!
+    const yL0 = hlY0 + 0.0026, yL1 = hlY1 - 0.0026;
+    const rLI = rHLIn - 0.0017, rLO = rHLOut - 0.0017;
     const { tris: hlLens } = buildStructuredPatch(
       (u, v) => {
         const y = lerp(yL0, yL1, v);
-        const ins = circularCornerInset(y, yL0, yL1, rL, rL);
-        const xT = lerp(xHLInAt(y) + 0.0040 + ins, xHLOutAt(y) - 0.0040 - ins, u);
-        const s = findFrontSForX(xT, y);
-        const [x, z, nxH, nzH] = evalFrontPlan(s, y);
-        const dome = 0.0038 * Math.sin(u * Math.PI) * Math.sin(v * Math.PI);
-        return [x - nxH * (0.0024 - dome), y, z - nzH * (0.0024 - dome)];
+        const insI = circularCornerInset(y, yL0, yL1, rLI, rLI);
+        const insO = circularCornerInset(y, yL0, yL1, rLO, rLO);
+        const ell = lerp(ellHLInAt(y) + 0.0026 + insI, ellHLOutAt(y) - 0.0026 - insO, u);
+        const [x, z, nxH, nzH] = evalFrontPlanByArc(ell, y);
+        const dome = 0.0034 * Math.sin(u * Math.PI) * Math.sin(v * Math.PI);
+        return [x - nxH * (0.0022 - dome), y, z - nzH * (0.0022 - dome)];
       },
-      [0.0, 0.14, 0.34, 0.50, 0.66, 0.86, 1.0],
+      [0.0, 0.10, 0.22, 0.34, 0.47, 0.60, 0.73, 0.83, 0.91, 0.96, 1.0],
       ROUND_V_KNOTS,
-      { outwardHintFn: () => [0.22, 0, 0.97] },
+      {
+        outwardHintFn: (u) => {
+          const [, , nxH, nzH] = evalFrontPlanByArc(lerp(ellHLInMid, ellHLOutMid, u), 0.690);
+          return [nxH, 0, nzH];
+        },
+      },
     );
     addSymmetricTris(parts.clearLens, hlLens);
   }
