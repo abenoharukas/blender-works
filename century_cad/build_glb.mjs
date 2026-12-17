@@ -641,11 +641,12 @@ function evalArchCrossSection(Pin, Pout, u, wrapWeight = 1.0) {
 function evalHoodY(x, z) {
   const ax = Math.abs(x);
   const xMax = xHoodSideAt(z);
-  const yBase = yBeltAt(z) + 0.014 * (1.0 - Math.pow(clamp(ax / xMax, 0, 1), 2.0));
-  // Signature GZG50 raised central radiator plateau (`|x| <= 0.415..0.465 m`, +12 mm at cowl -> +36 mm at grille brow!)
-  const platHalfW = lerp(0.472, 0.428, clamp((z - 1.06) / (2.52 - 1.06), 0, 1));
-  const platMaskX = 1.0 - smoothstep(platHalfW - 0.036, platHalfW + 0.022, ax);
-  const platAmpZ = lerp(0.010, 0.036, smoothstep(1.06, 2.48, z)) * smoothstep(1.03, 1.18, z);
+  const yBase = yBeltAt(z) + 0.010 * (1.0 - Math.pow(clamp(ax / xMax, 0, 1), 2.0));
+  // Subtle, dignified GZG50 central hood plateau (+16 mm mid-hood tapering smoothly down to +6 mm at front grille lip!)
+  const platHalfW = lerp(0.472, 0.438, clamp((z - 1.06) / (2.52 - 1.06), 0, 1));
+  const platMaskX = 1.0 - smoothstep(platHalfW - 0.052, platHalfW + 0.022, ax);
+  const noseDrop = 1.0 - 0.62 * smoothstep(2.26, 2.526, z);
+  const platAmpZ = lerp(0.008, 0.017, smoothstep(1.06, 2.24, z)) * smoothstep(1.03, 1.18, z) * noseDrop;
   return yBase + platAmpZ * platMaskX;
 }
 
@@ -679,21 +680,18 @@ function evalHoodY(x, z) {
   emitRolledEdgeFlange(parts.body, Array.from({ length: NV + 1 }, (_, iv) => hoodGrid[NU][iv]), -0.002, -0.009, 0, { flip: true });
   emitRolledEdgeFlange(parts.body, Array.from({ length: NU + 1 }, (_, iu) => hoodGrid[iu][NV]), 0, -0.011, -0.003, { flip: true });
 
-  // Sculpted GZG50 Circular Hood Ornament Medallion on Front Hood Nose (`z = 2.455`)
+  // Authentic GZG50 Flush Flat-Mounted Hood-Nose Crest Medallion (`z = 2.492`, flat on hood front slope, NOT a stand-up star!)
   {
-    const hz = 2.455;
+    const hz = 2.492;
     const hy = evalHoodY(0, hz);
     addSingleTris(parts.silver, buildSuperellipsoidTris({
-      cx: 0, cy: hy + 0.002, cz: hz, rx: 0.022, ry: 0.0035, rz: 0.026, ex: 0.65, ey: 0.55, ez: 0.65, latSegs: 5, lonSegs: 12,
-    }));
-    addSingleTris(parts.silver, buildSuperellipsoidTris({
-      cx: 0, cy: hy + 0.015, cz: hz - 0.002, rx: 0.016, ry: 0.016, rz: 0.0035, ex: 0.72, ey: 0.72, ez: 0.55, rotX: -0.18, latSegs: 6, lonSegs: 14,
+      cx: 0, cy: hy + 0.0018, cz: hz, rx: 0.015, ry: 0.0022, rz: 0.017, ex: 0.55, ey: 0.55, ez: 0.55, latSegs: 5, lonSegs: 12,
     }));
     parts.badgeDecal.addFlatQuad(
-      [-0.012, hy + 0.004, hz + 0.001],
-      [0.012, hy + 0.004, hz + 0.001],
-      [0.012, hy + 0.026, hz - 0.003],
-      [-0.012, hy + 0.026, hz - 0.003],
+      [-0.011, hy + 0.0042, hz + 0.012],
+      [0.011, hy + 0.0042, hz + 0.012],
+      [0.011, hy + 0.0046, hz - 0.012],
+      [-0.011, hy + 0.0046, hz - 0.012],
       [0.04, 0.46], [0.46, 0.46], [0.46, 0.04], [0.04, 0.04], 0.98,
     );
   }
@@ -838,7 +836,9 @@ function emitChromeRockerMoulding(z0, z1, { taperZ0 = 0.004, taperZ1 = 0.004, mi
   //     - Full-arch 180-deg 3D bright chrome wheel-arch lip mouldings (`parts.silver`)
   //     - Razor-horizontal two-tone Kamui Black / Satin-Silver split lines (zero polar sawtooth!)
   //     - Continuous 3D chrome rocker mouldings bridging wheel arches and VIP doors
-  function emitHorizontalCladdingSkirt({ z0AtY, z1AtY, yKnots, flangeZ0 = false, flangeZ1 = false, flangeTop = false }) {
+  function emitHorizontalCladdingSkirt({
+    part = parts.lowerCladding, z0AtY, z1AtY, yKnots, flangeZ0 = false, flangeZ1 = false, flangeTop = false, underReturn = true, aoVal = 1.0,
+  }) {
     const uKnots = [0.0, 0.25, 0.50, 0.75, 1.0];
     const { tris, grid } = buildStructuredPatch(
       (u, y) => {
@@ -849,14 +849,14 @@ function emitChromeRockerMoulding(z0, z1, { taperZ0 = 0.004, taperZ1 = 0.004, mi
       },
       uKnots,
       yKnots,
-      { aoFn: () => 1.0 },
+      { aoFn: () => aoVal },
     );
-    addSymmetricTris(parts.lowerCladding, tris);
+    addSymmetricTris(part, tris);
     const NU = uKnots.length - 1, NV = yKnots.length - 1;
-    if (flangeZ0) emitRolledEdgeFlange(parts.lowerCladding, Array.from({ length: NV + 1 }, (_, iv) => grid[0][iv]), -0.013, 0, 0, { aoOuter: 0.70, aoInner: 0.22 });
-    if (flangeZ1) emitRolledEdgeFlange(parts.lowerCladding, Array.from({ length: NV + 1 }, (_, iv) => grid[NU][iv]), -0.013, 0, 0, { aoOuter: 0.70, aoInner: 0.22 });
-    if (flangeTop) emitRolledEdgeFlange(parts.lowerCladding, Array.from({ length: NU + 1 }, (_, iu) => grid[iu][NV]), -0.010, -0.001, 0, { aoOuter: 0.74, aoInner: 0.24 });
-    emitRolledEdgeFlange(parts.undercarriage, Array.from({ length: NU + 1 }, (_, iu) => grid[iu][0]), -0.028, -0.004, 0, { aoOuter: 0.32, aoInner: 0.18 });
+    if (flangeZ0) emitRolledEdgeFlange(part, Array.from({ length: NV + 1 }, (_, iv) => grid[0][iv]), -0.013, 0, 0, { aoOuter: 0.70, aoInner: 0.22 });
+    if (flangeZ1) emitRolledEdgeFlange(part, Array.from({ length: NV + 1 }, (_, iv) => grid[NU][iv]), -0.013, 0, 0, { aoOuter: 0.70, aoInner: 0.22 });
+    if (flangeTop) emitRolledEdgeFlange(part, Array.from({ length: NU + 1 }, (_, iu) => grid[iu][NV]), -0.010, -0.001, 0, { aoOuter: 0.74, aoInner: 0.24 });
+    if (underReturn) emitRolledEdgeFlange(parts.undercarriage, Array.from({ length: NU + 1 }, (_, iu) => grid[iu][0]), -0.028, -0.004, 0, { aoOuter: 0.32, aoInner: 0.18 });
   }
 
   function buildCenturyFlaredFender({
@@ -965,20 +965,32 @@ function emitChromeRockerMoulding(z0, z1, { taperZ0 = 0.004, taperZ1 = 0.004, mi
     wz: WHEEL_Z_F,
     zFrontAtY: () => Z_SEAM_FRONT_ARCH,
     zRearAtY: () => Z_DOOR_FRONT + 0.0012,
-    ySplitFront: 0.482,
+    ySplitFront: 0.442,
     ySplitRear: 0.296,
     yLipFront: 0.202,
     yLipRear: 0.196,
     isRearQuarter: false,
   });
-  // Front Fender lower satin-silver skirts (ahead of & behind front wheel arch)
+  // Front Fender ahead-of-arch continuation of Sleek 96 mm Bright Chrome Bumper Blade (`y in [0.346, 0.442]`) + Tucked Dark Chin (`y in [0.202, 0.346]`)
   emitHorizontalCladdingSkirt({
+    part: parts.lowerCladding,
     z0AtY: (y) => zArchPlus(WHEEL_Z_F, y),
     z1AtY: () => Z_SEAM_FRONT_ARCH,
-    yKnots: [0.202, 0.240, 0.288, 0.354, 0.418, 0.482],
+    yKnots: [0.346, 0.394, 0.436, 0.442],
     flangeZ1: true,
     flangeTop: true,
+    underReturn: false,
   });
+  emitHorizontalCladdingSkirt({
+    part: parts.trimBlack,
+    z0AtY: (y) => zArchPlus(WHEEL_Z_F, y),
+    z1AtY: () => Z_SEAM_FRONT_ARCH,
+    yKnots: [0.202, 0.274, 0.346],
+    flangeZ1: true,
+    underReturn: true,
+    aoVal: 0.72,
+  });
+  // Front Fender behind-arch Polished Stainless Rocker Sill (`y in [0.196, Y_CLAD_SPLIT]`)
   emitHorizontalCladdingSkirt({
     z0AtY: () => Z_DOOR_FRONT + 0.0012,
     z1AtY: (y) => zArchMinus(WHEEL_Z_F, y),
@@ -992,24 +1004,36 @@ function emitChromeRockerMoulding(z0, z1, { taperZ0 = 0.004, taperZ1 = 0.004, mi
     zFrontAtY: (y) => zRearDoorSeamAt(y) - 0.0012,
     zRearAtY: () => Z_SEAM_REAR_ARCH,
     ySplitFront: 0.296,
-    ySplitRear: 0.502,
+    ySplitRear: 0.466,
     yLipFront: 0.196,
     yLipRear: 0.212,
     isRearQuarter: true,
   });
-  // Rear Quarter lower satin-silver skirts (ahead of & behind rear wheel arch)
+  // Rear Quarter ahead-of-arch Polished Stainless Rocker Sill (`y in [0.196, Y_CLAD_SPLIT]`)
   emitHorizontalCladdingSkirt({
     z0AtY: (y) => zArchPlus(WHEEL_Z_R, y),
     z1AtY: (y) => zRearDoorSeamAt(y) - 0.0012,
     yKnots: [0.196, 0.232, 0.264, Y_CLAD_SPLIT],
     flangeZ1: true,
   });
+  // Rear Quarter behind-arch continuation of Sleek 112 mm Bright Chrome Bumper Blade (`y in [0.354, 0.466]`) + Tucked Dark Apron (`y in [0.212, 0.354]`)
   emitHorizontalCladdingSkirt({
+    part: parts.lowerCladding,
     z0AtY: () => Z_SEAM_REAR_ARCH,
     z1AtY: (y) => zArchMinus(WHEEL_Z_R, y),
-    yKnots: [0.212, 0.255, 0.340, 0.415, 0.502],
+    yKnots: [0.354, 0.410, 0.460, 0.466],
     flangeZ0: true,
     flangeTop: true,
+    underReturn: false,
+  });
+  emitHorizontalCladdingSkirt({
+    part: parts.trimBlack,
+    z0AtY: () => Z_SEAM_REAR_ARCH,
+    z1AtY: (y) => zArchMinus(WHEEL_Z_R, y),
+    yKnots: [0.212, 0.282, 0.354],
+    flangeZ0: true,
+    underReturn: true,
+    aoVal: 0.72,
   });
 
   // Front-fender & rear-quarter chrome rocker moulding segments meeting wheel-arch chrome lips!
@@ -1688,7 +1712,7 @@ function emitChromeRockerMoulding(z0, z1, { taperZ0 = 0.004, taperZ1 = 0.004, mi
 //    Radiator Grille, Multi-Reflector Crystal Headlamps & Lower Bumper Lamps
 // ============================================================================
 const FRONT_SC = 0.68;
-const S_F_WRAP = 0.715;
+const S_F_TURN_WRAP = 0.720;
 
 function evalFrontPlan(s, y) {
   const sC = FRONT_SC;
@@ -1697,26 +1721,26 @@ function evalFrontPlan(s, y) {
   const ySide = clamp(y, 0.202, yFenderSeamAt(zCorner));
 
   let zNose;
-  if (y >= 0.566) {
-    const tU = clamp((y - 0.566) / (0.865 - 0.566), 0, 1);
+  if (y >= 0.556) {
+    const tU = clamp((y - 0.556) / (0.855 - 0.556), 0, 1);
     zNose = lerp(2.570, 2.526, Math.pow(tU, 1.08));
-  } else if (y >= 0.548) {
-    zNose = lerp(2.628, 2.570, smoothstep(0.548, 0.566, y));
-  } else if (y >= 0.514) {
-    const rub = 0.007 * smoothstep(0.514, 0.520, y) * (1.0 - smoothstep(0.542, 0.548, y));
-    zNose = 2.628 + rub;
-  } else if (y >= 0.482) {
-    zNose = 2.626;
-  } else if (y >= 0.350) {
-    const tM = (0.482 - y) / (0.482 - 0.350);
-    zNose = lerp(2.624, 2.596, Math.pow(tM, 1.15));
+  } else if (y >= 0.538) {
+    zNose = lerp(2.628, 2.570, smoothstep(0.538, 0.556, y));
+  } else if (y >= 0.442) {
+    // Kamui Black upper front bumper bar (`y in [0.442, 0.538]`)
+    zNose = 2.630;
+  } else if (y >= 0.346) {
+    // Sleek 96 mm Bright Chrome middle front bumper blade (`y in [0.346, 0.442]`)
+    const tM = (0.442 - y) / (0.442 - 0.346);
+    zNose = lerp(2.635, 2.612, Math.pow(tM, 1.15));
   } else {
-    const tL = clamp((0.350 - y) / (0.350 - 0.202), 0, 1);
-    zNose = lerp(2.596, 2.512, Math.pow(tL, 1.40));
+    // Tucked dark under-bumper chin spoiler (`y in [0.202, 0.346]`)
+    const tL = clamp((0.346 - y) / (0.346 - 0.202), 0, 1);
+    zNose = lerp(2.606, 2.512, Math.pow(tL, 1.35));
   }
 
-  const shelfProud = y <= 0.566 ? 0.012 * smoothstep(0.566, 0.544, y) * smoothstep(0.20, 0.30, y) : 0.0;
-  const cornerTuck = -0.004 * Math.pow(clamp((0.360 - y) / 0.158, 0, 1), 1.4);
+  const shelfProud = y <= 0.556 ? 0.012 * smoothstep(0.556, 0.536, y) * smoothstep(0.20, 0.30, y) : 0.0;
+  const cornerTuck = -0.004 * Math.pow(clamp((0.346 - y) / 0.144, 0, 1), 1.4);
 
   if (s >= sC) {
     const u = (s - sC) / (1.0 - sC);
@@ -1737,7 +1761,6 @@ function evalFrontPlan(s, y) {
   const p0x = 0.0, p0z = zNose;
   const p1x = 0.66 * xCorner, p1z = zNose;
   const p3x = xCorner, p3z = zCorner;
-  // Preserve exact G^1 tangent direction `(dxFlank, dzFlank)` at `s = sC` while clamping Z chord to avoid overshoot!
   const maxDz2 = Math.max(0.008, 0.72 * Math.abs(zNose - p3z));
   const L2 = Math.min((sC / 3.0) * Math.abs(dzFlank), maxDz2);
   const scale2 = Math.abs(dzFlank) > 1e-5 ? L2 / Math.abs(dzFlank) : (sC / 3.0);
@@ -1784,25 +1807,36 @@ function evalFrontPlan(s, y) {
     return [xC, yT, zT];
   }
 
-  // World-X aligned front grid columns (`u <= 0.56` -> exact X in `[0..0.785 m]`)!
-  const X_F_MAX = 0.785;
-  const fXTargets = [0.000, 0.186, 0.318, 0.408, 0.440, 0.464, 0.620, 0.752, X_F_MAX];
+  // World-X aligned front grid columns (`u <= 0.56` -> exact X in `[0..0.816 m]`):
+  //   iu=0: 0.000, iu=1: 0.176, iu=2: 0.422 (grille outer!), iu=3: 0.456 (headlamp inner! only 34 mm black pillar!),
+  //   iu=4: 0.548 (lower intake/fog outer), iu=5: 0.564 (lower clear turn inner), iu=6: 0.808 (headlamp outer!),
+  //   iu=7: 0.816, iu=8: 0.62, iu=9: FRONT_SC (0.68), iu=10: S_F_TURN_WRAP (0.720), iu=11: 0.80, iu=12: 0.88, iu=13: 1.00
+  const X_F_MAX = 0.816;
+  const fXTargets = [0.000, 0.176, 0.422, 0.456, 0.548, 0.564, 0.808, X_F_MAX];
   const uKnotsF = [
     ...fXTargets.map((xx) => (xx / X_F_MAX) * 0.56),
-    0.62, FRONT_SC, S_F_WRAP, 0.78, 0.88, 1.00,
+    0.62, FRONT_SC, S_F_TURN_WRAP, 0.80, 0.88, 1.00,
   ];
+  // iv indices:
+  //   0..2: [0.202..0.346] dark tucked lower chin spoiler (`trimBlack`)
+  //   2..6: [0.346..0.436] sleek 96 mm bright chrome front bumper blade (`lowerCladding`), lower pockets at iv 3..5 (`[0.368..0.422]`)
+  //   6..7: [0.436..0.442] crisp bright chrome top bumper bead (`silver`)
+  //   7..18: [0.442..0.840] Kamui Black upper bumper bar + thin hood-lip grille header + solid black outer fender cheeks (`body`)!
+  //     - Flank amber side-marker at iu 11..12 (`s in [0.80..0.88]`), iv 8..9 (`y in [0.468..0.490]`)
+  //     - Full-proportion 228 mm tall tapered 5-bar V12 grille at iu 0..2 (`|x| <= 0.422`), iv 12..16 (`y in [0.586..0.814]`)
+  //     - Generous 352 x 194 mm inset rounded-rect crystal headlamp at iu 3..6 (`x in [0.456..0.808]`), iv 13..15 (`y in [0.594..0.788]`)
   const yKnotsF = [
-    0.202, 0.240, 0.288,
-    0.354, 0.392, 0.432,
-    0.482,
-    0.514, 0.520, 0.542, 0.548,
-    0.566, 0.590,
-    0.688, 0.786,
-    0.812, 0.832, 0.848,
+    0.202, 0.272, 0.346,
+    0.368, 0.395, 0.422,
+    0.436, 0.442,
+    0.468, 0.490,
+    0.538, 0.556,
+    0.586, 0.594, 0.691, 0.788, 0.814,
+    0.828, 0.840,
   ];
 
   function frontSFromU(u, y) {
-    const yC = clamp(y, 0.202, 0.786);
+    const yC = clamp(y, 0.202, 0.814);
     if (u <= 0.560001) return findFrontSForX((u / 0.56) * X_F_MAX, yC);
     if (u < FRONT_SC) {
       const sMax = findFrontSForX(X_F_MAX, yC);
@@ -1812,7 +1846,7 @@ function evalFrontPlan(s, y) {
   }
 
   const evalFrontFasciaPt = (u, yRef) => {
-    if (yRef <= 0.786) {
+    if (yRef <= 0.814) {
       const s = frontSFromU(u, yRef);
       const [x0, z0] = evalFrontPlan(s, yRef);
       if (u >= 0.999) {
@@ -1821,13 +1855,13 @@ function evalFrontPlan(s, y) {
       }
       return [x0, yRef, z0];
     }
-    const sTop = frontSFromU(u, 0.786);
+    const sTop = frontSFromU(u, 0.814);
     const [xTop, yTop, zTop] = evalFrontTopSeam(sTop);
-    const fU = (yRef - 0.786) / (0.848 - 0.786);
-    const y = lerp(0.786, yTop, fU);
+    const fU = (yRef - 0.814) / (0.840 - 0.814);
+    const y = lerp(0.814, yTop, fU);
     const [xPlan, zPlan] = evalFrontPlan(sTop, y);
     const flankMask = 1.0 - smoothstep(FRONT_SC - 0.10, FRONT_SC, sTop);
-    const wHdr = smoothstep(0.35, 1.0, fU) * flankMask;
+    const wHdr = smoothstep(0.25, 1.0, fU) * flankMask;
     const x = lerp(xPlan, xTop, wHdr);
     const z = lerp(zPlan, zTop, wHdr);
     if (u >= 0.999) {
@@ -1838,17 +1872,13 @@ function evalFrontPlan(s, y) {
   };
 
   const isFrontOpeningCell = (iu, iv) => (
-    // Lower cooling grille (`x in [0.186, 0.440]`, `y in [0.354, 0.432]` -> iu 1..4, iv 3..5)
     (iu >= 1 && iu < 4 && iv >= 3 && iv < 5) ||
-    // Lower fog + turn signal (`x in [0.464, 0.785]`, `y in [0.354, 0.432]` -> iu 5..8, iv 3..5)
-    (iu >= 5 && iu < 8 && iv >= 3 && iv < 5) ||
-    // Proud V12 Radiator Grille opening (`x in [0.000, 0.408]`, `y in [0.590, 0.848]` -> iu 0..3, iv 12..17)
-    (iu >= 0 && iu < 3 && iv >= 12 && iv < 17) ||
-    // Rectangular Multi-Reflector Headlamp + Wraparound Corner Marker (`iu 4..11` -> `s <= S_F_WRAP`, `y in [0.590, 0.786]` -> iv 12..14)
-    (iu >= 4 && iu < 11 && iv >= 12 && iv < 14)
+    (iu >= 5 && iu < 10 && iv >= 3 && iv < 5) ||
+    (iu >= 0 && iu < 2 && iv >= 12 && iv < 16) ||
+    (iu >= 3 && iu < 6 && iv >= 13 && iv < 15)
   );
 
-  // Upper Kamui Black Front Fascia (`y >= 0.482`, `iv >= 6`, excluding chrome rub-strip `iv === 8`)
+  // 1) Upper Kamui Black Front Bumper Bar, Outer Fender Cheeks & Thin Grille Lip (`iv >= 7`, `y >= 0.442`)
   const { tris: fUpperTris, grid: fGrid } = buildStructuredPatch(
     evalFrontFasciaPt,
     uKnotsF,
@@ -1856,54 +1886,36 @@ function evalFrontPlan(s, y) {
     {
       centerSymX: true,
       outwardHintFn: (u, yRef) => {
-        const s = frontSFromU(u, Math.min(0.786, yRef));
-        const [, , nxH, nzH] = evalFrontPlan(s, Math.min(0.786, yRef));
-        const nyH = yRef >= 0.548 && yRef <= 0.566 ? 0.82 : yRef > 0.78 ? 0.35 : 0.0;
+        const s = frontSFromU(u, Math.min(0.814, yRef));
+        const [, , nxH, nzH] = evalFrontPlan(s, Math.min(0.814, yRef));
+        const nyH = yRef >= 0.538 && yRef <= 0.556 ? 0.82 : yRef > 0.80 ? 0.35 : 0.0;
         return [nxH, nyH, nzH];
       },
       skipCellFn: (_u0, _u1, _y0, _y1, iu, iv) => (
-        iv < 6 || iv === 8 || isFrontOpeningCell(iu, iv)
+        iv < 7 || isFrontOpeningCell(iu, iv) || (iu === 11 && iv === 8)
       ),
       aoFn: () => 1.0,
     },
   );
   addSymmetricTris(parts.body, fUpperTris);
 
-  // Wraparound 3D Bright Chrome Front Bumper Rub-Strip (`iv === 8`, `y in [0.520, 0.542]`) + Amber Flank Marker!
-  const { tris: fChromeRub } = buildStructuredPatch(
-    evalFrontFasciaPt,
-    uKnotsF,
-    [0.514, 0.520, 0.542, 0.548],
-    {
-      centerSymX: true,
-      outwardHintFn: (u, yRef) => {
-        const s = frontSFromU(u, yRef);
-        const [, , nxH, nzH] = evalFrontPlan(s, yRef);
-        return [nxH, 0.0, nzH];
-      },
-      skipCellFn: (_u0, _u1, _y0, _y1, iu, iv) => iv !== 1 || (iu === 12),
-      aoFn: () => 1.0,
-    },
-  );
-  addSymmetricTris(parts.silver, fChromeRub);
-
-  // Amber Front Bumper Flank Side-Marker (`iu === 12`, `s in [0.78, 0.88]`, `y in [0.520, 0.542]`)
+  // Authentic GZG50 Small Rectangular Amber Side-Marker on Black Upper Bumper Flank (`iu === 11, iv === 8`: `s in [0.80, 0.88], y in [0.468, 0.490]`)
   {
     const { tris: fSideAmb } = buildStructuredPatch(
       (u, v) => {
-        const y = lerp(0.520, 0.542, v);
-        const s = lerp(0.78, 0.88, u);
+        const y = lerp(0.468, 0.490, v);
+        const s = lerp(0.80, 0.88, u);
         const [x, z, nxH, nzH] = evalFrontPlan(s, y);
-        return [x + nxH * 0.0012, y, z + nzH * 0.0012];
+        return [x + nxH * 0.0010, y, z + nzH * 0.0010];
       },
       2, 1,
-      { outwardHintFn: () => [1.0, 0, 0.15] },
+      { outwardHintFn: () => [1.0, 0, 0.12] },
     );
     addSymmetricTris(parts.amber, fSideAmb);
   }
 
-  // Lower Metallic Satin-Silver Front Bumper Valence (`iv < 6`, `y in [0.202, 0.482]`)
-  const { tris: fLowerTris } = buildStructuredPatch(
+  // 2) Bright Chrome Top Bumper Bead (`iv === 6`, `y in [0.436, 0.442]`)
+  const { tris: fChromeBead } = buildStructuredPatch(
     evalFrontFasciaPt,
     uKnotsF,
     yKnotsF,
@@ -1912,20 +1924,55 @@ function evalFrontPlan(s, y) {
       outwardHintFn: (u, yRef) => {
         const s = frontSFromU(u, yRef);
         const [, , nxH, nzH] = evalFrontPlan(s, yRef);
-        const nyH = yRef < 0.30 ? -0.35 : 0.0;
-        return [nxH, nyH, nzH];
+        return [nxH, 0.15, nzH];
       },
-      skipCellFn: (_u0, _u1, _y0, _y1, iu, iv) => iv >= 6 || isFrontOpeningCell(iu, iv),
+      skipCellFn: (_u0, _u1, _y0, _y1, _iu, iv) => iv !== 6,
       aoFn: () => 1.0,
     },
   );
-  addSymmetricTris(parts.lowerCladding, fLowerTris);
+  addSymmetricTris(parts.silver, fChromeBead);
 
-  emitRolledEdgeFlange(parts.body, Array.from({ length: yKnotsF.length - 6 }, (_, k) => fGrid[uKnotsF.length - 1][6 + k]), -0.014, 0, 0);
-  emitRolledEdgeFlange(parts.lowerCladding, Array.from({ length: 7 }, (_, k) => fGrid[uKnotsF.length - 1][k]), -0.014, 0, 0);
+  // 3) Sleek 96 mm Bright Chrome Middle Front Bumper Blade (`iv in [2..6)`, `y in [0.346, 0.436]`)
+  const { tris: fChromeBand } = buildStructuredPatch(
+    evalFrontFasciaPt,
+    uKnotsF,
+    yKnotsF,
+    {
+      centerSymX: true,
+      outwardHintFn: (u, yRef) => {
+        const s = frontSFromU(u, yRef);
+        const [, , nxH, nzH] = evalFrontPlan(s, yRef);
+        return [nxH, 0.0, nzH];
+      },
+      skipCellFn: (_u0, _u1, _y0, _y1, iu, iv) => iv < 2 || iv >= 6 || isFrontOpeningCell(iu, iv),
+      aoFn: () => 1.0,
+    },
+  );
+  addSymmetricTris(parts.lowerCladding, fChromeBand);
+
+  // 4) Tucked Dark Under-Bumper Chin Spoiler (`iv < 2`, `y in [0.202, 0.346]`)
+  const { tris: fDarkChin } = buildStructuredPatch(
+    evalFrontFasciaPt,
+    uKnotsF,
+    yKnotsF,
+    {
+      centerSymX: true,
+      outwardHintFn: (u, yRef) => {
+        const s = frontSFromU(u, yRef);
+        const [, , nxH, nzH] = evalFrontPlan(s, yRef);
+        return [nxH, -0.35, nzH];
+      },
+      skipCellFn: (_u0, _u1, _y0, _y1, _iu, iv) => iv >= 2,
+      aoFn: () => 0.72,
+    },
+  );
+  addSymmetricTris(parts.trimBlack, fDarkChin);
+
+  emitRolledEdgeFlange(parts.body, Array.from({ length: yKnotsF.length - 7 }, (_, k) => fGrid[uKnotsF.length - 1][7 + k]), -0.014, 0, 0);
+  emitRolledEdgeFlange(parts.lowerCladding, Array.from({ length: 5 }, (_, k) => fGrid[uKnotsF.length - 1][2 + k]), -0.014, 0, 0);
+  emitRolledEdgeFlange(parts.trimBlack, Array.from({ length: 3 }, (_, k) => fGrid[uKnotsF.length - 1][k]), -0.014, 0, 0);
   emitRolledEdgeFlange(parts.undercarriage, Array.from({ length: uKnotsF.length }, (_, iu) => fGrid[iu][0]), 0, 0.004, -0.032, { aoOuter: 0.32, aoInner: 0.18 });
 
-  // Vertex-welded 3D pocket extruder on `fGrid`
   function emitFrontPocket(iu0, iu1, iv0, iv1, lipPart, cavPart, depth = 0.036, lipDepth = 0.006) {
     const emitSymQ = (part, p0, p1, p2, p3, ao) => {
       part.addFlatQuad(p0, p1, p2, p3, [0, 0], [1, 0], [1, 1], [0, 1], ao);
@@ -1933,8 +1980,8 @@ function evalFrontPlan(s, y) {
     };
     const stagePt = (iu, iv, d) => {
       const g = fGrid[iu][iv];
-      const s = frontSFromU(uKnotsF[iu], Math.min(0.786, g[1]));
-      const [, , nxH, nzH] = evalFrontPlan(s, Math.min(0.786, g[1]));
+      const s = frontSFromU(uKnotsF[iu], Math.min(0.814, g[1]));
+      const [, , nxH, nzH] = evalFrontPlan(s, Math.min(0.814, g[1]));
       return [g[0] - nxH * d, g[1], g[2] - nzH * d];
     };
     const edges = [];
@@ -1947,7 +1994,7 @@ function evalFrontPlan(s, y) {
     for (const [[aU, aV], [bU, bV]] of edges) {
       const a0 = stagePt(aU, aV, 0), b0 = stagePt(bU, bV, 0);
       const a1 = stagePt(aU, aV, lipDepth), b1 = stagePt(bU, bV, lipDepth);
-      const a2 = stagePt(aU, aV, depth), b2 = stagePt(bU, bV, depth);
+      const a2 = stagePt(aU, aV, depth), b2 = stagePt(aU, aV, depth);
       emitSymQ(lipPart, a0, b0, b1, a1, 0.90);
       emitSymQ(cavPart, a1, b1, b2, a2, 0.30);
     }
@@ -1958,276 +2005,294 @@ function evalFrontPlan(s, y) {
     }
   }
 
-  // 9A. Lower Cooling Intakes (`iu 1..4, iv 3..5`) + Horizontal Slats
+  // 9A. Lower Chrome-Bumper Cooling Intake + Inboard Fog Lamp (`iu 1..4, iv 3..5`: `x in [0.176, 0.548], y in [0.368, 0.422]`)
   emitFrontPocket(1, 4, 3, 5, parts.lowerCladding, parts.trimBlack, 0.042, 0.005);
-  for (const ry of [0.378, 0.406]) {
+  for (const ry of [0.385, 0.405]) {
     const { tris: lSlat } = buildStructuredPatch(
       (u, v) => {
-        const y = ry + lerp(-0.0026, 0.0026, v);
-        const s = findFrontSForX(lerp(0.190, 0.436, u), y);
+        const y = ry + lerp(-0.0022, 0.0022, v);
+        const s = findFrontSForX(lerp(0.180, 0.465, u), y);
         const [x, z, nxH, nzH] = evalFrontPlan(s, y);
         const d = v === 0.5 ? 0.010 : 0.018;
         return [x - nxH * d, y, z - nzH * d];
       },
       3, [0.0, 0.5, 1.0],
-      { outwardHintFn: () => [0.1, 0.1, 0.98], aoFn: (_u, v) => (v === 0.5 ? 0.72 : 0.30) },
+      { outwardHintFn: () => [0.1, 0.1, 0.98], aoFn: (_u, v) => (v === 0.5 ? 0.68 : 0.28) },
     );
     addSymmetricTris(parts.trimBlack, lSlat);
   }
-
-  // 9B. Lower Bumper Fog + Turn-Signal Units (`iu 5..8, iv 3..5`)
-  emitFrontPocket(5, 8, 3, 5, parts.lowerCladding, parts.silver, 0.022, 0.004);
   {
     const { tris: fogRefl } = buildStructuredPatch(
       (u, v) => {
-        const y = lerp(0.358, 0.428, v);
-        const s = findFrontSForX(lerp(0.468, 0.645, u), y);
+        const y = lerp(0.371, 0.419, v);
+        const s = findFrontSForX(lerp(0.468, 0.544, u), y);
         const [x, z, nxH, nzH] = evalFrontPlan(s, y);
-        return [x - nxH * 0.012, y, z - nzH * 0.012];
-      },
-      4, 2,
-      { outwardHintFn: () => [0.25, 0, 0.96], aoFn: () => 0.96 },
-    );
-    const { tris: turnAmb } = buildStructuredPatch(
-      (u, v) => {
-        const y = lerp(0.358, 0.428, v);
-        const s = findFrontSForX(lerp(0.645, 0.781, u), y);
-        const [x, z, nxH, nzH] = evalFrontPlan(s, y);
-        return [x - nxH * 0.011, y, z - nzH * 0.011];
+        const d = 0.009 + 0.007 * Math.sin(u * Math.PI) * Math.sin(v * Math.PI);
+        return [x - nxH * d, y, z - nzH * d];
       },
       3, 2,
-      { outwardHintFn: () => [0.38, 0, 0.92], aoFn: () => 0.96 },
+      { outwardHintFn: () => [0.22, 0, 0.97], aoFn: () => 0.96 },
     );
-    const { tris: lowCover } = buildStructuredPatch(
+    const { tris: fogLens } = buildStructuredPatch(
       (u, v) => {
-        const y = lerp(0.356, 0.430, v);
-        const s = findFrontSForX(lerp(0.466, 0.783, u), y);
+        const y = lerp(0.370, 0.420, v);
+        const s = findFrontSForX(lerp(0.466, 0.546, u), y);
         const [x, z, nxH, nzH] = evalFrontPlan(s, y);
-        return [x - nxH * 0.0035, y, z - nzH * 0.0035];
+        return [x - nxH * 0.0032, y, z - nzH * 0.0032];
       },
-      6, 2,
-      { outwardHintFn: () => [0.3, 0, 0.95] },
+      3, 2,
+      { outwardHintFn: () => [0.22, 0, 0.97] },
     );
     addSymmetricTris(parts.headlamp, fogRefl);
-    addSymmetricTris(parts.amber, turnAmb);
-    addSymmetricTris(parts.clearLens, lowCover);
+    addSymmetricTris(parts.clearLens, fogLens);
   }
 
-  // 9C. Flush Conformal Architectural Chrome V12 Radiator Grille (`iu 0..3, iv 12..17`: `x in [-0.408, +0.408]`)
-  emitFrontPocket(0, 3, 12, 17, parts.silver, parts.trimBlack, 0.036, 0.008);
+  // 9B. Authentic GZG50 Lower Chrome-Bumper Clear/Silver-Fluted Cornering & Turn-Signal Unit (`81511/81521`: `iu 5..10, iv 3..5`)
+  emitFrontPocket(5, 10, 3, 5, parts.silver, parts.silver, 0.022, 0.004);
   {
-    // Conformal 3D Beveled Chrome Radiator Surround Frame (bottom bar + side jambs + sculpted upper hood-brow bar, flush under hood plateau!)
-    const { tris: gBotBar } = buildStructuredPatch(
+    // Clear/Silver-White Fluted Reflector Housing (`x = 0.566` around corner to `S_F_TURN_WRAP`)
+    const { tris: lowTurnSilver } = buildStructuredPatch(
       (u, v) => {
-        const x = u * 0.414;
-        const y = lerp(0.583, 0.600, v);
-        const s = findFrontSForX(x, y);
-        const [, z] = evalFrontPlan(s, y);
-        const dz = 0.006 * Math.sin(v * Math.PI);
-        return [x, y, z + dz];
+        const y = lerp(0.371, 0.419, v);
+        const s0 = findFrontSForX(0.566, y);
+        const s = lerp(s0, S_F_TURN_WRAP, u);
+        const [x, z, nxH, nzH] = evalFrontPlan(s, y);
+        const flute = 0.0008 * Math.cos(u * 14 * Math.PI);
+        return [x - nxH * (0.011 + flute), y, z - nzH * (0.011 + flute)];
       },
-      6, [0.0, 0.35, 0.70, 1.0],
-      { centerSymX: true, outwardHintFn: () => [0, 0.1, 0.99], aoFn: () => 1.0 },
-    );
-    addSymmetricTris(parts.silver, gBotBar);
-
-    const { tris: gSideBar } = buildStructuredPatch(
-      (u, v) => {
-        const x = lerp(0.396, 0.412, u);
-        const zH = zNoseHeaderAt(x);
-        const yH = evalHoodY(x, zH);
-        const y = lerp(0.586, yH - 0.003, v);
-        const s = findFrontSForX(x, Math.min(0.786, y));
-        const [, zP] = evalFrontPlan(s, Math.min(0.786, y));
-        const zBase = lerp(zP, zH, smoothstep(0.72, 1.0, v));
-        const dz = 0.0045 * Math.sin(u * Math.PI);
-        return [x, y, zBase + dz];
-      },
-      [0.0, 0.35, 0.70, 1.0], 6,
-      { outwardHintFn: () => [0.25, 0.05, 0.96], aoFn: () => 1.0 },
-    );
-    addSymmetricTris(parts.silver, gSideBar);
-
-    // Sculpted flush chrome hood-brow bar crowning the V12 grille beneath the raised hood nose
-    const { tris: gTopBrow } = buildStructuredPatch(
-      (u, v) => {
-        const x = u * 0.412;
-        const zH = zNoseHeaderAt(x);
-        const yH = evalHoodY(x, zH);
-        const y = lerp(yH - 0.023, yH - 0.001, v);
-        const s = findFrontSForX(x, 0.786);
-        const [, zP] = evalFrontPlan(s, 0.786);
-        const zBase = lerp(zP - 0.004, zH, v);
-        const dz = 0.0048 * Math.sin(v * Math.PI);
-        return [x, y, zBase + dz];
-      },
-      [0.0, 0.25, 0.50, 0.75, 0.88, 0.95, 1.0], [0.0, 0.35, 0.70, 1.0],
-      { centerSymX: true, outwardHintFn: () => [0, 0.25, 0.96], aoFn: () => 1.0 },
-    );
-    addSymmetricTris(parts.silver, gTopBrow);
-
-    // 4 Recessed Dark-Gunmetal Horizontal Backing Lattice Bars (so 25 vertical chrome waterfall slats pop cleanly!)
-    for (const hy of [0.635, 0.686, 0.738, 0.790]) {
-      const { tris: hBar } = buildStructuredPatch(
-        (u, v) => {
-          const y = hy + lerp(-0.0026, 0.0026, v);
-          const s = findFrontSForX(u * 0.396, Math.min(0.786, y));
-          const [x, z] = evalFrontPlan(s, Math.min(0.786, y));
-          return [x, y, z - 0.011 + (v === 0.5 ? 0.003 : 0.0)];
+      8, 2,
+      {
+        outwardHintFn: (u) => {
+          const [, , nxH, nzH] = evalFrontPlan(lerp(0.40, S_F_TURN_WRAP, u), 0.395);
+          return [nxH, 0, nzH];
         },
-        5, [0.0, 0.5, 1.0],
-        { centerSymX: true, outwardHintFn: () => [0, 0, 1], aoFn: () => 0.46 },
-      );
-      addSymmetricTris(parts.trimBlack, hBar);
+        aoFn: () => 0.98,
+      },
+    );
+    addSymmetricTris(parts.headlamp, lowTurnSilver);
+
+    // Discreet Internal Amber Turn-Signal Bulb Glint behind Clear Lens (`x = 0.65`)
+    {
+      const sA = findFrontSForX(0.655, 0.395);
+      const [xA, zA, nxA, nzA] = evalFrontPlan(sA, 0.395);
+      addSymmetricTris(parts.amber, buildSuperellipsoidTris({
+        cx: xA - nxA * 0.010, cy: 0.395, cz: zA - nzA * 0.010, rx: 0.020, ry: 0.012, rz: 0.008, latSegs: 4, lonSegs: 8,
+      }));
     }
 
-    // 25 Slender Vertical Bright-Chrome Waterfall Bars (`k = 0..12` mirrored -> 25 bars)
-    for (let k = 0; k <= 12; k++) {
-      const bx = k * 0.0320;
-      const hw = k === 0 ? 0.0028 : 0.0014;
-      const zH = zNoseHeaderAt(bx);
-      const yTopBar = evalHoodY(bx, zH) - 0.025;
-      const yBotBar = 0.598;
-      const yMid = 0.5 * (yTopBar + yBotBar);
-      const hh = 0.5 * (yTopBar - yBotBar);
-      const s = findFrontSForX(bx, 0.715);
-      const [, zMid] = evalFrontPlan(s, 0.715);
+    // Flush Outer Clear Fluted Cover Lens over `81511/81521` Lower Turn/Cornering Unit
+    const { tris: lowTurnCover } = buildStructuredPatch(
+      (u, v) => {
+        const y = lerp(0.369, 0.421, v);
+        const s0 = findFrontSForX(0.565, y);
+        const s = lerp(s0, S_F_TURN_WRAP + 0.001, u);
+        const [x, z, nxH, nzH] = evalFrontPlan(s, y);
+        return [x - nxH * 0.0022, y, z - nzH * 0.0022];
+      },
+      8, 2,
+      {
+        outwardHintFn: (u) => {
+          const [, , nxH, nzH] = evalFrontPlan(lerp(0.40, S_F_TURN_WRAP + 0.001, u), 0.395);
+          return [nxH, 0, nzH];
+        },
+      },
+    );
+    addSymmetricTris(parts.clearLens, lowTurnCover);
+  }
+
+  // 9C. Full-Proportion Authentic GZG50 Tapered Rounded-Trapezoid V12 Radiator Grille (`iu 0..2, iv 12..16`: `y in [0.586, 0.814]`)
+  //     5 Bright Horizontal Chrome Bars + Recessed Fine Dark Egg-Crate Micro-Mesh + Central Gold Phoenix Shield!
+  emitFrontPocket(0, 2, 12, 16, parts.body, parts.trimBlack, 0.036, 0.004);
+  {
+    const yG0 = 0.588, yG1 = 0.812;
+    const xGrilleOuterAt = (y) => {
+      const tY = clamp((y - yG0) / (yG1 - yG0), 0, 1);
+      const cornerRound = 0.018 * Math.pow(clamp((0.18 - tY) / 0.18, 0, 1), 2.0)
+        + 0.008 * Math.pow(clamp((tY - 0.88) / 0.12, 0, 1), 2.0);
+      return lerp(0.390, 0.420, tY) - cornerRound;
+    };
+
+    const { tris: gSpandrel } = buildStructuredPatch(
+      (u, v) => {
+        const y = lerp(0.586, 0.814, v);
+        const xIn = xGrilleOuterAt(y) - 0.002;
+        const x = lerp(xIn, 0.4225, u);
+        const s = findFrontSForX(x, y);
+        const [, z] = evalFrontPlan(s, y);
+        return [x, y, z - 0.0004];
+      },
+      2, 8,
+      { outwardHintFn: () => [0.15, 0, 0.98], aoFn: () => 1.0 },
+    );
+    addSymmetricTris(parts.body, gSpandrel);
+
+    const { tris: gSideChrome } = buildStructuredPatch(
+      (u, v) => {
+        const y = lerp(yG0, yG1, v);
+        const xOut = xGrilleOuterAt(y);
+        const x = lerp(xOut - 0.015, xOut + 0.001, u);
+        const s = findFrontSForX(x, y);
+        const [, z] = evalFrontPlan(s, y);
+        return [x, y, z + 0.0048 * Math.sin(u * Math.PI)];
+      },
+      [0.0, 0.35, 0.70, 1.0], 8,
+      { outwardHintFn: () => [0.22, 0, 0.97], aoFn: () => 1.0 },
+    );
+    addSymmetricTris(parts.silver, gSideChrome);
+
+    for (const [yBar0, yBar1] of [[yG0 - 0.001, yG0 + 0.012], [yG1 - 0.014, yG1 + 0.001]]) {
+      const { tris: gHFrame } = buildStructuredPatch(
+        (u, v) => {
+          const y = lerp(yBar0, yBar1, v);
+          const x = u * xGrilleOuterAt(clamp(y, yG0, yG1));
+          const s = findFrontSForX(x, clamp(y, yG0, yG1));
+          const [, z] = evalFrontPlan(s, clamp(y, yG0, yG1));
+          return [x, y, z + 0.0050 * Math.sin(v * Math.PI)];
+        },
+        6, [0.0, 0.35, 0.70, 1.0],
+        { centerSymX: true, outwardHintFn: () => [0, 0.1, 0.99], aoFn: () => 1.0 },
+      );
+      addSymmetricTris(parts.silver, gHFrame);
+    }
+
+    // Recessed Fine Dark-Gunmetal Vertical Micro-Mesh (`k = 0..18` mirrored -> 37 ultra-fine vertical mesh ribs behind the 5 horizontal chrome bars!)
+    for (let k = 0; k <= 18; k++) {
+      const bx = k * 0.0212;
+      if (bx > 0.386) continue;
+      const s = findFrontSForX(bx, 0.700);
+      const [, zMid] = evalFrontPlan(s, 0.700);
       if (k === 0) {
-        addBox(parts.silver, 0, yMid, zMid + 0.001, hw, hh, 0.005, 1.0);
+        addBox(parts.trimBlack, 0, 0.700, zMid - 0.010, 0.0014, 0.100, 0.004, 0.56);
       } else {
         for (const sgn of [1, -1]) {
-          addBox(parts.silver, sgn * bx, yMid, zMid + 0.001, hw, hh, 0.005, 1.0);
+          addBox(parts.trimBlack, sgn * bx, 0.700, zMid - 0.010, 0.0011, 0.100, 0.004, 0.56);
         }
       }
     }
 
-    // Central Chrome/Black Shield & Intricate Gold Phoenix Grille Emblem (`y = 0.720`)
-    const [, zEmb] = evalFrontPlan(0, 0.720);
+    // 5 Prominent Bright Horizontal Chrome Bars (`y = 0.625, 0.662, 0.700, 0.738, 0.775`)
+    for (const hy of [0.625, 0.662, 0.700, 0.738, 0.775]) {
+      const xMaxBar = xGrilleOuterAt(hy) - 0.012;
+      const { tris: hChromeBar } = buildStructuredPatch(
+        (u, v) => {
+          const y = hy + lerp(-0.0026, 0.0026, v);
+          const x = u * xMaxBar;
+          const s = findFrontSForX(x, y);
+          const [, z] = evalFrontPlan(s, y);
+          return [x, y, z - 0.003 + (v === 0.5 ? 0.0048 : 0.0)];
+        },
+        6, [0.0, 0.5, 1.0],
+        { centerSymX: true, outwardHintFn: () => [0, 0.08, 0.99], aoFn: () => 1.0 },
+      );
+      addSymmetricTris(parts.silver, hChromeBar);
+    }
+
+    // Central Rectangular Chrome-Bezel Gold Phoenix (`鳳凰`) Grille Emblem (`x = 0, y = 0.700`)
+    const [, zEmb] = evalFrontPlan(0, 0.700);
     addSingleTris(parts.silver, buildSuperellipsoidTris({
-      cx: 0, cy: 0.720, cz: zEmb + 0.007, rx: 0.030, ry: 0.038, rz: 0.005, ex: 0.55, ey: 0.55, ez: 0.55, latSegs: 6, lonSegs: 14,
+      cx: 0, cy: 0.700, cz: zEmb + 0.004, rx: 0.025, ry: 0.032, rz: 0.0045, ex: 0.35, ey: 0.35, ez: 0.50, latSegs: 6, lonSegs: 14,
     }));
     addSingleTris(parts.trimBlack, buildSuperellipsoidTris({
-      cx: 0, cy: 0.720, cz: zEmb + 0.0095, rx: 0.024, ry: 0.032, rz: 0.0045, ex: 0.55, ey: 0.55, ez: 0.55, latSegs: 5, lonSegs: 12,
+      cx: 0, cy: 0.700, cz: zEmb + 0.006, rx: 0.021, ry: 0.028, rz: 0.0040, ex: 0.35, ey: 0.35, ez: 0.50, latSegs: 5, lonSegs: 12,
     }));
     parts.badgeDecal.addFlatQuad(
-      [-0.023, 0.690, zEmb + 0.0145],
-      [0.023, 0.690, zEmb + 0.0145],
-      [0.023, 0.750, zEmb + 0.0145],
-      [-0.023, 0.750, zEmb + 0.0145],
+      [-0.019, 0.675, zEmb + 0.0105],
+      [0.019, 0.675, zEmb + 0.0105],
+      [0.019, 0.725, zEmb + 0.0105],
+      [-0.019, 0.725, zEmb + 0.0105],
       [0.04, 0.46], [0.46, 0.46], [0.46, 0.04], [0.04, 0.04], 1.0,
     );
   }
 
-  // 9D. Rectangular Multi-Reflector Crystal Headlamps + Corner Wraparound Markers (`iu 4..11, iv 12..14`)
-  emitFrontPocket(4, 11, 12, 14, parts.silver, parts.silver, 0.030, 0.005);
+  // 9D. Full-Proportion Inset Rounded-Rectangular Multi-Reflector Crystal Headlamps (`iu 3..6, iv 13..15`: `x in [0.456, 0.808], y in [0.594, 0.788]`)
+  //     Taut 34 mm black pillar next to grille + clean black outer fender cheek (ZERO side wraparound marker next to headlamp!)
+  emitFrontPocket(3, 6, 13, 15, parts.trimBlack, parts.silver, 0.030, 0.004);
   {
-    // Sculpted Twin Parabolic Mirror-Chrome Reflector Bowls (`parts.silver`, `x in [0.444, 0.780]`)
+    const hlX0 = 0.459, hlX1 = 0.805, hlY0 = 0.597, hlY1 = 0.785;
+    for (const [yb0, yb1] of [[hlY0 - 0.001, hlY0 + 0.008], [hlY1 - 0.008, hlY1 + 0.001]]) {
+      const { tris: hBez } = buildStructuredPatch(
+        (u, v) => {
+          const y = lerp(yb0, yb1, v);
+          const x = lerp(hlX0, hlX1, u);
+          const s = findFrontSForX(x, y);
+          const [, z, nxH, nzH] = evalFrontPlan(s, y);
+          const d = 0.0028 - 0.0015 * Math.sin(v * Math.PI);
+          return [x - nxH * d, y, z - nzH * d];
+        },
+        6, 1,
+        { outwardHintFn: () => [0.22, 0, 0.97], aoFn: () => 1.0 },
+      );
+      addSymmetricTris(parts.silver, hBez);
+    }
+    for (const [xb0, xb1] of [[hlX0 - 0.001, hlX0 + 0.008], [hlX1 - 0.008, hlX1 + 0.001], [0.584, 0.590]]) {
+      const { tris: vBez } = buildStructuredPatch(
+        (u, v) => {
+          const y = lerp(hlY0, hlY1, v);
+          const x = lerp(xb0, xb1, u);
+          const s = findFrontSForX(x, y);
+          const [, z, nxH, nzH] = evalFrontPlan(s, y);
+          return [x - nxH * 0.0032, y, z - nzH * 0.0032];
+        },
+        1, 4,
+        { outwardHintFn: () => [0.22, 0, 0.97], aoFn: () => 1.0 },
+      );
+      addSymmetricTris(parts.silver, vBez);
+    }
+
     const { tris: hlReflector } = buildStructuredPatch(
       (u, v) => {
-        const y = lerp(0.595, 0.781, v);
-        const xT = lerp(0.445, 0.780, u);
+        const y = lerp(hlY0 + 0.004, hlY1 - 0.004, v);
+        const xT = lerp(hlX0 + 0.005, hlX1 - 0.005, u);
         const s = findFrontSForX(xT, y);
         const [x, z, nxH, nzH] = evalFrontPlan(s, y);
-        const bowlIn = Math.sin(clamp(u * 2.0, 0, 1) * Math.PI) * Math.sin(v * Math.PI);
-        const bowlOut = Math.sin(clamp(u * 2.0 - 1.0, 0, 1) * Math.PI) * Math.sin(v * Math.PI);
-        const facet = 0.0010 * Math.cos(u * 12 * Math.PI);
-        const d = 0.008 + 0.018 * (bowlIn + bowlOut) + facet;
+        const bowlIn = u < 0.37 ? Math.sin((u / 0.37) * Math.PI) * Math.sin(v * Math.PI) : 0.0;
+        const bowlOut = u >= 0.37 ? Math.sin(((u - 0.37) / 0.63) * Math.PI) * Math.sin(v * Math.PI) : 0.0;
+        const facet = 0.0009 * Math.cos(u * 14 * Math.PI);
+        const d = 0.007 + 0.020 * (0.75 * bowlIn + 1.05 * bowlOut) + facet;
         return [x - nxH * d, y, z - nzH * d];
       },
-      10, 5,
-      { outwardHintFn: () => [0.22, 0, 0.96], aoFn: (_u, v) => lerp(0.88, 1.0, Math.sin(v * Math.PI)) },
+      [0.0, 0.12, 0.25, 0.365, 0.375, 0.52, 0.68, 0.84, 1.0],
+      5,
+      { outwardHintFn: () => [0.22, 0, 0.97], aoFn: (_u, v) => lerp(0.90, 1.0, Math.sin(v * Math.PI)) },
     );
     addSymmetricTris(parts.silver, hlReflector);
 
-    // Two Distinct Glowing Halogen Bulb & Reflector Cores (`inboard high-beam x=0.528`, `outboard low-beam x=0.696`)
     for (const [bx, by, rxB, ryB] of [
-      [0.528, 0.694, 0.032, 0.030],
-      [0.696, 0.692, 0.038, 0.034],
-      [0.528, 0.624, 0.018, 0.014],
+      [0.524, 0.706, 0.026, 0.030],
+      [0.524, 0.634, 0.015, 0.013],
+      [0.696, 0.692, 0.044, 0.040],
     ]) {
       const sB = findFrontSForX(bx, by);
       const [xB, zB, nxB, nzB] = evalFrontPlan(sB, by);
       addSymmetricTris(parts.headlamp, buildSuperellipsoidTris({
-        cx: xB - nxB * 0.017, cy: by, cz: zB - nzB * 0.017,
-        rx: rxB, ry: ryB, rz: 0.011, ex: 0.65, ey: 0.65, ez: 0.65, latSegs: 5, lonSegs: 10,
+        cx: xB - nxB * 0.018, cy: by, cz: zB - nzB * 0.018,
+        rx: rxB, ry: ryB, rz: 0.010, ex: 0.65, ey: 0.65, ez: 0.65, latSegs: 5, lonSegs: 10,
       }));
     }
 
-    // Vertical Chrome Sub-Chamber Dividers (`x = 0.612` & `x = 0.780` corner partition)
-    for (const vx of [0.612, 0.780]) {
-      const { tris: vDiv } = buildStructuredPatch(
-        (u, v) => {
-          const y = lerp(0.594, 0.782, v);
-          const s = findFrontSForX(vx + lerp(-0.0035, 0.0035, u), y);
-          const [x, z, nxH, nzH] = evalFrontPlan(s, y);
-          return [x - nxH * 0.0045, y, z - nzH * 0.0045];
-        },
-        1, 3,
-        { outwardHintFn: () => [0.24, 0, 0.96], aoFn: () => 1.0 },
-      );
-      addSymmetricTris(parts.silver, vDiv);
-    }
-
-    // Faceted Chrome Wraparound Corner Clearance/Turn Housing (`s in [frontS(0.780)..S_F_WRAP]`)
-    const { tris: hlCorner } = buildStructuredPatch(
-      (u, v) => {
-        const y = lerp(0.595, 0.781, v);
-        const s0 = findFrontSForX(0.780, y);
-        const s = lerp(s0, S_F_WRAP, u);
-        const [x, z, nxH, nzH] = evalFrontPlan(s, y);
-        const d = 0.008 + 0.010 * Math.sin(u * Math.PI) * Math.sin(v * Math.PI);
-        return [x - nxH * d, y, z - nzH * d];
-      },
-      5, 3,
-      {
-        outwardHintFn: (u) => {
-          const [, , nxH, nzH] = evalFrontPlan(lerp(0.56, S_F_WRAP, u), 0.688);
-          return [nxH, 0, nzH];
-        },
-        aoFn: () => 0.96,
-      },
-    );
-    addSymmetricTris(parts.silver, hlCorner);
-
-    // Sculpted Amber Turn-Signal Bulb Jewel + Warm Position Bulb inside Corner Marker
-    {
-      const [xA, zA, nxA, nzA] = evalFrontPlan(0.685, 0.665);
-      addSymmetricTris(parts.amber, buildSuperellipsoidTris({
-        cx: xA - nxA * 0.010, cy: 0.665, cz: zA - nzA * 0.010, rx: 0.012, ry: 0.028, rz: 0.015, latSegs: 5, lonSegs: 8,
-      }));
-      const [xP, zP, nxP, nzP] = evalFrontPlan(0.640, 0.725);
-      addSymmetricTris(parts.headlamp, buildSuperellipsoidTris({
-        cx: xP - nxP * 0.010, cy: 0.725, cz: zP - nzP * 0.010, rx: 0.012, ry: 0.020, rz: 0.012, latSegs: 4, lonSegs: 8,
-      }));
-    }
-
-    // Flush Outer Crystal Clear Headlamp & Corner Cover Lens
     const { tris: hlLens } = buildStructuredPatch(
       (u, v) => {
-        const y = lerp(0.591, 0.785, v);
-        const s0 = findFrontSForX(0.441, y);
-        const s = lerp(s0, S_F_WRAP + 0.001, u);
+        const y = lerp(0.595, 0.787, v);
+        const s0 = findFrontSForX(0.457, y);
+        const s1 = findFrontSForX(0.807, y);
+        const s = lerp(s0, s1, u);
         const [x, z, nxH, nzH] = evalFrontPlan(s, y);
-        return [x - nxH * 0.0020, y, z - nzH * 0.0020];
+        return [x - nxH * 0.0018, y, z - nzH * 0.0018];
       },
-      12, 3,
-      {
-        outwardHintFn: (u) => {
-          const [, , nxH, nzH] = evalFrontPlan(lerp(0.32, S_F_WRAP + 0.001, u), 0.688);
-          return [nxH, 0, nzH];
-        },
-      },
+      8, 3,
+      { outwardHintFn: () => [0.22, 0, 0.97] },
     );
     addSymmetricTris(parts.clearLens, hlLens);
   }
 }
 
 // ============================================================================
-// 10. Structured Coachwork Panel 6: Two-Tone Rear Bumper, Full-Width GZG50
-//     4-Chamber Taillamp Bar, Brushed-Silver Reverse Garnish & V12 Exhaust
+// 10. Structured Coachwork Panel 6: Authentic GZG50 Sleek Chrome-Band Rear Bumper,
+//     118 mm Full-Width Tail Light Bar (78% Wide 2-Section Ruby Red + 22% Outer
+//     Amber + Pearl-White Center Garnish w/ Outer Reverse Windows) & V12 Exhaust
 // ============================================================================
 const REAR_SC = 0.68;
-const S_R_WRAP = 0.696;
+const S_R_WRAP = 0.692;
 
 function evalRearPlan(s, y) {
   const sC = REAR_SC;
@@ -2236,28 +2301,28 @@ function evalRearPlan(s, y) {
   const ySide = clamp(y, 0.212, yFenderSeamAt(zCorner));
 
   let zTail;
-  if (y >= 0.748) {
-    const tD = clamp((y - 0.748) / (0.892 - 0.748), 0, 1);
+  if (y >= 0.750) {
+    const tD = clamp((y - 0.750) / (0.892 - 0.750), 0, 1);
     zTail = lerp(-2.548, -2.512, Math.pow(tD, 1.05));
-  } else if (y >= 0.628) {
+  } else if (y >= 0.606) {
     zTail = -2.550;
-  } else if (y >= 0.596) {
-    zTail = lerp(-2.628, -2.550, smoothstep(0.596, 0.628, y));
-  } else if (y >= 0.534) {
-    const rub = 0.007 * smoothstep(0.534, 0.540, y) * (1.0 - smoothstep(0.562, 0.568, y));
-    zTail = -2.628 - rub;
-  } else if (y >= 0.502) {
-    zTail = -2.626;
-  } else if (y >= 0.355) {
-    const tM = (0.502 - y) / (0.502 - 0.355);
-    zTail = lerp(-2.624, -2.592, Math.pow(tM, 1.15));
+  } else if (y >= 0.576) {
+    zTail = lerp(-2.628, -2.550, smoothstep(0.576, 0.606, y));
+  } else if (y >= 0.466) {
+    // Kamui Black upper rear bumper bar (`y in [0.466, 0.576]`)
+    zTail = -2.630;
+  } else if (y >= 0.354) {
+    // Sleek 112 mm Bright Chrome middle rear bumper blade (`y in [0.354, 0.466]`)
+    const tM = (0.466 - y) / (0.466 - 0.354);
+    zTail = lerp(-2.635, -2.610, Math.pow(tM, 1.15));
   } else {
-    const tL = clamp((0.355 - y) / (0.355 - 0.212), 0, 1);
-    zTail = lerp(-2.592, -2.502, Math.pow(tL, 1.40));
+    // Tucked dark under-bumper apron (`y in [0.212, 0.354]`)
+    const tL = clamp((0.354 - y) / (0.354 - 0.212), 0, 1);
+    zTail = lerp(-2.604, -2.502, Math.pow(tL, 1.35));
   }
 
-  const shelfProud = y <= 0.626 ? 0.012 * smoothstep(0.626, 0.596, y) * smoothstep(0.21, 0.30, y) : 0.0;
-  const cornerTuck = -0.004 * Math.pow(clamp((0.360 - y) / 0.148, 0, 1), 1.4);
+  const shelfProud = y <= 0.606 ? 0.012 * smoothstep(0.606, 0.576, y) * smoothstep(0.21, 0.30, y) : 0.0;
+  const cornerTuck = -0.004 * Math.pow(clamp((0.354 - y) / 0.142, 0, 1), 1.4);
 
   if (s >= sC) {
     const u = (s - sC) / (1.0 - sC);
@@ -2278,7 +2343,6 @@ function evalRearPlan(s, y) {
   const p0x = 0.0, p0z = zTail;
   const p1x = 0.64 * xCorner, p1z = zTail;
   const p3x = xCorner, p3z = zCorner;
-  // Preserve exact G^1 tangent direction `(dxFlank, dzFlank)` at `s = sC` while clamping Z chord to avoid overshoot!
   const maxDz2 = Math.max(0.008, 0.72 * Math.abs(zTail - p3z));
   const L2 = Math.min((sC / 3.0) * Math.abs(dzFlank), maxDz2);
   const scale2 = Math.abs(dzFlank) > 1e-5 ? L2 / Math.abs(dzFlank) : (sC / 3.0);
@@ -2296,7 +2360,7 @@ function evalRearPlan(s, y) {
 }
 
 {
-  function findRearSForX(targetX, y = 0.688) {
+  function findRearSForX(targetX, y = 0.691) {
     if (targetX <= 1e-6) return 0.0;
     let lo = 0, hi = REAR_SC;
     for (let it = 0; it < 18; it++) {
@@ -2327,24 +2391,23 @@ function evalRearPlan(s, y) {
     return [xC, yT, zT];
   }
 
-  const X_R_MAX = 0.775;
-  const rXTargets = [0.000, 0.202, 0.292, 0.452, 0.612, X_R_MAX];
+  const X_R_MAX = 0.805;
+  const rXTargets = [0.000, 0.200, 0.266, 0.495, 0.720, X_R_MAX];
   const uKnotsR = [
     ...rXTargets.map((xx) => (xx / X_R_MAX) * 0.56),
     0.62, REAR_SC, S_R_WRAP, 0.78, 0.89, 1.00,
   ];
   const yKnotsR = [
-    0.212, 0.255, 0.340,
-    0.415, 0.488,
-    0.502,
-    0.534, 0.540, 0.562, 0.568,
-    0.596, 0.628,
-    0.686, 0.746,
-    0.805, 0.854, 0.888,
+    0.212, 0.282, 0.354,
+    0.360, 0.410, 0.460,
+    0.466,
+    0.576, 0.606,
+    0.632, 0.691, 0.750,
+    0.808, 0.854, 0.888,
   ];
 
   function rearSFromU(u, y) {
-    const yC = clamp(y, 0.212, 0.746);
+    const yC = clamp(y, 0.212, 0.750);
     if (u <= 0.560001) return findRearSForX((u / 0.56) * X_R_MAX, yC);
     if (u < REAR_SC) {
       const sMax = findRearSForX(X_R_MAX, yC);
@@ -2354,7 +2417,7 @@ function evalRearPlan(s, y) {
   }
 
   const evalRearFasciaPt = (u, yRef) => {
-    if (yRef <= 0.746) {
+    if (yRef <= 0.750) {
       const s = rearSFromU(u, yRef);
       const [x0, z0] = evalRearPlan(s, yRef);
       if (u >= 0.999) {
@@ -2363,10 +2426,10 @@ function evalRearPlan(s, y) {
       }
       return [x0, yRef, z0];
     }
-    const sTop = rearSFromU(u, 0.746);
+    const sTop = rearSFromU(u, 0.750);
     const [xTop, yTop, zTop] = evalRearTopSeam(sTop);
-    const fU = (yRef - 0.746) / (0.888 - 0.746);
-    const y = lerp(0.746, yTop, fU);
+    const fU = (yRef - 0.750) / (0.888 - 0.750);
+    const y = lerp(0.750, yTop, fU);
     const [xPlan, zPlan] = evalRearPlan(sTop, y);
     const flankMask = 1.0 - smoothstep(REAR_SC - 0.10, REAR_SC, sTop);
     const wHdr = smoothstep(0.30, 1.0, fU) * flankMask;
@@ -2380,13 +2443,11 @@ function evalRearPlan(s, y) {
   };
 
   const isRearOpeningCell = (iu, iv) => (
-    // Lower Bumper Center License-Plate Alcove (`iu 0..1`, `y in [0.340, 0.488]` -> `iv 2..4`)
-    (iu >= 0 && iu < 1 && iv >= 2 && iv < 4) ||
-    // Full-Width Single-Row GZG50 Rear Garnish + 4-Chamber Taillamp Bar (`iu 0..8` -> `s <= S_R_WRAP`, `y in [0.628, 0.746]` -> `iv 11..13`)
-    (iu >= 0 && iu < 8 && iv >= 11 && iv < 13)
+    (iu >= 0 && iu < 1 && iv >= 3 && iv < 5) ||
+    (iu >= 0 && iu < 8 && iv >= 9 && iv < 11)
   );
 
-  // Upper Kamui Black Rear Fascia (`iv >= 5`, excluding chrome rub-strip `iv === 7`)
+  // 1) Upper Kamui Black Rear Bumper Bar & Trunk Panel (`iv >= 6`, `y >= 0.466`)
   const { tris: rUpperTris, grid: rGrid } = buildStructuredPatch(
     evalRearFasciaPt,
     uKnotsR,
@@ -2394,37 +2455,19 @@ function evalRearPlan(s, y) {
     {
       centerSymX: true,
       outwardHintFn: (u, yRef) => {
-        const s = rearSFromU(u, Math.min(0.746, yRef));
-        const [, , nxH, nzH] = evalRearPlan(s, Math.min(0.746, yRef));
-        const nyH = yRef >= 0.596 && yRef <= 0.628 ? 0.85 : yRef > 0.75 ? 0.25 : 0.0;
+        const s = rearSFromU(u, Math.min(0.750, yRef));
+        const [, , nxH, nzH] = evalRearPlan(s, Math.min(0.750, yRef));
+        const nyH = yRef >= 0.576 && yRef <= 0.606 ? 0.85 : yRef > 0.75 ? 0.25 : 0.0;
         return [nxH, nyH, nzH];
       },
-      skipCellFn: (_u0, _u1, _y0, _y1, iu, iv) => iv < 5 || iv === 7 || isRearOpeningCell(iu, iv),
+      skipCellFn: (_u0, _u1, _y0, _y1, iu, iv) => iv < 6 || isRearOpeningCell(iu, iv),
       aoFn: () => 1.0,
     },
   );
   addSymmetricTris(parts.body, rUpperTris);
 
-  // Wraparound 3D Bright Chrome Rear Bumper Rub-Strip (`iv === 7`, `y in [0.540, 0.562]`)
-  const { tris: rChromeRub } = buildStructuredPatch(
-    evalRearFasciaPt,
-    uKnotsR,
-    [0.534, 0.540, 0.562, 0.568],
-    {
-      centerSymX: true,
-      outwardHintFn: (u, yRef) => {
-        const s = rearSFromU(u, yRef);
-        const [, , nxH, nzH] = evalRearPlan(s, yRef);
-        return [nxH, 0.0, nzH];
-      },
-      skipCellFn: (_u0, _u1, _y0, _y1, _iu, iv) => iv !== 1,
-      aoFn: () => 1.0,
-    },
-  );
-  addSymmetricTris(parts.silver, rChromeRub);
-
-  // Lower Metallic Satin-Silver Rear Bumper Valence (`iv < 5`, `y in [0.212, 0.502]`)
-  const { tris: rLowerTris } = buildStructuredPatch(
+  // 2) Bright Chrome Top Bumper Bead (`iv === 5`, `y in [0.460, 0.466]`)
+  const { tris: rChromeBead } = buildStructuredPatch(
     evalRearFasciaPt,
     uKnotsR,
     yKnotsR,
@@ -2433,17 +2476,53 @@ function evalRearPlan(s, y) {
       outwardHintFn: (u, yRef) => {
         const s = rearSFromU(u, yRef);
         const [, , nxH, nzH] = evalRearPlan(s, yRef);
-        const nyH = yRef < 0.30 ? -0.35 : 0.0;
-        return [nxH, nyH, nzH];
+        return [nxH, 0.15, nzH];
       },
-      skipCellFn: (_u0, _u1, _y0, _y1, iu, iv) => iv >= 5 || isRearOpeningCell(iu, iv),
+      skipCellFn: (_u0, _u1, _y0, _y1, _iu, iv) => iv !== 5,
       aoFn: () => 1.0,
     },
   );
-  addSymmetricTris(parts.lowerCladding, rLowerTris);
+  addSymmetricTris(parts.silver, rChromeBead);
 
-  emitRolledEdgeFlange(parts.body, Array.from({ length: yKnotsR.length - 5 }, (_, k) => rGrid[uKnotsR.length - 1][5 + k]), -0.014, 0, 0);
-  emitRolledEdgeFlange(parts.lowerCladding, Array.from({ length: 6 }, (_, k) => rGrid[uKnotsR.length - 1][k]), -0.014, 0, 0);
+  // 3) Sleek 112 mm Bright Chrome Middle Rear Bumper Blade (`iv in [2..5)`, `y in [0.354, 0.460]`)
+  const { tris: rChromeBand } = buildStructuredPatch(
+    evalRearFasciaPt,
+    uKnotsR,
+    yKnotsR,
+    {
+      centerSymX: true,
+      outwardHintFn: (u, yRef) => {
+        const s = rearSFromU(u, yRef);
+        const [, , nxH, nzH] = evalRearPlan(s, yRef);
+        return [nxH, 0.0, nzH];
+      },
+      skipCellFn: (_u0, _u1, _y0, _y1, iu, iv) => iv < 2 || iv >= 5 || isRearOpeningCell(iu, iv),
+      aoFn: () => 1.0,
+    },
+  );
+  addSymmetricTris(parts.lowerCladding, rChromeBand);
+
+  // 4) Tucked Dark Under-Bumper Valence (`iv < 2`, `y in [0.212, 0.354]`)
+  const { tris: rDarkChin } = buildStructuredPatch(
+    evalRearFasciaPt,
+    uKnotsR,
+    yKnotsR,
+    {
+      centerSymX: true,
+      outwardHintFn: (u, yRef) => {
+        const s = rearSFromU(u, yRef);
+        const [, , nxH, nzH] = evalRearPlan(s, yRef);
+        return [nxH, -0.35, nzH];
+      },
+      skipCellFn: (_u0, _u1, _y0, _y1, _iu, iv) => iv >= 2,
+      aoFn: () => 0.72,
+    },
+  );
+  addSymmetricTris(parts.trimBlack, rDarkChin);
+
+  emitRolledEdgeFlange(parts.body, Array.from({ length: yKnotsR.length - 6 }, (_, k) => rGrid[uKnotsR.length - 1][6 + k]), -0.014, 0, 0);
+  emitRolledEdgeFlange(parts.lowerCladding, Array.from({ length: 4 }, (_, k) => rGrid[uKnotsR.length - 1][2 + k]), -0.014, 0, 0);
+  emitRolledEdgeFlange(parts.trimBlack, Array.from({ length: 3 }, (_, k) => rGrid[uKnotsR.length - 1][k]), -0.014, 0, 0);
   emitRolledEdgeFlange(parts.undercarriage, Array.from({ length: uKnotsR.length }, (_, iu) => rGrid[iu][0]), 0, 0.004, 0.034, { aoOuter: 0.32, aoInner: 0.18, flip: true });
 
   function emitRearPocket(iu0, iu1, iv0, iv1, lipPart, cavPart, depth = 0.032, lipDepth = 0.005) {
@@ -2453,8 +2532,8 @@ function evalRearPlan(s, y) {
     };
     const stagePt = (iu, iv, d) => {
       const g = rGrid[iu][iv];
-      const s = rearSFromU(uKnotsR[iu], Math.min(0.746, g[1]));
-      const [, , nxH, nzH] = evalRearPlan(s, Math.min(0.746, g[1]));
+      const s = rearSFromU(uKnotsR[iu], Math.min(0.750, g[1]));
+      const [, , nxH, nzH] = evalRearPlan(s, Math.min(0.750, g[1]));
       return [g[0] - nxH * d, g[1], g[2] - nzH * d];
     };
     const edges = [];
@@ -2478,117 +2557,162 @@ function evalRearPlan(s, y) {
     }
   }
 
-  // 10A. Lower Rear Bumper Center License-Plate Alcove (`iu 0..1, iv 2..4`)
-  emitRearPocket(0, 1, 2, 4, parts.lowerCladding, parts.trimBlack, 0.042, 0.006);
+  // 10A. Chrome Rear Bumper Center License-Plate Alcove (`iu 0..1, iv 3..5`)
+  emitRearPocket(0, 1, 3, 5, parts.lowerCladding, parts.trimBlack, 0.040, 0.006);
 
-  // 10B. Signature Full-Width Single-Row GZG50 Rear Lamp Bar (`iu 0..8, iv 11..13`: `y in [0.628, 0.746]`)
-  emitRearPocket(0, 8, 11, 13, parts.silver, parts.trimBlack, 0.024, 0.004);
+  // 10B. Authentic GZG50 118 mm Full-Width Rear Lamp & Center Garnish Bar (`iu 0..8, iv 9..11`: `y in [0.632, 0.750]`)
+  emitRearPocket(0, 8, 9, 11, parts.silver, parts.trimBlack, 0.024, 0.005);
   {
-    // Center Brushed-Silver Garnish (`x in [0, 0.288]`) + White Reverse Lamps (`x in [0.078, 0.272]`) + Keyhole Crest
-    const { tris: revPanel } = buildStructuredPatch(
-      (u, v) => {
-        const y = lerp(0.632, 0.742, v);
-        const s = findRearSForX(u * 0.288, y);
-        const [x, z, nxH, nzH] = evalRearPlan(s, y);
-        return [x - nxH * 0.006, y, z - nzH * 0.006];
-      },
-      4, 2,
-      { centerSymX: true, outwardHintFn: () => [0, 0, -1], aoFn: () => 0.94 },
-    );
-    addSymmetricTris(parts.silver, revPanel);
-
-    const { tris: revWhite } = buildStructuredPatch(
-      (u, v) => {
-        const y = lerp(0.648, 0.726, v);
-        const s = findRearSForX(lerp(0.082, 0.268, u), y);
-        const [x, z, nxH, nzH] = evalRearPlan(s, y);
-        return [x - nxH * 0.0042, y, z - nzH * 0.0042];
-      },
-      4, 2,
-      { outwardHintFn: () => [0.08, 0, -0.99], aoFn: () => 0.98 },
-    );
-    addSymmetricTris(parts.headlamp, revWhite);
-
-    // Center Keyhole Gold Phoenix Shield (`y = 0.687`)
-    const [, zKey] = evalRearPlan(0, 0.687);
-    addSingleTris(parts.silver, buildSuperellipsoidTris({
-      cx: 0, cy: 0.687, cz: zKey + 0.001, rx: 0.018, ry: 0.022, rz: 0.004, latSegs: 5, lonSegs: 10,
-    }));
-    parts.badgeDecal.addFlatQuad(
-      [0.014, 0.669, zKey - 0.0038],
-      [-0.014, 0.669, zKey - 0.0038],
-      [-0.014, 0.705, zKey - 0.0038],
-      [0.014, 0.705, zKey - 0.0038],
-      [0.04, 0.46], [0.46, 0.46], [0.46, 0.04], [0.04, 0.04], 1.0,
-    );
-
-    // 3 Fluted Ruby-Red Tail/Brake Chambers per side (`[0.298..0.448]`, `[0.458..0.608]`, `[0.618..0.770]`)
-    for (const [xA, xB] of [[0.298, 0.448], [0.458, 0.608], [0.618, 0.770]]) {
-      const { tris: rubyCh } = buildStructuredPatch(
+    for (const py of [0.6335, 0.7485]) {
+      const { tris: pTrim } = buildStructuredPatch(
         (u, v) => {
-          const y = lerp(0.634, 0.740, v);
-          const s = findRearSForX(lerp(xA, xB, u), y);
+          const y = py + lerp(-0.0022, 0.0022, v);
+          const s = lerp(0.0, S_R_WRAP, u);
           const [x, z, nxH, nzH] = evalRearPlan(s, y);
-          const pillow = 0.0045 * Math.sin(u * Math.PI) * Math.sin(v * Math.PI);
-          const flute = 0.0007 * Math.cos(u * 8 * Math.PI);
-          const d = 0.0085 - pillow - flute;
-          return [x - nxH * d, y, z - nzH * d];
+          return [x + nxH * 0.0012, y, z + nzH * 0.0012];
         },
-        6, 3,
-        { outwardHintFn: () => [0.20, 0, -0.98], aoFn: () => 0.98 },
+        12, 1,
+        {
+          centerSymX: true,
+          outwardHintFn: (u) => {
+            const [, , nxH, nzH] = evalRearPlan(lerp(0, S_R_WRAP, u), py);
+            return [nxH, 0, nzH];
+          },
+          aoFn: () => 1.0,
+        },
       );
-      addSymmetricTris(parts.taillamp, rubyCh);
+      addSymmetricTris(parts.silver, pTrim);
     }
 
-    // Chrome Vertical Chamber Mullions
-    for (const mx of [0.293, 0.453, 0.613, 0.774]) {
-      const { tris: mul } = buildStructuredPatch(
-        (u, v) => {
-          const y = lerp(0.630, 0.744, v);
-          const s = findRearSForX(mx + lerp(-0.004, 0.004, u), y);
-          const [x, z, nxH, nzH] = evalRearPlan(s, y);
-          return [x - nxH * 0.0025, y, z - nzH * 0.0025];
-        },
-        1, 2,
-        { outwardHintFn: () => [0.22, 0, -0.97], aoFn: () => 0.96 },
-      );
-      addSymmetricTris(parts.silver, mul);
-    }
-
-    // Authentic ~95 mm Wraparound Corner Amber Turn-Signal Chamber (`s in [findRearS(0.774)..S_R_WRAP]`)
-    const { tris: ambCh } = buildStructuredPatch(
+    // 1) Center Pearl-White / Brushed-Silver Acrylic Panel (`|x| in [0.000, 0.264]`, excluding outer reverse windows `[0.194, 0.246]`)
+    const { tris: pearlCenter } = buildStructuredPatch(
       (u, v) => {
-        const y = lerp(0.634, 0.740, v);
-        const s0 = findRearSForX(0.774, y);
-        const s = lerp(s0, S_R_WRAP, u);
+        const y = lerp(0.636, 0.746, v);
+        const xT = u * 0.264;
+        const s = findRearSForX(xT, y);
         const [x, z, nxH, nzH] = evalRearPlan(s, y);
-        const pillow = 0.004 * Math.sin(u * Math.PI) * Math.sin(v * Math.PI);
-        return [x - nxH * (0.0075 - pillow), y, z - nzH * (0.0075 - pillow)];
+        return [x - nxH * 0.0045, y, z - nzH * 0.0045];
       },
-      5, 3,
+      [0.0, 0.36, 0.730, 0.735, 0.930, 0.935, 1.0],
+      [0.0, 0.20, 0.22, 0.50, 0.78, 0.80, 1.0],
       {
-        outwardHintFn: (u) => {
-          const [, , nxH, nzH] = evalRearPlan(lerp(0.56, S_R_WRAP, u), 0.687);
-          return [nxH, 0, nzH];
-        },
+        centerSymX: true,
+        outwardHintFn: () => [0.05, 0, -0.99],
+        skipCellFn: (_u0, _u1, _v0, _v1, iu, iv) => (iu === 3 && iv >= 2 && iv < 5),
         aoFn: () => 0.98,
       },
     );
-    addSymmetricTris(parts.amber, ambCh);
+    addSymmetricTris(parts.headlamp, pearlCenter);
 
-    // Flush Outer Clear Gloss Glazing over Full-Width Rear Lamp Bar
+    // Recessed Rectangular Smoked-Silver/Clear Reverse-Lamp Windows near Left/Right Ends of Center Panel (`|x| in [0.194, 0.246], y in [0.660, 0.722]`)
+    {
+      const { tris: revBowl } = buildStructuredPatch(
+        (u, v) => {
+          const y = lerp(0.660, 0.722, v);
+          const xT = lerp(0.194, 0.246, u);
+          const s = findRearSForX(xT, y);
+          const [x, z, nxH, nzH] = evalRearPlan(s, y);
+          const d = 0.006 + 0.009 * Math.sin(u * Math.PI) * Math.sin(v * Math.PI);
+          return [x - nxH * d, y, z - nzH * d];
+        },
+        4, 3,
+        { outwardHintFn: () => [0.08, 0, -0.99], aoFn: (_u, v) => lerp(0.42, 0.82, Math.sin(v * Math.PI)) },
+      );
+      addSymmetricTris(parts.silver, revBowl);
+    }
+
+    // Center Vertical Rectangular Chrome-Framed Trunk Keyhole Crest (`x = 0, y = 0.691`)
+    {
+      const [, zKey] = evalRearPlan(0, 0.691);
+      addBox(parts.silver, 0, 0.691, zKey - 0.001, 0.015, 0.025, 0.0035, 1.0);
+      parts.badgeDecal.addFlatQuad(
+        [0.012, 0.671, zKey - 0.005],
+        [-0.012, 0.671, zKey - 0.005],
+        [-0.012, 0.711, zKey - 0.005],
+        [0.012, 0.711, zKey - 0.005],
+        [0.04, 0.46], [0.46, 0.46], [0.46, 0.04], [0.04, 0.04], 1.0,
+      );
+    }
+
+    // Single Thin Vertical Chrome Divider at `|x| = 0.266` (between White Center Garnish and Wide Ruby-Red Tail Lamp)
+    {
+      const { tris: cDiv } = buildStructuredPatch(
+        (u, v) => {
+          const y = lerp(0.633, 0.749, v);
+          const s = findRearSForX(0.266 + lerp(-0.0025, 0.0025, u), y);
+          const [x, z, nxH, nzH] = evalRearPlan(s, y);
+          return [x - nxH * 0.0020, y, z - nzH * 0.0020];
+        },
+        1, 2,
+        { outwardHintFn: () => [0.10, 0, -0.99], aoFn: () => 1.0 },
+      );
+      addSymmetricTris(parts.silver, cDiv);
+    }
+
+    // 2) Wide Continuous Ruby-Red Tail / Stop Chamber (`|x| in [0.269, 0.718]`, ~78% of side lamp width!
+    //    Divided only by a subtle hairline dark-red internal seam at `|x| = 0.495`, zero thick silver mullions!)
+    {
+      const { tris: rubyWide } = buildStructuredPatch(
+        (u, v) => {
+          const y = lerp(0.636, 0.746, v);
+          const xT = lerp(0.269, 0.718, u);
+          const s = findRearSForX(xT, y);
+          const [x, z, nxH, nzH] = evalRearPlan(s, y);
+          const c1 = Math.sin(clamp(u * 2.0, 0, 1) * Math.PI);
+          const c2 = Math.sin(clamp(u * 2.0 - 1.0, 0, 1) * Math.PI);
+          const pillow = 0.0042 * (c1 + c2) * Math.sin(v * Math.PI);
+          const hFlute = 0.0005 * Math.cos(v * 12 * Math.PI);
+          const d = 0.0078 - pillow - hFlute;
+          return [x - nxH * d, y, z - nzH * d];
+        },
+        [0.0, 0.16, 0.33, 0.492, 0.500, 0.508, 0.67, 0.84, 1.0],
+        4,
+        {
+          outwardHintFn: () => [0.18, 0, -0.98],
+          aoFn: (_u, _v, _p, iu) => (iu === 4 ? 0.52 : 0.98),
+        },
+      );
+      addSymmetricTris(parts.taillamp, rubyWide);
+    }
+
+    // 3) Proportionate Outer Amber Turn-Signal Chamber (`|x| = 0.720` out to corner & wrapping ~75 mm onto rear quarter `s <= S_R_WRAP` = ~22% outer width!)
+    {
+      const { tris: ambOuter } = buildStructuredPatch(
+        (u, v) => {
+          const y = lerp(0.636, 0.746, v);
+          const s0 = findRearSForX(0.720, y);
+          const s = lerp(s0, S_R_WRAP, u);
+          const [x, z, nxH, nzH] = evalRearPlan(s, y);
+          const pillow = 0.0036 * Math.sin(u * Math.PI) * Math.sin(v * Math.PI);
+          const hFlute = 0.0005 * Math.cos(v * 12 * Math.PI);
+          const d = 0.0072 - pillow - hFlute;
+          return [x - nxH * d, y, z - nzH * d];
+        },
+        7, 4,
+        {
+          outwardHintFn: (u) => {
+            const [, , nxH, nzH] = evalRearPlan(lerp(0.52, S_R_WRAP, u), 0.691);
+            return [nxH, 0, nzH];
+          },
+          aoFn: () => 0.98,
+        },
+      );
+      addSymmetricTris(parts.amber, ambOuter);
+    }
+
+    // Flush Outer Clear Gloss Glazing over Full-Width Rear Lamp & Center Garnish Bar
     const { tris: rClear } = buildStructuredPatch(
       (u, v) => {
-        const y = lerp(0.630, 0.744, v);
-        const s0 = findRearSForX(0.075, y);
-        const s = lerp(s0, S_R_WRAP + 0.001, u);
+        const y = lerp(0.634, 0.748, v);
+        const s = lerp(0.0, S_R_WRAP + 0.001, u);
         const [x, z, nxH, nzH] = evalRearPlan(s, y);
         return [x - nxH * 0.0016, y, z - nzH * 0.0016];
       },
-      14, 2,
+      16, 2,
       {
+        centerSymX: true,
         outwardHintFn: (u) => {
-          const [, , nxH, nzH] = evalRearPlan(lerp(0.08, S_R_WRAP + 0.001, u), 0.687);
+          const [, , nxH, nzH] = evalRearPlan(lerp(0.0, S_R_WRAP + 0.001, u), 0.691);
           return [nxH, 0, nzH];
         },
       },
@@ -2960,27 +3084,16 @@ function evalRearPlan(s, y) {
     parts.plateFace.addFlatQuad([fxL, cy - hh, zFace], [fxR, cy - hh, zFace], [fxR, cy + hh, zFace], [fxL, cy + hh, zFace], [0, 1], [1, 1], [1, 0], [0, 0], 0.98);
   }
 
-  emitPlate(0.0, 0.398, 2.605, 2.634, false, 1.0);
-  emitPlate(0.0, 0.414, -2.625, -2.596, true, 1.0);
+  emitPlate(0.0, 0.390, 2.605, 2.634, false, 1.0);
+  emitPlate(0.0, 0.408, -2.625, -2.596, true, 1.0);
 
-  // Trunk Lid Central Gold Phoenix Emblem (`y = 0.796`) + Spaced `C E N T U R Y` Chrome Serif Badging (`y = 0.844`)
+  // Widely Spaced `C E N T U R Y` Chrome Serif Trunk Wordmark (`y in [0.784, 0.814]`) directly above Rear Lamp Bar
+  // (No duplicate round Phoenix badge above the garnish — the rectangular Phoenix keyhole crest sits inside the center white garnish!)
   {
-    const [, zT0] = evalRearPlan(0, 0.796);
-    addSingleTris(parts.silver, buildSuperellipsoidTris({
-      cx: 0, cy: 0.796, cz: zT0 + 0.001, rx: 0.021, ry: 0.025, rz: 0.004, latSegs: 5, lonSegs: 12,
-    }));
-    parts.badgeDecal.addFlatQuad(
-      [0.018, 0.774, zT0 - 0.0042],
-      [-0.018, 0.774, zT0 - 0.0042],
-      [-0.018, 0.818, zT0 - 0.0042],
-      [0.018, 0.818, zT0 - 0.0042],
-      [0.04, 0.46], [0.46, 0.46], [0.46, 0.04], [0.04, 0.04], 1.0,
-    );
-
     const { tris: centuryWord } = buildStructuredPatch(
       (u, v) => {
-        const x = lerp(0.245, -0.245, u);
-        const y = lerp(0.832, 0.864, v);
+        const x = lerp(0.285, -0.285, u);
+        const y = lerp(0.784, 0.814, v);
         const ax = Math.abs(x);
         const s = ax < 1e-5 ? 0 : (
           (() => {
@@ -3233,8 +3346,8 @@ const tireMrTex = doc.createTexture('century_tire_mr').setMimeType('image/png').
 const matConfigs = {
   // Kamui Eternal Black (202): 7-coat hand-wet-sanded piano-black mirror lacquer!
   body:          { color: [0.022, 0.025, 0.032, 1], roughness: 0.11, metallic: 0.16, clearcoat: 1.0, clearcoatRoughness: 0.026 },
-  // Satin Metallic Silver Lower Rocker & Bumper Cladding
-  lowerCladding: { color: [0.56, 0.59, 0.63, 1], roughness: 0.24, metallic: 0.72, clearcoat: 0.75, clearcoatRoughness: 0.06 },
+  // Polished Chrome & Brushed Stainless Bumper / Lower Rocker Brightwork
+  lowerCladding: { color: [0.76, 0.79, 0.83, 1], roughness: 0.14, metallic: 0.88, clearcoat: 0.85, clearcoatRoughness: 0.04 },
   glass:         { color: [0.84, 0.90, 0.96, 1.0], roughness: 0.04, metallic: 0.12, alphaMode: 'BLEND', doubleSided: true, baseTex: fritTex, clearcoat: 1.0, clearcoatRoughness: 0.022 },
   trimBlack:     { color: [0.045, 0.048, 0.054, 1], roughness: 0.48, metallic: 0.05 },
   undercarriage: { color: [0.024, 0.026, 0.030, 1], roughness: 0.90, metallic: 0.00 },
