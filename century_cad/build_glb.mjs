@@ -58,10 +58,10 @@ const Z_SEAM_REAR_ARCH = -1.775;
 const Y_CLAD_SPLIT = 0.288;
 const Y_ROCKER_CHROME_TOP = 0.304;
 
-// Curved plan-view parting lines matching GZG50 Top Blueprint & Smooth Bullnose Headers
-const xHoodSideAt = (z) => lerp(0.776, 0.738, clamp((z - 1.02) / (2.54 - 1.02), 0, 1));
+// Curved plan-view parting lines matching GZG50 Top Blueprint & Untwisted A-Pillar Foot (`PILLAR_I_FOOT.z = 1.060 > PILLAR_O_FOOT.z = 1.035`)
+const xHoodSideAt = (z) => lerp(0.776, 0.738, clamp((z - 1.06) / (2.54 - 1.06), 0, 1));
 const xTrunkSideAt = (z) => lerp(0.758, 0.724, clamp((-1.64 - z) / (2.54 - 1.64), 0, 1));
-const zHoodRearAt = (x) => 1.078 - 0.052 * Math.pow(clamp(Math.abs(x) / 0.776, 0, 1), 2.0);
+const zHoodRearAt = (x) => 1.148 - 0.056 * Math.pow(clamp(Math.abs(x) / 0.776, 0, 1), 2.0);
 const FRONT_SC = 0.68;
 const S_F_HL_WRAP = 0.704;
 const S_F_TURN_WRAP = 0.722;
@@ -79,8 +79,8 @@ function zNoseHeaderAt(x) {
   }
   return evalFrontPlan(0.5 * (lo + hi), ySill)[1];
 }
-const zWsBaseAt = (x) => 1.042 - 0.054 * Math.pow(clamp(Math.abs(x) / 0.784, 0, 1), 2.0);
-const yWsBaseEdgeAt = (x) => 0.964 + 0.012 * (1.0 - Math.pow(clamp(Math.abs(x) / 0.784, 0, 1), 2.0));
+const zWsBaseAt = (x) => 1.116 - 0.056 * Math.pow(clamp(Math.abs(x) / 0.784, 0, 1), 2.0);
+const yWsBaseEdgeAt = (x) => 0.965 + 0.013 * (1.0 - Math.pow(clamp(Math.abs(x) / 0.784, 0, 1), 2.0));
 
 const zRearGlassBaseAt = (x) => -1.655 + 0.056 * Math.pow(clamp(Math.abs(x) / 0.758, 0, 1), 2.0);
 const REAR_SC = 0.68;
@@ -1093,14 +1093,16 @@ const wheelGroups = {
   Wheel_RR: createPartGroup([-WHEEL_X, WHEEL_Y, WHEEL_Z_R]),
 };
 
-// Shared wrap-around convex A-pillar / cantrail cross-section
+// Shared wrap-around convex A-pillar / seamless roof-parabola cantrail cross-section
 function evalArchCrossSection(Pin, Pout, u, wrapWeight = 1.0) {
   const uX = lerp(u, 1.0 - Math.pow(1.0 - u, 1.35), wrapWeight);
   const uZ = lerp(u, Math.pow(u, 1.35), wrapWeight);
   const x = lerp(Pin[0], Pout[0], uX);
   const z = lerp(Pin[2], Pout[2], uZ);
-  const crownAmp = lerp(0.0010, 0.0032, wrapWeight);
-  const y = lerp(Pin[1], Pout[1], u) + crownAmp * Math.sin(u * Math.PI);
+  // When `wrapWeight -> 0` (along roof cantrail), match the roof's smooth quadratic crown (`du = 0` kick at `u = 0`!)
+  const yCantrail = lerp(Pin[1], Pout[1], 0.92 * u + 0.08 * u * u);
+  const yPillar = lerp(Pin[1], Pout[1], u) + 0.0030 * Math.sin(u * Math.PI);
+  const y = lerp(yCantrail, yPillar, wrapWeight);
   return [x, y, z];
 }
 
@@ -1182,19 +1184,21 @@ function evalHoodY(x, z) {
     );
   }
 
-  // Recessed Matte-Black Wiper Cowl Trough + Twin RHD Wipers
+  // Watertight Sculpted Matte-Black Wiper Cowl Plenum Deck + Twin RHD Wipers
   {
     const { tris: cowlTris } = buildStructuredPatch(
       (u, v) => {
-        const x = lerp(-0.790, 0.790, u);
-        const zBack = zWsBaseAt(x) - 0.018;
-        const zFront = zHoodRearAt(clamp(x, -0.776, 0.776)) + 0.010;
+        const x = lerp(-0.812, 0.812, u);
+        const xCl = clamp(x, -0.784, 0.784);
+        const zBack = zWsBaseAt(xCl) - 0.016;
+        const zFront = zHoodRearAt(clamp(x, -0.776, 0.776)) + 0.014;
         const z = lerp(zBack, zFront, v);
-        const y = yWsBaseEdgeAt(x) - 0.009;
+        const troughDip = 0.009 * Math.sin(v * Math.PI);
+        const y = yWsBaseEdgeAt(xCl) - lerp(0.0025, 0.0085, v) - troughDip;
         return [x, y, z];
       },
-      16, 3,
-      { outwardHintFn: () => [0, 1, 0], aoFn: () => 0.28 },
+      18, [0.0, 0.28, 0.72, 1.0],
+      { outwardHintFn: () => [0, 1, 0], aoFn: (_u, v) => lerp(0.42, 0.26, Math.sin(v * Math.PI)) },
     );
     addSingleTris(parts.trimBlack, cowlTris);
 
@@ -1202,12 +1206,12 @@ function evalHoodY(x, z) {
       [-0.52, -0.16, 0.20],
       [0.10, 0.40, 0.68],
     ]) {
-      const p0 = [bx, yWsBaseEdgeAt(bx) - 0.002, zWsBaseAt(bx) + 0.018];
-      const p1 = [mx, yWsBaseEdgeAt(mx) + 0.015, zWsBaseAt(mx) + 0.004];
-      const p2 = [tx, yWsBaseEdgeAt(tx) + 0.027, zWsBaseAt(tx) - 0.010];
+      const p0 = [bx, yWsBaseEdgeAt(bx) - 0.003, zWsBaseAt(bx) + 0.018];
+      const p1 = [mx, yWsBaseEdgeAt(mx) + 0.012, zWsBaseAt(mx) + 0.003];
+      const p2 = [tx, yWsBaseEdgeAt(tx) + 0.023, zWsBaseAt(tx) - 0.011];
       addSingleTris(
         parts.trimBlack,
-        buildSweptTubeTris([p0, p1, p2], (s) => lerp(0.0072, 0.0040, s), { radialSegs: 6, capEnds: true, aoMult: 0.56 }),
+        buildSweptTubeTris([p0, p1, p2], (s) => lerp(0.0068, 0.0038, s), { radialSegs: 6, capEnds: true, aoMult: 0.56 }),
       );
     }
   }
@@ -1293,15 +1297,17 @@ function zFrontCrownEndAt(x, u) {
 function evalFrontCrownPatchPos(u, v) {
   if (v < 0.09) {
     const f = v / 0.09;
+    const sf = smoothstep(0.0, 1.0, f);
     const [x0, y0, z0] = evalArchCrossSection(PILLAR_I_FOOT, PILLAR_O_FOOT, u, 1.0);
     const c1 = evalFrontCrownPointAtZ(Z_HOOD_CORNER, u);
+    // Strictly monotonic +Z transition (`z0 = 1.060..1.035 -> Z_HOOD_CORNER = 1.092`) with C^1 smooth outer seam weld!
     const z = lerp(z0, c1.z, f);
-    const fX = 0.40 * f + 0.60 * smoothstep(0.0, 1.0, f);
-    const x = u > 0.999 ? xSillAt(z) : lerp(x0, c1.x, fX);
     const ySill = yFenderSeamAt(z);
-    const yBlend = lerp(y0, c1.y, f);
-    const y = u > 0.999 ? ySill : lerp(yBlend, ySill, u * u * (1.0 - Math.abs(2 * f - 1)));
     const [nxS, nyS, nzS] = evalSideNormal(z, ySill);
+    if (u > 0.999) return [xSillAt(z), ySill, z, nxS, nyS, nzS];
+    const cZ = evalFrontCrownPointAtZ(z, u);
+    const x = lerp(x0, cZ.x, sf);
+    const y = lerp(y0, cZ.y, sf);
     return [x, y, z, nxS, nyS, nzS];
   }
   const f = (v - 0.09) / 0.91;
@@ -1363,7 +1369,8 @@ function evalFrontCrownPatchPtAndNormal(u, v) {
     { aoFn: () => 1.0 },
   );
   addSymmetricTris(parts.body, fCrownTris);
-  emitRolledEdgeFlange(parts.body, Array.from({ length: crownV.length }, (_, iv) => fCrownGrid[0][iv]), -0.002, -0.009, 0);
+  // Start hood-side rolled flange at `iv = 2` (`v = 0.09 = Z_HOOD_CORNER`) where the hood actually begins!
+  emitRolledEdgeFlange(parts.body, Array.from({ length: crownV.length - 2 }, (_, k) => fCrownGrid[0][k + 2]), -0.002, -0.009, 0);
 
   // 6B. Polar-Flared Front & Rear Wheel-Arch Fenders (dense upper vKnots for silky circular shoulder normals!)
   function emitHorizontalCladdingSkirt({
@@ -1498,15 +1505,15 @@ function evalFrontCrownPatchPtAndNormal(u, v) {
       for (let k = NF + NT; k <= NU; k++) {
         if (outerBoundary[k][1] <= 0.627) lowVertsR.push(grid[k][vKnots.length - 1]);
       }
-      if (lowVertsR.length >= 2) emitRolledEdgeFlange(parts.body, lowVertsR, -0.013, 0, 0, { aoOuter: 0.76, aoInner: 0.22 });
+      if (lowVertsR.length >= 2) emitRolledEdgeFlange(parts.body, lowVertsR, -0.013, -0.006, 0, { aoOuter: 0.76, aoInner: 0.22 });
     } else {
       // Lower bumper-to-fender split flange (`y <= 0.577`), plus full front-door shutline flange (`iu NF+NT..NU`)!
       const lowVertsF = [];
       for (let k = 0; k <= NF; k++) {
         if (outerBoundary[k][1] <= 0.577) lowVertsF.push(grid[k][vKnots.length - 1]);
       }
-      if (lowVertsF.length >= 2) emitRolledEdgeFlange(parts.body, lowVertsF, -0.013, 0, 0, { aoOuter: 0.76, aoInner: 0.22 });
-      emitRolledEdgeFlange(parts.body, Array.from({ length: NR + 1 }, (_, k) => grid[NF + NT + k][vKnots.length - 1]), -0.013, 0, 0.0008, { aoOuter: 0.76, aoInner: 0.22 });
+      if (lowVertsF.length >= 2) emitRolledEdgeFlange(parts.body, lowVertsF, -0.013, -0.006, 0, { aoOuter: 0.76, aoInner: 0.22 });
+      emitRolledEdgeFlange(parts.body, Array.from({ length: NR + 1 }, (_, k) => grid[NF + NT + k][vKnots.length - 1]), -0.013, -0.008, 0.0008, { aoOuter: 0.76, aoInner: 0.22 });
     }
     emitRolledEdgeFlange(parts.body, Array.from({ length: vKnots.length }, (_, iv) => grid[0][iv]), -0.010, -0.001, 0, { aoOuter: 0.74, aoInner: 0.24 });
     emitRolledEdgeFlange(parts.body, Array.from({ length: vKnots.length }, (_, iv) => grid[NU][iv]), -0.010, -0.001, 0, { aoOuter: 0.74, aoInner: 0.24, flip: true });
@@ -1532,23 +1539,15 @@ function evalFrontCrownPatchPtAndNormal(u, v) {
       lerp(0.814, yTopFrontSeam, 0.5), yTopFrontSeam,
     ],
   });
+  // Unified Metallic Silver-Grey Lower Two-Tone Fender Skirt all the way down to bottom sill (`y in [0.202, 0.442]`)
   emitHorizontalCladdingSkirt({
     part: parts.lowerCladding,
     z0AtY: (y) => zArchPlus(WHEEL_Z_F, y),
     z1AtY: () => Z_SEAM_FRONT_ARCH,
-    yKnots: [0.346, 0.376, 0.408, 0.436, 0.442],
+    yKnots: [0.202, 0.252, 0.304, 0.346, 0.376, 0.408, 0.436, 0.442],
     flangeZ1: true,
     flangeTop: true,
-    underReturn: false,
-  });
-  emitHorizontalCladdingSkirt({
-    part: parts.trimBlack,
-    z0AtY: (y) => zArchPlus(WHEEL_Z_F, y),
-    z1AtY: () => Z_SEAM_FRONT_ARCH,
-    yKnots: [0.202, 0.252, 0.304, 0.346],
-    flangeZ1: true,
     underReturn: true,
-    aoVal: 0.72,
   });
   emitHorizontalCladdingSkirt({
     z0AtY: () => Z_DOOR_FRONT + 0.0012,
@@ -1563,13 +1562,13 @@ function evalFrontCrownPatchPtAndNormal(u, v) {
     zFrontAtY: (y) => zRearDoorSeamAt(y) - 0.0012,
     zRearAtY: () => Z_SEAM_REAR_ARCH,
     ySplitFront: 0.296,
-    ySplitRear: 0.466,
+    ySplitRear: 0.422,
     yLipFront: 0.196,
     yLipRear: 0.212,
     isRearQuarter: true,
     rearEdgeYs: [
       ...[0.866, 0.856, 0.840, 0.816, 0.786].map((yr) => lerp(0.754, yTopRearSeam, (yr - 0.754) / (0.866 - 0.754))),
-      0.754, 0.690, 0.626, 0.614, 0.592, 0.560, 0.528, 0.496, 0.466,
+      0.754, 0.690, 0.626, 0.608, 0.578, 0.540, 0.500, 0.460, 0.422,
     ],
   });
   emitHorizontalCladdingSkirt({
@@ -1578,23 +1577,15 @@ function evalFrontCrownPatchPtAndNormal(u, v) {
     yKnots: [0.196, 0.232, 0.264, Y_CLAD_SPLIT],
     flangeZ1: true,
   });
+  // Unified Metallic Silver-Grey Lower Two-Tone Rear Quarter Skirt all the way down to bottom sill (`y in [0.212, 0.422]`)
   emitHorizontalCladdingSkirt({
     part: parts.lowerCladding,
     z0AtY: () => Z_SEAM_REAR_ARCH,
     z1AtY: (y) => zArchMinus(WHEEL_Z_R, y),
-    yKnots: [0.354, 0.390, 0.428, 0.460, 0.466],
+    yKnots: [0.212, 0.248, 0.282, 0.312, 0.348, 0.382, 0.415, 0.422],
     flangeZ0: true,
     flangeTop: true,
-    underReturn: false,
-  });
-  emitHorizontalCladdingSkirt({
-    part: parts.trimBlack,
-    z0AtY: () => Z_SEAM_REAR_ARCH,
-    z1AtY: (y) => zArchMinus(WHEEL_Z_R, y),
-    yKnots: [0.212, 0.262, 0.312, 0.354],
-    flangeZ0: true,
     underReturn: true,
-    aoVal: 0.72,
   });
 
   emitChromeRockerMoulding(Z_DOOR_FRONT + 0.0015, WHEEL_Z_F - ARCH_R - 0.006, { taperZ0: 0.003, taperZ1: 0.012, midSegs: 3 });
@@ -1692,8 +1683,8 @@ function evalFrontCrownPatchPtAndNormal(u, v) {
     addSymmetricTris(parts.body, upTris);
 
     const NU = uKnots.length - 1, NVU = tUpper.length - 1;
-    emitRolledEdgeFlange(parts.body, Array.from({ length: NVU + 1 }, (_, iv) => upGrid[0][iv]), -0.012, 0, 0.0008, { aoOuter: 0.72, aoInner: 0.22 });
-    emitRolledEdgeFlange(parts.body, Array.from({ length: NVU + 1 }, (_, iv) => upGrid[NU][iv]), -0.012, 0, -0.0008, { aoOuter: 0.72, aoInner: 0.22 });
+    emitRolledEdgeFlange(parts.body, Array.from({ length: NVU + 1 }, (_, iv) => upGrid[0][iv]), -0.012, -0.008, 0.0008, { aoOuter: 0.72, aoInner: 0.22 });
+    emitRolledEdgeFlange(parts.body, Array.from({ length: NVU + 1 }, (_, iv) => upGrid[NU][iv]), -0.012, -0.008, -0.0008, { aoOuter: 0.72, aoInner: 0.22 });
 
     const tLower = [0.0, 0.35, 0.70, 1.0];
     const { tris: lowTris, grid: lowGrid } = buildStructuredPatch(
@@ -1931,22 +1922,39 @@ function evalRearCrownPatchPtAndNormal(u, v) {
     return [x, evalRoofSurfaceY(x, z), z];
   }
 
-  const S_HDR = 0.53;
-  const archSKnots = [0.0, 0.03, 0.08, 0.18, 0.31, 0.44, 0.485, S_HDR, 0.575, 0.62, 0.70, 0.78, 0.86, 0.94, 1.00];
-  const roofSKnots = [1.00, 0.94, 0.86, 0.78, 0.70, 0.62, 0.575, S_HDR];
-  const wsSKnots = [0.0, 0.03, 0.08, 0.18, 0.31, 0.44, 0.485, S_HDR];
+  const S_HDR = 0.54;
+  const archSKnots = [0.0, 0.03, 0.08, 0.18, 0.31, 0.44, 0.49, S_HDR, 0.58, 0.62, 0.70, 0.78, 0.86, 0.94, 1.00];
+  const roofSKnots = [1.00, 0.94, 0.86, 0.78, 0.70, 0.62, 0.58, S_HDR];
 
   function evalRoofPoint(u, sRoof) {
     const [xSeam, ySeam, zSeam] = evalArchInner(sRoof);
-    const bowZ = 0.044 * Math.pow(clamp((0.65 - sRoof) / (0.65 - S_HDR), 0, 1), 1.45);
+    const bowZ = 0.042 * Math.pow(clamp((0.66 - sRoof) / (0.66 - S_HDR), 0, 1), 1.45);
     const rearBowZ = -0.036 * Math.pow(clamp((sRoof - 0.90) / 0.10, 0, 1), 1.5);
     const z = zSeam + (bowZ + rearBowZ) * (1.0 - u * u);
     const x = u * xSeam;
     const zCenter = zSeam + bowZ + rearBowZ;
-    const frontDrop = -0.010 * Math.pow(clamp((zCenter - 0.395) / 0.10, 0, 1), 2.0);
+    const frontDrop = -0.009 * Math.pow(clamp((zCenter - 0.395) / 0.10, 0, 1), 2.0);
     const yCenter = evalRoofSurfaceY(0, clamp(zCenter, Z_ROOF_REAR, 0.395)) + frontDrop;
     const y = ySeam + (yCenter - ySeam) * (1.0 - Math.pow(u, 2.0));
     return [x, y, z];
+  }
+
+  // Exact shared analytical normal along the roof-to-cantrail weld (`u_roof = 1.0 === u_arch = 0.0, s in [S_HDR..1.0]`)
+  // so zero longitudinal crease line appears across the roof from the windshield corner!
+  function evalRoofSeamNormal(sRoof) {
+    const pU0 = evalRoofPoint(0.985, sRoof);
+    const pU1 = evalRoofPoint(1.000, sRoof);
+    const s0 = clamp(sRoof - 0.004, S_HDR, 1.0), s1 = clamp(sRoof + 0.004, S_HDR, 1.0);
+    const pS0 = evalRoofPoint(1.000, s0);
+    const pS1 = evalRoofPoint(1.000, s1);
+    const ux = pU1[0] - pU0[0], uy = pU1[1] - pU0[1], uz = pU1[2] - pU0[2];
+    const sx = pS1[0] - pS0[0], sy = pS1[1] - pS0[1], sz = pS1[2] - pS0[2];
+    let nx = uy * sz - uz * sy;
+    let ny = uz * sx - ux * sz;
+    let nz = ux * sy - uy * sx;
+    if (ny < 0) { nx = -nx; ny = -ny; nz = -nz; }
+    const nl = Math.hypot(nx, ny, nz) || 1;
+    return [nx / nl, ny / nl, nz / nl];
   }
 
   function addInnerLining(tris, dx, dy, dz, ao = 0.24) {
@@ -1961,7 +1969,14 @@ function evalRearCrownPatchPtAndNormal(u, v) {
   // 8A. Stately 48 mm Crowned VIP Roof Panel (`peak y = 1.475 m`)
   const NU_R = 10;
   const { tris: roofTris, grid: roofGrid } = buildStructuredPatch(
-    (u, sRoof) => evalRoofPoint(u, sRoof),
+    (u, sRoof) => {
+      const p = evalRoofPoint(u, sRoof);
+      if (u >= 0.999) {
+        const [nx, ny, nz] = evalRoofSeamNormal(sRoof);
+        return [p[0], p[1], p[2], nx, ny, nz];
+      }
+      return p;
+    },
     NU_R,
     roofSKnots,
     { centerSymX: true, outwardHintFn: () => [0.12, 1.0, 0], aoFn: () => 1.0 },
@@ -1969,30 +1984,70 @@ function evalRearCrownPatchPtAndNormal(u, v) {
   addSymmetricTris(parts.body, roofTris);
   addInnerLining(roofTris, 0, -0.010, 0, 0.22);
   emitRolledEdgeFlange(parts.trimBlack, Array.from({ length: NU_R + 1 }, (_, iu) => roofGrid[iu][0]), 0, -0.010, 0.004, { aoOuter: 0.38, aoInner: 0.22 });
-  emitRolledEdgeFlange(parts.trimBlack, Array.from({ length: NU_R + 1 }, (_, iu) => roofGrid[iu][roofSKnots.length - 1]), 0, -0.009, -0.005, { aoOuter: 0.38, aoInner: 0.22, flip: true });
+  // Front roof header flange stops at `iu = 8` (`u = 0.80`) where `wsCornerSpandrel` takes over around the rounded upper windshield corner!
+  emitRolledEdgeFlange(parts.trimBlack, Array.from({ length: 9 }, (_, iu) => roofGrid[iu][roofSKnots.length - 1]), 0, -0.009, -0.005, { aoOuter: 0.38, aoInner: 0.22, flip: true });
 
-  // 8B. One-Piece Swept Kamui Black A-Pillar + C^1 Bezier Header + Roof Cantrail Arch
+  // 8B. One-Piece Swept Kamui Black A-Pillar + C^1 Bezier Header + Roof Cantrail Arch (1:1 co-vertex welded to `crownU` at A-pillar foot!)
+  const archUKnots = [0.0, 0.20, 0.40, 0.58, 0.74, 0.86, 0.94, 1.0];
+  const evalArchSurfPos = (u, s) => {
+    const Pin = evalArchInner(s);
+    const Pout = evalArchOuter(s);
+    const wrapW = 1.0 - smoothstep(0.38, 0.58, s);
+    return evalArchCrossSection(Pin, Pout, u, wrapW);
+  };
+  const { tris: pillarArchTris, grid: archGrid } = buildStructuredPatch(
+    (u, s) => {
+      const p = evalArchSurfPos(u, s);
+      if (u <= 0.001 && s >= S_HDR - 1e-6) {
+        const [nx, ny, nz] = evalRoofSeamNormal(s);
+        return [p[0], p[1], p[2], nx, ny, nz];
+      }
+      return p;
+    },
+    archUKnots,
+    archSKnots,
+    {
+      outwardHintFn: (u, s) => (s < 0.50 ? [lerp(0.35, 0.88, u), 0.58, lerp(0.72, 0.12, u)] : [0.35, 0.92, 0.04]),
+      aoFn: () => 1.0,
+    },
+  );
+  addSymmetricTris(parts.body, pillarArchTris);
+  addInnerLining(pillarArchTris, -0.012, -0.008, -0.006, 0.24);
+
+  const iCornerS0 = archSKnots.indexOf(0.44); // `iv = 5` (`s = 0.44`)
+  const iHdr = archSKnots.indexOf(S_HDR);     // `iv = 7` (`s = S_HDR`)
+  emitRolledEdgeFlange(parts.trimBlack, Array.from({ length: iCornerS0 + 1 }, (_, iv) => archGrid[0][iv]), -0.010, -0.006, -0.008, { aoOuter: 0.36, aoInner: 0.22 });
+
+  // Painted Upper-Outer Windshield Corner Spandrel Fillet (`R ~ 58 mm`, 100% co-vertex & co-normal welded to `archGrid[0][5..7]` & `roofGrid[8..10][7]`!)
+  const P_WS_C_SIDE = archGrid[0][iCornerS0].slice(0, 3);
+  const P_WS_C_APEX = archGrid[0][iHdr].slice(0, 3);
+  const P_WS_C_TOP = roofGrid[8][roofSKnots.length - 1].slice(0, 3);
   {
-    const archUKnots = [0.0, 0.25, 0.50, 0.75, 1.0];
-    const { tris: pillarArchTris, grid: archGrid } = buildStructuredPatch(
-      (u, s) => {
-        const Pin = evalArchInner(s);
-        const Pout = evalArchOuter(s);
-        const wrapW = 1.0 - smoothstep(0.40, 0.62, s);
-        return evalArchCrossSection(Pin, Pout, u, wrapW);
-      },
-      archUKnots,
-      archSKnots,
-      {
-        outwardHintFn: (u, s) => (s < 0.50 ? [lerp(0.35, 0.88, u), 0.58, lerp(0.72, 0.12, u)] : [0.45, 0.88, 0.04]),
-        aoFn: () => 1.0,
-      },
-    );
-    addSymmetricTris(parts.body, pillarArchTris);
-    addInnerLining(pillarArchTris, -0.012, -0.008, -0.006, 0.24);
-
-    const iHdr = archSKnots.indexOf(S_HDR);
-    emitRolledEdgeFlange(parts.trimBlack, Array.from({ length: iHdr + 1 }, (_, iv) => archGrid[0][iv]), -0.010, -0.006, -0.008, { aoOuter: 0.36, aoInner: 0.22 });
+    const outerSpandrelVerts = [
+      archGrid[0][iCornerS0],
+      archGrid[0][iCornerS0 + 1],
+      archGrid[0][iHdr],
+      roofGrid[9][roofSKnots.length - 1],
+      roofGrid[8][roofSKnots.length - 1],
+    ];
+    const innerSpandrelVerts = [0.0, 0.25, 0.50, 0.75, 1.0].map((w, k) => {
+      if (k === 0) return outerSpandrelVerts[0].slice();
+      if (k === 4) return outerSpandrelVerts[4].slice();
+      const bp = qBez3(P_WS_C_SIDE, P_WS_C_APEX, P_WS_C_TOP, w);
+      const ov = outerSpandrelVerts[k];
+      return [bp[0], bp[1], bp[2], ov[3], ov[4], ov[5], w, 0, 1.0];
+    });
+    const spandrelTris = [];
+    for (let k = 0; k < 4; k++) {
+      const o0 = outerSpandrelVerts[k], o1 = outerSpandrelVerts[k + 1];
+      const i0 = innerSpandrelVerts[k], i1 = innerSpandrelVerts[k + 1];
+      if (k === 0) spandrelTris.push([o0, o1, i1]);
+      else if (k === 3) spandrelTris.push([o0, o1, i0]);
+      else spandrelTris.push([o0, o1, i1], [o0, i1, i0]);
+    }
+    addSymmetricTris(parts.body, spandrelTris);
+    addInnerLining(spandrelTris, -0.010, -0.008, -0.006, 0.24);
+    emitRolledEdgeFlange(parts.trimBlack, innerSpandrelVerts, -0.008, -0.008, -0.007, { aoOuter: 0.36, aoInner: 0.22 });
   }
 
   // 8C. Wide Formal Imperial C-Pillar Sail Panel (Rounded Upper Window Corner!)
@@ -2181,41 +2236,105 @@ function evalRearCrownPatchPtAndNormal(u, v) {
   // 8E. Flush Glazing (`Windshield`, `4 Side Window Panes`, `Rear Backlight`)
   //     + Continuous Rounded-Corner 3D Chrome Window Surround Loops & Chrome B-Pillar!
   {
-    // 1) Front Laminated Windshield + Continuous Rounded-Corner Chrome Perimeter Moulding
+    // 1) Co-Curved Rounded-Corner Front Laminated Windshield + OEM 3-Sided (`Pi`-Shaped) Bright Chrome Reveal Moulding + Flush Black Cowl Seal
     const yRoofHdrC = evalRoofPoint(0, S_HDR)[1];
     const zRoofHdrC = evalRoofPoint(0, S_HDR)[2];
+    const wsUKnots = [0.0, 0.12, 0.26, 0.40, 0.54, 0.68, 0.80, 0.86, 0.91, 0.96, 1.00];
+    const wsSKnotsCo = [0.0, 0.03, 0.08, 0.16, 0.25, 0.35, 0.44, 0.468, 0.495, 0.520, S_HDR];
+    const evalWsRawOpenPt = (u, sWs) => {
+      const [xIn, yIn, zIn] = evalArchInner(sWs);
+      const fUp = clamp((I_FOOT[2] - zIn) / (I_FOOT[2] - P_WS_C_APEX[2]), 0, 1);
+      const zCenter = lerp(zWsBaseAt(0), zRoofHdrC, fUp) + 0.0025 * Math.sin(fUp * Math.PI);
+      const yCenter = lerp(yWsBaseEdgeAt(0), yRoofHdrC, fUp) + 0.0018 * Math.sin(fUp * Math.PI);
+      let px = u * xIn;
+      let pz = lerp(zCenter, zIn, u * u);
+      let py = lerp(yCenter, yIn, u * u);
+      // Map upper-outer corner (`u > 0.80 && sWs > 0.44`) identically onto `qBez3(P_WS_C_SIDE, P_WS_C_APEX, P_WS_C_TOP, w)`!
+      if (u > 0.80 && sWs > 0.44) {
+        const fu = (u - 0.80) / 0.20;
+        const fv = (sWs - 0.44) / (S_HDR - 0.44);
+        const m = Math.max(fu, fv);
+        if (m > 1e-6) {
+          let w, lx, ly, lz;
+          if (fu >= fv) {
+            const fvb = fv / m;
+            w = 0.5 * fvb;
+            const pL = evalArchInner(lerp(0.44, S_HDR, fvb));
+            lx = pL[0]; ly = pL[1]; lz = pL[2];
+          } else {
+            const fub = fu / m;
+            w = 1.0 - 0.5 * fub;
+            const pL = evalRoofPoint(lerp(0.80, 1.0, fub), S_HDR);
+            lx = pL[0]; ly = pL[1]; lz = pL[2];
+          }
+          const bp = qBez3(P_WS_C_SIDE, P_WS_C_APEX, P_WS_C_TOP, w);
+          const blend = smoothstep(0.0, 1.0, m);
+          px += blend * (bp[0] - lx);
+          py += blend * (bp[1] - ly);
+          pz += blend * (bp[2] - lz);
+        }
+      }
+      return [px, py, pz];
+    };
+
     const { tris: wsTris, grid: wsGrid } = buildStructuredPatch(
       (u, sWs) => {
-        const [xIn, yIn, zIn] = evalArchInner(sWs);
-        const fUp = clamp((I_FOOT[2] - zIn) / (I_FOOT[2] - evalArchInner(S_HDR)[2]), 0, 1);
-        const zCenter = lerp(zWsBaseAt(0), zRoofHdrC, fUp);
-        const yCenter = lerp(yWsBaseEdgeAt(0), yRoofHdrC, fUp);
-        const x = u * xIn;
-        const z = lerp(zCenter, zIn, u * u) - 0.0020;
-        const y = lerp(yCenter, yIn, Math.pow(u, 2.0)) - 0.0016;
-        return [x, y, z];
+        const [px, py, pz] = evalWsRawOpenPt(u, sWs);
+        return [px - 0.0018 * u, py - 0.0024, pz - 0.0026];
       },
-      10,
-      wsSKnots,
+      wsUKnots,
+      wsSKnotsCo,
       {
         centerSymX: true,
         outwardHintFn: () => [0.12, 0.80, 0.58],
         uvFn: (u, sWs) => {
           const tN = sWs / S_HDR;
-          const dEdge = Math.min((1 - u) * 0.62, tN * 0.44, (1 - tN) * 0.44);
-          return [clamp(dEdge / 0.056, 0.005, 0.995), 0.22];
+          let dCorner = 1.0;
+          if (u > 0.80 && sWs > 0.44) {
+            const fu = (u - 0.80) / 0.20;
+            const fv = (sWs - 0.44) / (S_HDR - 0.44);
+            dCorner = Math.max(0.0, 1.0 - Math.hypot(fu, fv) / 1.02) * 0.16;
+          }
+          const dEdge = Math.min((1 - u) * 0.62, tN * 0.44, (1 - tN) * 0.44, dCorner);
+          return [clamp(dEdge / 0.052, 0.005, 0.995), 0.22];
         },
       },
     );
     addSymmetricTris(parts.glass, wsTris);
-    const wsTopIdx = wsSKnots.length - 1;
-    const rawWsLoop = [
-      ...Array.from({ length: 11 }, (_, i) => wsGrid[i][wsTopIdx].slice(0, 3)),
-      ...Array.from({ length: wsTopIdx }, (_, j) => wsGrid[10][wsTopIdx - 1 - j].slice(0, 3)),
-      ...Array.from({ length: 10 }, (_, i) => wsGrid[9 - i][0].slice(0, 3)),
-    ];
-    const smoothWsLoop = roundPolylineCorners3D(rawWsLoop, [10, 10 + wsTopIdx], 0.036, 5);
-    addSymmetricTris(parts.silver, buildSweptTubeTris(smoothWsLoop, 0.0044, { radialSegs: 6 }));
+
+    // One-Piece 3-Sided (`Pi`-Shaped) Bright Chrome Windshield Reveal Moulding (Right A-Pillar -> Rounded Top Corners -> Roof Header -> Left A-Pillar)
+    {
+      const halfWsReveal = [
+        ...[0.0, 0.14, 0.28, 0.42, 0.56, 0.70, 0.80].map((u) => {
+          const p = evalRoofPoint(u, S_HDR);
+          return [p[0], p[1] - 0.0012, p[2] - 0.0008];
+        }),
+        ...[0.86, 0.72, 0.58, 0.44, 0.30, 0.15, 0.0].map((w) => {
+          const p = qBez3(P_WS_C_SIDE, P_WS_C_APEX, P_WS_C_TOP, w);
+          return [p[0] - 0.0014, p[1] - 0.0012, p[2] - 0.0008];
+        }),
+        ...[0.38, 0.31, 0.23, 0.15, 0.08, 0.03, 0.0].map((s) => {
+          const p = evalArchInner(s);
+          return [p[0] - 0.0018, p[1] - 0.0012, p[2] - 0.0008];
+        }),
+      ];
+      const fullPiChrome = [
+        ...halfWsReveal.slice(1).reverse().map((p) => [-p[0], p[1], p[2]]),
+        ...halfWsReveal,
+      ];
+      addSingleTris(parts.silver, buildSweptTubeTris(fullPiChrome, 0.0038, { radialSegs: 8, capEnds: true }));
+
+      // Flush Matte-Black Rubber Lower Windshield-to-Cowl Weatherstrip (`v = 0`, zero fake bottom chrome bar!)
+      const halfBotSeal = wsUKnots.map((u) => {
+        const p = wsGrid[wsUKnots.indexOf(u)][0];
+        return [p[0], p[1] - 0.0004, p[2] + 0.0008];
+      });
+      const fullBotSeal = [
+        ...halfBotSeal.slice(1).reverse().map((p) => [-p[0], p[1], p[2]]),
+        ...halfBotSeal,
+      ];
+      addSingleTris(parts.trimBlack, buildSweptTubeTris(fullBotSeal, 0.0036, { radialSegs: 6, capEnds: true, aoMult: 0.48 }));
+    }
 
     // 2) Formal Raked Rear Backlight + Continuous Rounded-Corner Chrome Surround
     const rwTKnots = [0.0, 0.14, 0.30, 0.48, 0.66, 0.84, 1.0];
@@ -2776,8 +2895,8 @@ function evalFrontPlan(s, y) {
   );
   addSymmetricTris(parts.lowerCladding, fChromeBand);
 
-  // 4) Tucked Dark Under-Bumper Chin Spoiler (`iv < 3`, `y in [0.202, 0.346]`)
-  const { tris: fDarkChin } = buildStructuredPatch(
+  // 4) Unified Metallic Silver-Grey Lower Front Bumper Valance (`iv < 3`, `y in [0.202, 0.346]` -> continuous grey lower two-tone!)
+  const { tris: fLowerValance } = buildStructuredPatch(
     evalFrontFasciaPt,
     uKnotsF,
     yKnotsF,
@@ -2789,14 +2908,13 @@ function evalFrontPlan(s, y) {
         return [nxH, -0.35, nzH];
       },
       skipCellFn: (_u0, _u1, _y0, _y1, _iu, iv) => iv >= 3,
-      aoFn: () => 0.72,
+      aoFn: (_u, yRef) => lerp(0.84, 1.00, smoothstep(0.202, 0.346, yRef)),
     },
   );
-  addSymmetricTris(parts.trimBlack, fDarkChin);
+  addSymmetricTris(parts.lowerCladding, fLowerValance);
 
   emitRolledEdgeFlange(parts.body, Array.from({ length: 7 }, (_, k) => fGrid[uKnotsF.length - 1][8 + k]), -0.014, 0, 0);
-  emitRolledEdgeFlange(parts.lowerCladding, Array.from({ length: 5 }, (_, k) => fGrid[uKnotsF.length - 1][3 + k]), -0.014, 0, 0);
-  emitRolledEdgeFlange(parts.trimBlack, Array.from({ length: 4 }, (_, k) => fGrid[uKnotsF.length - 1][k]), -0.014, 0, 0);
+  emitRolledEdgeFlange(parts.lowerCladding, Array.from({ length: 8 }, (_, k) => fGrid[uKnotsF.length - 1][k]), -0.014, 0, 0);
   emitRolledEdgeFlange(parts.undercarriage, Array.from({ length: uKnotsF.length }, (_, iu) => fGrid[iu][0]), 0, 0.004, -0.032, { aoOuter: 0.32, aoInner: 0.18 });
 
   // 9A. Rounded-Corner Lower Chrome-Bumper Cooling Intake + Inboard Fog Lamp (`iu 1..4, iv 4..6`, `R = 15 mm`)
@@ -3196,18 +3314,18 @@ function evalRearPlan(s, y) {
   } else if (y >= 0.626) {
     // Tail light bar mounting plane
     zTail = -2.550;
-  } else if (y >= 0.466) {
-    // Purely Convex C^2 Elliptical-Arc Upper Kamui Black Rear Bumper (`y in [0.466, 0.626]`, zero inflection bands!)
-    const uB = clamp((0.626 - y) / (0.626 - 0.466), 0, 1);
+  } else if (y >= 0.422) {
+    // Purely Convex C^2 Elliptical-Arc Upper Kamui Black Rear Bumper (`y in [0.422, 0.626]`, zero inflection bands!)
+    const uB = clamp((0.626 - y) / (0.626 - 0.422), 0, 1);
     zTail = -2.550 - 0.084 * Math.sin(uB * 0.56 * Math.PI);
-  } else if (y >= 0.354) {
-    // Sleek 112 mm Bright Chrome middle rear bumper blade (`y in [0.354, 0.466]`) with lush +5.2 mm vertical crown
-    const tM = (0.466 - y) / (0.466 - 0.354);
-    zTail = lerp(-2.633, -2.610, Math.pow(tM, 1.26)) - 0.0052 * Math.sin(tM * Math.PI);
+  } else if (y >= 0.312) {
+    // Sleek Metallic Silver-Grey Rear Bumper Middle Face (`y in [0.312, 0.422]`) with lush +5.2 mm vertical crown
+    const tM = (0.422 - y) / (0.422 - 0.312);
+    zTail = lerp(-2.633, -2.608, Math.pow(tM, 1.26)) - 0.0052 * Math.sin(tM * Math.PI);
   } else {
-    // Smooth circular-arc lower roll into tucked dark under-bumper apron (`y in [0.212, 0.354]`)
-    const tL = clamp((0.354 - y) / (0.354 - 0.212), 0, 1);
-    zTail = lerp(-2.610, -2.502, Math.pow(tL, 1.42));
+    // Smooth circular-arc lower roll into silver-grey lower rear valance (`y in [0.212, 0.312]`)
+    const tL = clamp((0.312 - y) / (0.312 - 0.212), 0, 1);
+    zTail = lerp(-2.608, -2.504, Math.pow(tL, 1.42));
   }
 
   const shelfProud = y <= 0.626 ? 0.012 * Math.sin(clamp((0.626 - y) / 0.160, 0, 1) * 0.5 * Math.PI) * smoothstep(0.21, 0.30, y) : 0.0;
@@ -3407,10 +3525,10 @@ function evalRearTrunkUpperFace(xSigned, yTarget) {
   //   14..16: [0.626, 0.690, 0.754] full-width 4-lamp-per-side tail light opening
   //   16..21: [0.754, 0.786, 0.816, 0.840, 0.856, 0.866] upright `C E N T U R Y` panel rolling seamlessly into decklid bullnose!
   const yKnotsR = [
-    0.212, 0.262, 0.312, 0.354,
-    0.358, 0.408, 0.456,
-    0.460, 0.466,
-    0.496, 0.528, 0.560, 0.592, 0.614,
+    0.212, 0.248, 0.282, 0.312,
+    0.315, 0.363, 0.411,
+    0.415, 0.422,
+    0.460, 0.500, 0.540, 0.578, 0.608,
     0.626, 0.690, 0.754,
     0.786, 0.816, 0.840, 0.856, 0.866,
   ];
@@ -3505,8 +3623,8 @@ function evalRearTrunkUpperFace(xSigned, yTarget) {
   );
   addSymmetricTris(parts.lowerCladding, rChromeBand);
 
-  // 4) Tucked Dark Under-Bumper Valence (`iv < 3`, `y in [0.212, 0.354]`)
-  const { tris: rDarkChin } = buildStructuredPatch(
+  // 4) Unified Metallic Silver-Grey Lower Rear Bumper Valance (`iv < 3`, `y in [0.212, 0.354]` -> continuous grey lower two-tone!)
+  const { tris: rLowerValance } = buildStructuredPatch(
     evalRearFasciaPt,
     uKnotsR,
     yKnotsR,
@@ -3518,17 +3636,16 @@ function evalRearTrunkUpperFace(xSigned, yTarget) {
         return [nxH, -0.35, nzH];
       },
       skipCellFn: (_u0, _u1, _y0, _y1, _iu, iv) => iv >= 3,
-      aoFn: () => 0.72,
+      aoFn: (_u, yRef) => lerp(0.84, 1.00, smoothstep(0.212, 0.312, yRef)),
     },
   );
-  addSymmetricTris(parts.trimBlack, rDarkChin);
+  addSymmetricTris(parts.lowerCladding, rLowerValance);
 
   emitRolledEdgeFlange(parts.body, Array.from({ length: 7 }, (_, k) => rGrid[uKnotsR.length - 1][8 + k]), -0.014, 0, 0);
-  emitRolledEdgeFlange(parts.lowerCladding, Array.from({ length: 5 }, (_, k) => rGrid[uKnotsR.length - 1][3 + k]), -0.014, 0, 0);
-  emitRolledEdgeFlange(parts.trimBlack, Array.from({ length: 4 }, (_, k) => rGrid[uKnotsR.length - 1][k]), -0.014, 0, 0);
+  emitRolledEdgeFlange(parts.lowerCladding, Array.from({ length: 8 }, (_, k) => rGrid[uKnotsR.length - 1][k]), -0.014, 0, 0);
   emitRolledEdgeFlange(parts.undercarriage, Array.from({ length: uKnotsR.length }, (_, iu) => rGrid[iu][0]), 0, 0.004, 0.034, { aoOuter: 0.32, aoInner: 0.18, flip: true });
 
-  // 10A. Rounded-Corner Chrome Rear Bumper Center License-Plate Alcove (`iu 0..1, iv 4..6`, `R = 16 mm`)
+  // 10A. Rounded-Corner Silver-Grey Rear Bumper Center License-Plate Alcove (`iu 0..1, iv 4..6`, `R = 16 mm`)
   emitConformalRoundedOpening({
     grid: rGrid, iu0: 0, iu1: 1, iv0: 4, iv1: 6,
     halfSym: true,
@@ -3536,7 +3653,7 @@ function evalRearTrunkUpperFace(xSigned, yTarget) {
     evalSurfByParam: evalRearSurfByX,
     paramInAtY: () => 0.0,
     paramOutAtY: () => 0.206,
-    y0: 0.362, y1: 0.452,
+    y0: 0.318, y1: 0.408,
     rIn: 0.0, rOut: 0.016,
     lipProud: 0.0012, lipWidth: 0.0045, lipDepth: 0.006, cavDepth: 0.038,
     emitBackplate: true,
@@ -3969,7 +4086,7 @@ function evalRearTrunkUpperFace(xSigned, yTarget) {
   {
     const { tris: cabFloor } = buildStructuredPatch(
       (u, v) => {
-        const z = lerp(-1.72, 1.02, v);
+        const z = lerp(-1.72, 1.10, v);
         const xMax = xBeltAt(z) - 0.032;
         return [u * xMax, 0.40, z];
       },
@@ -3978,15 +4095,15 @@ function evalRearTrunkUpperFace(xSigned, yTarget) {
     );
     addSymmetricTris(cab, cabFloor);
 
-    const wF = xBeltAt(1.02) - 0.032;
+    const wF = xBeltAt(1.10) - 0.032;
     const wR = xBeltAt(-1.72) - 0.032;
-    cab.addFlatQuad([-wF, 0.39, 1.02], [wF, 0.39, 1.02], [wF, 0.96, 1.02], [-wF, 0.96, 1.02], [0, 0], [1, 0], [1, 1], [0, 1], 0.24);
-    cab.addFlatQuad([wF, 0.39, 1.02], [-wF, 0.39, 1.02], [-wF, 0.96, 1.02], [wF, 0.96, 1.02], [0, 0], [1, 0], [1, 1], [0, 1], 0.24);
+    cab.addFlatQuad([-wF, 0.39, 1.10], [wF, 0.39, 1.10], [wF, 0.96, 1.10], [-wF, 0.96, 1.10], [0, 0], [1, 0], [1, 1], [0, 1], 0.24);
+    cab.addFlatQuad([wF, 0.39, 1.10], [-wF, 0.39, 1.10], [-wF, 0.96, 1.10], [wF, 0.96, 1.10], [0, 0], [1, 0], [1, 1], [0, 1], 0.24);
     cab.addFlatQuad([wR, 0.39, -1.72], [-wR, 0.39, -1.72], [-wR, 0.98, -1.72], [wR, 0.98, -1.72], [0, 0], [1, 0], [1, 1], [0, 1], 0.24);
 
     const { tris: doorCards } = buildStructuredPatch(
       (u, v) => {
-        const z = lerp(-1.72, 1.02, u);
+        const z = lerp(-1.72, 1.09, u);
         const y = lerp(0.39, yBeltAt(z) - 0.008, v);
         const x = xBeltAt(z) - lerp(0.056, 0.038, v);
         return [x, y, z];
@@ -4015,7 +4132,7 @@ function evalRearTrunkUpperFace(xSigned, yTarget) {
     parts.taillamp.addFlatQuad([0.10, 0.972, -1.566], [-0.10, 0.972, -1.566], [-0.10, 0.996, -1.566], [0.10, 0.996, -1.566]);
 
     addBox(cab, 0, 0.56, -0.05, 0.125, 0.15, 0.88, 0.36);
-    addSingleTris(cab, buildSuperellipsoidTris({ cx: 0, cy: 0.86, cz: 0.78, rx: 0.72, ry: 0.105, rz: 0.22, ex: 0.35, ey: 0.45, ez: 0.45, latSegs: 5, lonSegs: 8, aoMult: 0.50 }));
+    addSingleTris(cab, buildSuperellipsoidTris({ cx: 0, cy: 0.86, cz: 0.83, rx: 0.74, ry: 0.105, rz: 0.27, ex: 0.35, ey: 0.45, ez: 0.45, latSegs: 5, lonSegs: 8, aoMult: 0.50 }));
     addSingleTris(cab, buildSuperellipsoidTris({ cx: -0.38, cy: 0.97, cz: 0.68, rx: 0.175, ry: 0.055, rz: 0.10, ex: 0.42, ey: 0.52, ez: 0.45, latSegs: 5, lonSegs: 8, aoMult: 0.58 }));
 
     addBox(cab, 0, 1.35, 0.36, 0.012, 0.028, 0.012, 0.55);
@@ -4174,7 +4291,7 @@ function evalRearTrunkUpperFace(xSigned, yTarget) {
   }
 
   emitPlate(0.0, 0.386, 2.608, 2.640, false, 1.0);
-  emitPlate(0.0, 0.408, -2.625, -2.602, true, 1.0);
+  emitPlate(0.0, 0.363, -2.623, -2.600, true, 0.96);
 
   // Widely Spaced Upright `C E N T U R Y` Chrome Serif Trunk Wordmark (`x in [+0.220, -0.220], y in [0.780, 0.806]`, true 1:1 letter aspect!)
   {
@@ -4416,7 +4533,7 @@ const tireMrTex = doc.createTexture('century_tire_mr').setMimeType('image/png').
 
 const matConfigs = {
   body:          { color: [0.022, 0.025, 0.032, 1], roughness: 0.11, metallic: 0.16, clearcoat: 1.0, clearcoatRoughness: 0.026 },
-  lowerCladding: { color: [0.76, 0.79, 0.83, 1], roughness: 0.14, metallic: 0.88, clearcoat: 0.85, clearcoatRoughness: 0.04 },
+  lowerCladding: { color: [0.45, 0.47, 0.51, 1], roughness: 0.23, metallic: 0.58, clearcoat: 0.85, clearcoatRoughness: 0.05 },
   glass:         { color: [0.84, 0.90, 0.96, 1.0], roughness: 0.04, metallic: 0.12, alphaMode: 'BLEND', doubleSided: true, baseTex: fritTex, clearcoat: 1.0, clearcoatRoughness: 0.022 },
   trimBlack:     { color: [0.045, 0.048, 0.054, 1], roughness: 0.48, metallic: 0.05 },
   undercarriage: { color: [0.024, 0.026, 0.030, 1], roughness: 0.90, metallic: 0.00 },
@@ -4425,7 +4542,7 @@ const matConfigs = {
   headlamp:      { color: [0.98, 0.96, 0.90, 1], roughness: 0.07, metallic: 0.14, emissive: [0.16, 0.15, 0.12] },
   taillamp:      { color: [0.84, 0.018, 0.024, 1], roughness: 0.07, metallic: 0.14, clearcoat: 1.0, clearcoatRoughness: 0.03, emissive: [0.18, 0.006, 0.006] },
   amber:         { color: [0.93, 0.36, 0.016, 1], roughness: 0.09, metallic: 0.08, clearcoat: 0.95, clearcoatRoughness: 0.035, emissive: [0.13, 0.042, 0.004] },
-  silver:        { color: [0.90, 0.92, 0.95, 1], roughness: 0.09, metallic: 0.95, clearcoat: 0.60, clearcoatRoughness: 0.03 },
+  silver:        { color: [0.92, 0.94, 0.97, 1], roughness: 0.07, metallic: 0.96, clearcoat: 0.65, clearcoatRoughness: 0.025 },
   gold:          { color: [0.92, 0.73, 0.24, 1], roughness: 0.16, metallic: 0.92 },
   mirrorGlass:   { color: [0.93, 0.95, 0.98, 1], roughness: 0.025, metallic: 1.00 },
   clearLens:     { color: [0.92, 0.96, 1.00, 0.16], roughness: 0.03, metallic: 0.06, alphaMode: 'BLEND', clearcoat: 1.0, clearcoatRoughness: 0.02 },
