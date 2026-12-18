@@ -84,7 +84,11 @@ function zNoseHeaderAt(x) {
 const zWsBaseAt = (x) => 1.116 - 0.056 * Math.pow(clamp(Math.abs(x) / WS_FOOT_X, 0, 1), 2.0);
 const yWsBaseEdgeAt = (x) => 0.965 + 0.013 * (1.0 - Math.pow(clamp(Math.abs(x) / WS_FOOT_X, 0, 1), 2.0));
 
-const zRearGlassBaseAt = (x) => -1.655 + 0.056 * Math.pow(clamp(Math.abs(x) / 0.758, 0, 1), 2.0);
+// Panoramic wrap-around rear backlight footprint (`RW_FOOT_X = 0.822 m`, symmetrical with `WS_FOOT_X = 0.824 m`)
+// bowing +88 mm forward into the rounded C-pillar turn so the rear glass & chrome emerge right at the C-pillar bend!
+const RW_FOOT_X = 0.8220;
+const Z_CPILLAR_OUT_FOOT = -1.568;
+const zRearGlassBaseAt = (x) => -1.688 + 0.088 * Math.pow(clamp(Math.abs(x) / RW_FOOT_X, 0, 1), 2.0);
 const REAR_SC = 0.68;
 const S_R_WRAP = 0.704;
 const Z_TAIL_CORNER = -2.468;
@@ -127,8 +131,8 @@ function crownDropAt(z) {
   if (z > Z_DOOR_FRONT) {
     return 0.044 * smoothstep(Z_DOOR_FRONT, 1.520, z);
   }
-  if (z < -1.620) {
-    return 0.030 * smoothstep(-1.620, -2.020, z);
+  if (z < Z_CPILLAR_OUT_FOOT) {
+    return 0.030 * smoothstep(Z_CPILLAR_OUT_FOOT, -1.990, z);
   }
   return 0.0;
 }
@@ -1490,8 +1494,8 @@ function evalFrontCrownPatchPtAndNormal(u, v) {
     { aoFn: () => 1.0 },
   );
   addSymmetricTris(parts.body, fCrownTris);
-  // Start hood-side rolled flange at `iv = 2` (`v = 0.09 = Z_HOOD_CORNER`) where the hood actually begins!
-  emitRolledEdgeFlange(parts.body, Array.from({ length: crownV.length - 2 }, (_, k) => fCrownGrid[0][k + 2]), -0.002, -0.009, 0);
+  // Start hood-side rolled flange at `iv = 2` (`v = 0.09 = Z_HOOD_CORNER`), tucking -8 mm inward under the hood lip so zero grazing pinholes occur!
+  emitRolledEdgeFlange(parts.body, Array.from({ length: crownV.length - 2 }, (_, k) => fCrownGrid[0][k + 2]), -0.008, -0.009, 0, { aoOuter: 0.68, aoInner: 0.16, flip: true });
 
   // 6B. Polar-Flared Front & Rear Wheel-Arch Fenders (dense upper vKnots for silky circular shoulder normals!)
   function emitHorizontalCladdingSkirt({
@@ -1915,6 +1919,11 @@ function evalTrunkSurfNormal(x, z) {
   return [nx / nl, ny / nl, nz / nl];
 }
 
+// Untwisted C-Pillar Rear-Wrap Foot (`CPILLAR_O_FOOT.z = -1.568 > CPILLAR_I_FOOT.z = -1.600`, symmetrical with A-pillar foot!)
+const CPILLAR_I_FOOT = [RW_FOOT_X, yBeltAt(zRearGlassBaseAt(RW_FOOT_X)) + 0.0035, zRearGlassBaseAt(RW_FOOT_X)];
+const CPILLAR_O_FOOT = [xBeltAt(Z_CPILLAR_OUT_FOOT), yBeltAt(Z_CPILLAR_OUT_FOOT), Z_CPILLAR_OUT_FOOT];
+const Z_TRUNK_CORNER = zRearGlassBaseAt(0.758) - 0.004;
+
 function evalRearCrownPointAtZ(z, u) {
   const xT = xTrunkSideAt(z);
   const xIn = xT + 0.0004;
@@ -1928,36 +1937,49 @@ function evalRearCrownPointAtZ(z, u) {
 }
 
 function evalRearCrownPatchPos(u, v) {
-  const zEst = lerp(-1.620, Z_TAIL_CORNER, v);
-  const zFrontC = Math.min(-1.620, zRearGlassBaseAt(xTrunkSideAt(zEst)));
-  let c = evalRearCrownPointAtZ(zEst, u);
-  let z = lerp(zFrontC, zTailHeaderAt(c.x), v);
+  if (v < 0.09) {
+    const f = v / 0.09;
+    const sf = smoothstep(0.0, 1.0, f);
+    const [x0, y0, z0] = evalArchCrossSection(CPILLAR_I_FOOT, CPILLAR_O_FOOT, u, 1.0);
+    const c1 = evalRearCrownPointAtZ(Z_TRUNK_CORNER, u);
+    // Strictly monotonic -Z transition (`z0 = -1.600..-1.568 -> Z_TRUNK_CORNER = -1.617`) forming the deck shelf under the rounded glass corner!
+    const z = lerp(z0, c1.z, f);
+    const ySill = yFenderSeamAt(z);
+    const [nxS, nyS, nzS] = evalSideNormal(z, ySill);
+    if (u > 0.999) return [xSillAt(z), ySill, z, nxS, nyS, nzS];
+    const cZ = evalRearCrownPointAtZ(z, u);
+    return [lerp(x0, cZ.x, sf), lerp(y0, cZ.y, sf), z, nxS, nyS, nzS];
+  }
+  const f = (v - 0.09) / 0.91;
+  let z = lerp(Z_TRUNK_CORNER, Z_TAIL_CORNER, f);
+  let c = evalRearCrownPointAtZ(z, u);
+  z = lerp(Z_TRUNK_CORNER, zTailHeaderAt(c.x), f);
   c = evalRearCrownPointAtZ(z, u);
-  z = lerp(zFrontC, zTailHeaderAt(c.x), v);
+  z = lerp(Z_TRUNK_CORNER, zTailHeaderAt(c.x), f);
   c = evalRearCrownPointAtZ(z, u);
   return [c.x, c.y, z, c.nxS, c.nyS, c.nzS];
 }
 
 function evalRearCrownPatchPtAndNormal(u, v) {
   const p = evalRearCrownPatchPos(u, v);
-  if (u >= 0.999) {
+  if (u >= 0.999 && v >= 0.05) {
     return [p[0], p[1], p[2], p[3], p[4], p[5]];
   }
-  const u0 = Math.max(0.0, u - 0.005), u1 = Math.min(1.0, u + 0.005);
-  const v0 = Math.max(0.0, v - 0.005), v1 = Math.min(1.0, v + 0.005);
+  const u0 = Math.max(0.0, u - 0.002), u1 = Math.min(1.0, u + 0.002);
+  const v0 = Math.max(0.0, v - 0.001), v1 = Math.min(1.0, v + 0.001);
   const pU0 = evalRearCrownPatchPos(u0, v);
   const pU1 = evalRearCrownPatchPos(u1, v);
   const pV0 = evalRearCrownPatchPos(u, v0);
   const pV1 = evalRearCrownPatchPos(u, v1);
   const ux = pU1[0] - pU0[0], uy = pU1[1] - pU0[1], uz = pU1[2] - pU0[2];
   const vx = pV1[0] - pV0[0], vy = pV1[1] - pV0[1], vz = pV1[2] - pV0[2];
-  // Outward normal on +X rear quarter crown: dP/du (+X/-Y) x dP/dv (-Z/-Y) -> (+X, +Y, -Z)
   let nx = uy * vz - uz * vy;
   let ny = uz * vx - ux * vz;
   let nz = ux * vy - uy * vx;
+  if (ny < 0) { nx = -nx; ny = -ny; nz = -nz; }
   const nl = Math.hypot(nx, ny, nz) || 1;
   nx /= nl; ny /= nl; nz /= nl;
-  const wSide = smoothstep(0.86, 1.0, u);
+  const wSide = smoothstep(0.86, 1.0, u) * smoothstep(0.03, 0.09, v);
   if (wSide > 0) {
     nx = lerp(nx, p[3], wSide);
     ny = lerp(ny, p[4], wSide);
@@ -1970,7 +1992,7 @@ function evalRearCrownPatchPtAndNormal(u, v) {
 
 {
   const Z_ROOF_FRONT_SIDE = 0.365;
-  const Z_ROOF_REAR = -1.176;
+  const Z_ROOF_REAR = -1.168;
   const RAIL_W = 0.048;
 
   // Blueprint-calibrated C-pillar window corner tangent station (`Z_C_TAN = -0.932 m` -> `R ~ 58 mm` smooth upper corner)
@@ -2065,7 +2087,9 @@ function evalRearCrownPatchPtAndNormal(u, v) {
   function evalArchOuter(s) {
     if (s <= 0.44) return evalAPillarOuterRay((s / 0.44) * 0.85);
     if (s <= 0.62) return qBez3(O_ENTRY, O_CTRL, O_RAIL, (s - 0.44) / 0.18);
-    const z = lerp(Z_ROOF_FRONT_SIDE, Z_ROOF_REAR, (s - 0.62) / 0.38);
+    const zIn = lerp(Z_ROOF_FRONT_SIDE, Z_ROOF_REAR, (s - 0.62) / 0.38);
+    // Set outer cantrail rear end +24 mm ahead of `Z_ROOF_REAR` so the C-pillar top wraps untwisted into the rear glass!
+    const z = zIn + 0.024 * smoothstep(S_C_TAN, 1.0, s);
     const wC = cPillarShoulderBlendAtS(s);
     if (wC <= 1e-6) return [xRoofRailAt(z), yRoofRailAt(z), z];
     const tTop = 1.0 - 0.032 * wC;
@@ -2091,12 +2115,14 @@ function evalRearCrownPatchPtAndNormal(u, v) {
   function evalRoofPoint(u, sRoof) {
     const [xSeam, ySeam, zSeam] = evalArchInner(sRoof);
     const bowZ = 0.042 * Math.pow(clamp((0.66 - sRoof) / (0.66 - S_HDR), 0, 1), 1.45);
-    const rearBowZ = -0.034 * Math.pow(clamp((sRoof - 0.91) / 0.09, 0, 1), 1.5);
+    // Panoramic -76 mm rear roof header arch matching the wrap-around rear windshield planform!
+    const rearBowZ = -0.076 * Math.pow(clamp((sRoof - 0.86) / 0.14, 0, 1), 1.45);
     const z = zSeam + (bowZ + rearBowZ) * (1.0 - u * u);
     const x = u * xSeam;
     const zCenter = zSeam + bowZ + rearBowZ;
     const frontDrop = -0.009 * Math.pow(clamp((zCenter - 0.390) / 0.10, 0, 1), 2.0);
-    const yCenter = evalRoofSurfaceY(0, clamp(zCenter, Z_ROOF_REAR, 0.390)) + frontDrop;
+    const rearDrop = -0.007 * Math.pow(clamp((Z_ROOF_REAR - zCenter) / 0.09, 0, 1), 2.0);
+    const yCenter = evalRoofSurfaceY(0, clamp(zCenter, Z_ROOF_REAR, 0.390)) + frontDrop + rearDrop;
     const y = ySeam + (yCenter - ySeam) * (1.0 - Math.pow(u, 2.0));
     return [x, y, z];
   }
@@ -2252,69 +2278,117 @@ function evalRearCrownPatchPtAndNormal(u, v) {
       mw * mw * Z_C_BEND + 2 * mw * w * Z_C_VIRT + w * w * Z_C_TAN,
     ];
   }
-  function xRearGlassEdgeAt(tUp) {
-    return lerp(0.754, xRoofSeamAt(Z_ROOF_REAR), Math.pow(tUp, 0.95));
+  // Inner & outer rails of the sleek ~52 mm Quarter-Round C-Pillar Rear Turn (symmetrical with the A-Pillar turn!)
+  const C_WRAP_IN_TOP = evalArchInner(1.0);
+  const C_WRAP_OUT_TOP = evalArchOuter(1.0);
+  function evalCPillarWrapInner(sC) {
+    return [
+      lerp(CPILLAR_I_FOOT[0], C_WRAP_IN_TOP[0], Math.pow(sC, 0.96)),
+      lerp(CPILLAR_I_FOOT[1], C_WRAP_IN_TOP[1], sC),
+      lerp(CPILLAR_I_FOOT[2], C_WRAP_IN_TOP[2], Math.pow(sC, 0.95)),
+    ];
+  }
+  function evalCPillarWrapOuter(sC) {
+    const z = lerp(CPILLAR_O_FOOT[2], C_WRAP_OUT_TOP[2], Math.pow(sC, 0.95));
+    const y = lerp(CPILLAR_O_FOOT[1], C_WRAP_OUT_TOP[1], sC);
+    const yB = yBeltAt(z), yRr = yRoofRailAt(clamp(z, Z_ROOF_REAR, Z_ROOF_FRONT_SIDE));
+    const tH = clamp((y - yB) / Math.max(0.05, yRr - yB), 0, 1);
+    const x = lerp(xCabinSideAt(z, tH), C_WRAP_OUT_TOP[0], Math.pow(sC, 4.0));
+    return [x, y, z];
+  }
+  function evalCPillarTurnSeamNormal(sC) {
+    const p = evalCPillarWrapOuter(sC);
+    const yB = yBeltAt(p[2]), yRr = yRoofRailAt(clamp(p[2], Z_ROOF_REAR, Z_ROOF_FRONT_SIDE));
+    const tH = clamp((p[1] - yB) / Math.max(0.05, yRr - yB), 0, 1);
+    const [nxS, nyS, nzS] = evalCabinSideNormal(p[2], tH);
+    const nx = nxS, ny = nyS + 0.04, nz = nzS - 0.16;
+    const nl = Math.hypot(nx, ny, nz) || 1;
+    return [nx / nl, ny / nl, nz / nl];
   }
 
   function evalCPillarPt(u, sC) {
     const [yF, zF] = evalCPillarWindowYZ(sC);
     const sArchTop = lerp(S_C_TAN, 1.0, u);
     const Ptop = evalArchOuter(sArchTop);
-    const zR = lerp(-1.622, Ptop[2], Math.pow(sC, 0.94));
-    const yR = lerp(yBeltAt(zR), Ptop[1], sC);
-    const z = lerp(zF, zR, u);
-    const yBase = lerp(yF, yR, u);
+    const Pr = evalCPillarWrapOuter(sC);
+    const z = lerp(zF, Pr[2], u);
+    const yBase = lerp(yF, Pr[1], u);
     const y = lerp(yBase, Ptop[1], Math.pow(sC, 6.0));
     const yB = yBeltAt(z), yRr = yRoofRailAt(clamp(z, Z_ROOF_REAR, Z_ROOF_FRONT_SIDE));
     const tH = clamp((y - yB) / Math.max(0.05, yRr - yB), 0, 1);
-    const xBase = xCabinSideAt(z, tH);
+    const xBase = lerp(xCabinSideAt(z, tH), Pr[0], Math.pow(u, 3.0));
     const xOuter = lerp(xBase, Ptop[0], Math.pow(sC, 6.0));
     const crown = 0.0034 * Math.sin(u * Math.PI) * (1.0 - smoothstep(0.76, 0.98, sC));
     return [xOuter + crown, y + crown * 0.35, z];
   }
 
-  {
-    const cUKnots = [0.0, 0.25, 0.50, 0.75, 1.0];
-    const cTKnots = [0.0, 0.08, 0.20, 0.36, 0.54, 0.70, 0.78, 0.85, 0.91, 0.96, 1.0];
-    const iArchCTan = archSKnots.indexOf(S_C_TAN);
-    const NU_ARCH = archUKnots.length - 1;
-    const { tris: cPillarTris, grid: cGrid } = buildStructuredPatch(
-      (u, sC, iu) => {
-        if (sC >= 0.9999) {
-          // 1:1 co-vertex AND co-normal weld to `archGrid[NU_ARCH][iArchCTan + iu]` — zero seam across black C-pillar!
-          const av = archGrid[NU_ARCH][iArchCTan + iu];
-          return [av[0], av[1], av[2], av[3], av[4], av[5]];
-        }
-        return evalCPillarPt(u, sC);
-      },
-      cUKnots,
-      cTKnots,
-      { outwardHintFn: () => [0.95, 0.42, -0.08], aoFn: () => 1.0 },
-    );
-    addSymmetricTris(parts.body, cPillarTris);
-    addInnerLining(cPillarTris, -0.018, -0.008, -0.016, 0.24);
-    emitRolledEdgeFlange(parts.trimBlack, Array.from({ length: cTKnots.length }, (_, iv) => cGrid[0][iv]), -0.018, 0, -0.003, { aoOuter: 0.38, aoInner: 0.22 });
+  const cUKnots = [0.0, 0.25, 0.50, 0.75, 1.0];
+  const cTKnots = [0.0, 0.08, 0.18, 0.34, 0.52, 0.68, 0.78, 0.85, 0.91, 0.96, 1.0];
+  const iArchCTan = archSKnots.indexOf(S_C_TAN);
+  const NU_ARCH = archUKnots.length - 1;
+  const { tris: cPillarTris, grid: cGrid } = buildStructuredPatch(
+    (u, sC, iu) => {
+      if (sC >= 0.9999) {
+        const av = archGrid[NU_ARCH][iArchCTan + iu];
+        return [av[0], av[1], av[2], av[3], av[4], av[5]];
+      }
+      const p = evalCPillarPt(u, sC);
+      if (u >= 0.9999) {
+        const [nx, ny, nz] = evalCPillarTurnSeamNormal(sC);
+        return [p[0], p[1], p[2], nx, ny, nz];
+      }
+      return p;
+    },
+    cUKnots,
+    cTKnots,
+    { outwardHintFn: () => [0.95, 0.42, -0.08], aoFn: () => 1.0 },
+  );
+  addSymmetricTris(parts.body, cPillarTris);
+  addInnerLining(cPillarTris, -0.018, -0.008, -0.014, 0.24);
+  emitRolledEdgeFlange(parts.trimBlack, Array.from({ length: cTKnots.length }, (_, iv) => cGrid[0][iv]), -0.018, 0, -0.003, { aoOuter: 0.38, aoInner: 0.22 });
 
-    // Rounded C-pillar rear return jamb bridging smoothly into the formal rear backlight channel!
-    const { tris: cRearJamb } = buildStructuredPatch(
-      (u, sC) => {
-        const Pout = evalCPillarPt(1.0, sC);
-        const xIn = xRearGlassEdgeAt(sC);
-        const zIn = lerp(zRearGlassBaseAt(xIn), roofGrid[NU_R][0][2], sC);
-        const yIn = lerp(evalTrunkY(xIn, zIn) + 0.002, roofGrid[NU_R][0][1], sC);
-        const arch = 0.0034 * Math.sin(u * Math.PI);
-        return [lerp(xIn, Pout[0], u) + arch * 0.45, lerp(yIn, Pout[1], u) + arch * 0.75, lerp(zIn, Pout[2], u) - arch * 0.35];
-      },
-      [0.0, 0.34, 0.68, 1.0],
-      cTKnots,
-      { outwardHintFn: () => [0.45, 0.65, -0.60], aoFn: () => 1.0 },
-    );
-    addSymmetricTris(parts.body, cRearJamb);
-    addInnerLining(cRearJamb, -0.012, -0.008, 0.006, 0.24);
-
-    // Conformal Flush Circular Gold Phoenix C-Pillar Medallion (`u = 0.53, sC = 0.38`, aligned over rear axle!)
+  // Sleek ~52 mm Quarter-Round C-Pillar Rear Turn (`cRearWrapGrid`): 8:8 co-vertex welded to `archGrid` at roof,
+  // `cGrid` along side C-pillar, and `rCrownGrid` at rear quarter base — bringing the rear glass right to the C-pillar bend!
+  const { tris: cRearWrapTris, grid: cRearWrapGrid } = buildStructuredPatch(
+    (u, sC, iu) => {
+      if (sC >= 0.9999) {
+        const av = archGrid[iu][archSKnots.length - 1];
+        return [av[0], av[1], av[2], av[3], av[4], av[5]];
+      }
+      const Pin = evalCPillarWrapInner(sC);
+      const Pout = evalCPillarWrapOuter(sC);
+      const baseWrap = evalArchCrossSection(Pin, Pout, u, 1.0);
+      const topBlend = smoothstep(0.74, 1.0, sC);
+      let p = baseWrap;
+      if (topBlend > 1e-5) {
+        const xR = xRoofRailAt(Z_ROOF_REAR);
+        const s0 = clamp(-2.0 * 0.048 * (Pin[0] / (xR * xR)), -0.22, -0.06);
+        const [nxC, nyC] = evalCabinSideNormal(Pout[2], 0.96);
+        const [gx, gy] = evalG1ShoulderArch2D(Pin[0], Pin[1], s0, Pout[0], Pout[1], nxC, nyC, u);
+        const gz = lerp(Pin[2], Pout[2], u);
+        p = [lerp(baseWrap[0], gx, topBlend), lerp(baseWrap[1], gy, topBlend), lerp(baseWrap[2], gz, topBlend)];
+      }
+      if (u >= 0.9999) {
+        const [nx, ny, nz] = evalCPillarTurnSeamNormal(sC);
+        return [p[0], p[1], p[2], nx, ny, nz];
+      }
+      return p;
+    },
+    archUKnots,
+    cTKnots,
     {
-      const uC = 0.53, tC = 0.38;
+      outwardHintFn: (u) => [lerp(0.42, 0.94, u), 0.56, lerp(-0.72, -0.16, u)],
+      aoFn: () => 1.0,
+    },
+  );
+  addSymmetricTris(parts.body, cRearWrapTris);
+  addInnerLining(cRearWrapTris, -0.012, -0.008, 0.008, 0.24);
+  emitRolledEdgeFlange(parts.trimBlack, Array.from({ length: cTKnots.length - 2 }, (_, iv) => cRearWrapGrid[0][iv + 1]), -0.009, -0.005, 0.008, { aoOuter: 0.36, aoInner: 0.22, flip: true });
+
+  {
+    // Conformal Flush Circular Gold Phoenix C-Pillar Medallion (`u = 0.50, sC = 0.38`, centered directly over rear axle!)
+    {
+      const uC = 0.50, tC = 0.38;
       const Pc = evalCPillarPt(uC, tC);
       const Pu1 = evalCPillarPt(uC + 0.02, tC), Pu0 = evalCPillarPt(uC - 0.02, tC);
       const Pt1 = evalCPillarPt(uC, tC + 0.02), Pt0 = evalCPillarPt(uC, tC - 0.02);
@@ -2369,9 +2443,9 @@ function evalRearCrownPatchPtAndNormal(u, v) {
       addSymmetricTris(parts.badgeDecal, discTris);
     }
 
-    // G^1 Circular-Arc Rear Quarter Top Crown Strip (`7` transverse sub-strips w/ seamless rear bullnose normal weld!)
+    // G^1 Circular-Arc Rear Quarter Top Crown Strip (8:8 co-vertex welded to `cRearWrapGrid` at `v = 0`!)
     const rCrownU = [0.0, 0.20, 0.40, 0.58, 0.74, 0.86, 0.94, 1.0];
-    const rCrownV = [0.0, 0.14, 0.30, 0.48, 0.66, 0.82, 0.92, 0.97, 1.0];
+    const rCrownV = [0.0, 0.04, 0.09, 0.22, 0.36, 0.52, 0.68, 0.83, 0.92, 0.97, 1.0];
     const { tris: rCrownTris, grid: rCrownGrid } = buildStructuredPatch(
       (u, v) => evalRearCrownPatchPtAndNormal(u, v),
       rCrownU,
@@ -2379,7 +2453,8 @@ function evalRearCrownPatchPtAndNormal(u, v) {
       { aoFn: () => 1.0 },
     );
     addSymmetricTris(parts.body, rCrownTris);
-    emitRolledEdgeFlange(parts.body, Array.from({ length: rCrownV.length }, (_, iv) => rCrownGrid[0][iv]), -0.002, -0.009, 0, { flip: true });
+    // Start trunk-side rolled flange at `iv = 2` (`v = 0.09 = Z_TRUNK_CORNER`), tucking -8 mm inward under the trunk lip so zero grazing pinholes occur!
+    emitRolledEdgeFlange(parts.body, Array.from({ length: rCrownV.length - 2 }, (_, iv) => rCrownGrid[0][iv + 2]), -0.008, -0.009, 0, { aoOuter: 0.68, aoInner: 0.16 });
 
     // Left-Side (+X) Recessed Rounded-Corner Fuel Filler Door (`z in [-1.96, -1.805], y in [0.725, 0.812]`)
     {
@@ -2532,39 +2607,48 @@ function evalRearCrownPatchPtAndNormal(u, v) {
       addSingleTris(parts.trimBlack, buildSweptTubeTris(fullBotSeal, 0.0036, { radialSegs: 6, capEnds: true, aoMult: 0.48 }));
     }
 
-    // 2) Formal Upright Limousine Rear Backlight + Continuous Rounded-Corner Conformal Chrome Surround
-    const rwUKnots = [0.0, 0.12, 0.26, 0.40, 0.54, 0.68, 0.80, 0.88, 0.94, 1.00];
-    const rwTKnots = [0.0, 0.14, 0.30, 0.48, 0.66, 0.86, 0.93, 1.00];
+    // 2) Panoramic Wrap-Around Rear Backlight Reaching the C-Pillar Bend (`RW_FOOT_X = 0.822 m`, symmetrical with Front Windshield!)
+    //    + Welded Upper (`R ~ 56 mm`) & Lower (`R ~ 42 mm`) Painted Corner Spandrels + 4-Sided Conformal Chrome Reveal Moulding
+    const rwUKnots = [0.0, 0.12, 0.26, 0.40, 0.54, 0.68, 0.80, 0.86, 0.91, 0.96, 1.00];
+    const rwTKnots = [0.0, 0.06, 0.14, 0.28, 0.46, 0.64, 0.82, 0.88, 0.94, 1.00];
+    const zRwBotCenter = zRearGlassBaseAt(0);
+    const yRwBotCenter = evalTrunkY(0, zRwBotCenter) + 0.003;
+    const zRwTopCenter = roofGrid[0][0][2];
+    const yRwTopCenter = roofGrid[0][0][1];
     const evalRwBasePt = (u, tUp) => {
-      const xEdge = xRearGlassEdgeAt(tUp);
-      const x = u * xEdge;
-      const zBot = zRearGlassBaseAt(x);
-      const zTop = lerp(roofGrid[0][0][2], roofGrid[NU_R][0][2], u * u);
-      const yBot = evalTrunkY(x, zBot) + 0.004;
-      const yTop = lerp(roofGrid[0][0][1], roofGrid[NU_R][0][1], Math.pow(u, 2.0));
-      const camber = 0.010 * Math.sin(tUp * Math.PI);
-      return [x, lerp(yBot, yTop, tUp), lerp(zBot, zTop, tUp) - camber];
+      const [xIn, yIn, zIn] = evalCPillarWrapInner(tUp);
+      const camber = 0.007 * Math.sin(tUp * Math.PI);
+      const zCenter = lerp(zRwBotCenter, zRwTopCenter, tUp) - camber;
+      const yCenter = lerp(yRwBotCenter, yRwTopCenter, tUp) + camber * 0.45;
+      const px = u * xIn;
+      const pz = lerp(zCenter, zIn, u * u);
+      const py = lerp(yCenter, yIn, u * u);
+      return [px, py, pz];
     };
-    const P_RW_C_TOP = evalRwBasePt(0.88, 1.0);
+    const P_RW_C_TOP = evalRwBasePt(0.80, 1.0);
     const P_RW_C_APEX = evalRwBasePt(1.00, 1.0);
-    const P_RW_C_SIDE = evalRwBasePt(1.00, 0.86);
+    const P_RW_C_SIDE = evalRwBasePt(1.00, 0.82);
+    const P_RW_B_SIDE = evalRwBasePt(1.00, 0.14);
+    const P_RW_B_APEX = evalRwBasePt(1.00, 0.00);
+    const P_RW_B_IN = evalRwBasePt(0.86, 0.00);
+
     const evalRwCoCurvedPt = (u, tUp) => {
       let [px, py, pz] = evalRwBasePt(u, tUp);
-      if (u > 0.88 && tUp > 0.86) {
-        const fu = (u - 0.88) / 0.12;
-        const fv = (tUp - 0.86) / 0.14;
+      if (u > 0.80 && tUp > 0.82) {
+        const fu = (u - 0.80) / 0.20;
+        const fv = (tUp - 0.82) / 0.18;
         const m = Math.max(fu, fv);
         if (m > 1e-6) {
           let w, lx, ly, lz;
           if (fu >= fv) {
             const fvb = fv / m;
             w = 1.0 - 0.5 * fvb;
-            const pL = evalRwBasePt(1.0, lerp(0.86, 1.0, fvb));
+            const pL = evalRwBasePt(1.0, lerp(0.82, 1.0, fvb));
             lx = pL[0]; ly = pL[1]; lz = pL[2];
           } else {
             const fub = fu / m;
             w = 0.5 * fub;
-            const pL = evalRwBasePt(lerp(0.88, 1.0, fub), 1.0);
+            const pL = evalRwBasePt(lerp(0.80, 1.0, fub), 1.0);
             lx = pL[0]; ly = pL[1]; lz = pL[2];
           }
           const bp = qBez3(P_RW_C_TOP, P_RW_C_APEX, P_RW_C_SIDE, w);
@@ -2573,80 +2657,146 @@ function evalRearCrownPatchPtAndNormal(u, v) {
           py += blend * (bp[1] - ly);
           pz += blend * (bp[2] - lz);
         }
+      } else if (u > 0.86 && tUp < 0.14) {
+        const fu = (u - 0.86) / 0.14;
+        const fv = (0.14 - tUp) / 0.14;
+        const m = Math.max(fu, fv);
+        if (m > 1e-6) {
+          let w, lx, ly, lz;
+          if (fu >= fv) {
+            const fvb = fv / m;
+            w = 0.5 * fvb;
+            const pL = evalRwBasePt(1.0, lerp(0.14, 0.0, fvb));
+            lx = pL[0]; ly = pL[1]; lz = pL[2];
+          } else {
+            const fub = fu / m;
+            w = 1.0 - 0.5 * fub;
+            const pL = evalRwBasePt(lerp(0.86, 1.0, fub), 0.0);
+            lx = pL[0]; ly = pL[1]; lz = pL[2];
+          }
+          const bp = qBez3(P_RW_B_SIDE, P_RW_B_APEX, P_RW_B_IN, w);
+          const blend = smoothstep(0.0, 1.0, m);
+          px += blend * (bp[0] - lx);
+          py += blend * (bp[1] - ly);
+          pz += blend * (bp[2] - lz);
+        }
       }
       return [px, py, pz];
     };
+
     const { tris: rwTris, grid: rwGrid } = buildStructuredPatch(
       (u, tUp) => {
         const [px, py, pz] = evalRwCoCurvedPt(u, tUp);
-        return [px, py - 0.0018, pz + 0.0020];
+        return [px - 0.0018 * u, py - 0.0022, pz + 0.0024];
       },
       rwUKnots,
       rwTKnots,
       {
         centerSymX: true,
-        outwardHintFn: () => [0.12, 0.72, -0.68],
+        outwardHintFn: (u) => [0.46 * u, 0.68, -0.58],
         uvFn: (u, tUp) => {
-          const dEdge = Math.min((1 - u) * 0.65, tUp * 0.48, (1 - tUp) * 0.48);
-          return [clamp(dEdge / 0.058, 0.005, 0.995), 0.54 + 0.44 * tUp];
+          let dCorner = 1.0;
+          if (u > 0.80 && tUp > 0.82) {
+            dCorner = Math.max(0.0, 1.0 - Math.hypot((u - 0.80) / 0.20, (tUp - 0.82) / 0.18) / 1.02) * 0.16;
+          } else if (u > 0.86 && tUp < 0.14) {
+            dCorner = Math.max(0.0, 1.0 - Math.hypot((u - 0.86) / 0.14, (0.14 - tUp) / 0.14) / 1.02) * 0.15;
+          }
+          const dEdge = Math.min((1 - u) * 0.62, tUp * 0.46, (1 - tUp) * 0.46, dCorner);
+          return [clamp(dEdge / 0.054, 0.005, 0.995), 0.54 + 0.44 * tUp];
         },
       },
     );
     addSymmetricTris(parts.glass, rwTris);
 
-    // Painted Upper-Outer Rear Backlight Corner Spandrel Fillet (`R ~ 38 mm`) so zero bare glass pokes outside the rounded chrome frame!
+    // Painted Upper-Outer (`R ~ 56 mm`) & Lower-Outer (`R ~ 42 mm`) Rear Backlight Corner Spandrel Fillets
     {
-      const nSp = [0.24, 0.74, -0.63];
-      const nlS = Math.hypot(...nSp);
-      const nxS = nSp[0] / nlS, nyS = nSp[1] / nlS, nzS = nSp[2] / nlS;
-      const mkV = (p) => [p[0], p[1] + 0.0002, p[2] - 0.0002, nxS, nyS, nzS, 0.5, 0.5, 1.0];
-      const outerRwSp = [0.0, 0.5, 1.0].map((f) => mkV(lerp(0, 1, f) < 0.5 ? evalRwBasePt(lerp(0.88, 1.0, f * 2), 1.0) : evalRwBasePt(1.0, lerp(1.0, 0.86, (f - 0.5) * 2))));
-      const o4 = [
-        mkV(evalRwBasePt(0.88, 1.0)),
-        mkV(evalRwBasePt(0.94, 1.0)),
-        mkV(P_RW_C_APEX),
-        mkV(evalRwBasePt(1.0, 0.93)),
-        mkV(evalRwBasePt(1.0, 0.86)),
+      const mkSpV = (p, uFrac) => {
+        const nx = 0.48 * uFrac, ny = 0.72, nz = -0.50;
+        const nl = Math.hypot(nx, ny, nz) || 1;
+        return [p[0], p[1], p[2], nx / nl, ny / nl, nz / nl, 0.5, 0.5, 1.0];
+      };
+      const oTop = [
+        roofGrid[8][0],
+        roofGrid[9][0],
+        cRearWrapGrid[0][cTKnots.length - 1],
+        cRearWrapGrid[0][cTKnots.length - 2],
+        mkSpV(evalRwBasePt(1.0, 0.82), 1.0),
       ];
-      const i4 = [0.0, 0.25, 0.50, 0.75, 1.0].map((w, k) => (k === 0 ? o4[0] : k === 4 ? o4[4] : mkV(qBez3(P_RW_C_TOP, P_RW_C_APEX, P_RW_C_SIDE, w))));
-      void outerRwSp;
-      const rwSpTris = [
-        [o4[0], i4[1], o4[1]],
-        [o4[1], i4[1], i4[2]], [o4[1], i4[2], o4[2]],
-        [o4[2], i4[2], i4[3]], [o4[2], i4[3], o4[3]],
-        [o4[3], i4[3], o4[4]],
+      const iTop = [0.0, 0.25, 0.50, 0.75, 1.0].map((w, k) => {
+        if (k === 0) return oTop[0].slice();
+        if (k === 4) return oTop[4].slice();
+        const bp = qBez3(P_RW_C_TOP, P_RW_C_APEX, P_RW_C_SIDE, w);
+        const ov = oTop[k];
+        return [bp[0], bp[1], bp[2], ov[3], ov[4], ov[5], w, 0, 1.0];
+      });
+      const topSpTris = [
+        [oTop[0], oTop[1], iTop[1]],
+        [oTop[1], oTop[2], iTop[2]], [oTop[1], iTop[2], iTop[1]],
+        [oTop[2], oTop[3], iTop[3]], [oTop[2], iTop[3], iTop[2]],
+        [oTop[3], oTop[4], iTop[3]],
       ];
-      addSymmetricTris(parts.body, rwSpTris);
-      addInnerLining(rwSpTris, -0.008, -0.008, 0.006, 0.22);
+      addSymmetricTris(parts.body, topSpTris);
+      addInnerLining(topSpTris, -0.008, -0.008, 0.006, 0.22);
+
+      const oBot = [
+        mkSpV(evalRwBasePt(1.0, 0.14), 1.0),
+        mkSpV(evalRwBasePt(1.0, 0.06), 1.0),
+        mkSpV(P_RW_B_APEX, 1.0),
+        mkSpV(evalRwBasePt(0.93, 0.0), 0.93),
+        mkSpV(P_RW_B_IN, 0.86),
+      ];
+      const iBot = [0.0, 0.25, 0.50, 0.75, 1.0].map((w, k) => (k === 0 ? oBot[0] : k === 4 ? oBot[4] : mkSpV(qBez3(P_RW_B_SIDE, P_RW_B_APEX, P_RW_B_IN, w), 0.95)));
+      const botSpTris = [
+        [oBot[0], oBot[1], iBot[1]],
+        [oBot[1], oBot[2], iBot[2]], [oBot[1], iBot[2], iBot[1]],
+        [oBot[2], oBot[3], iBot[3]], [oBot[2], iBot[3], iBot[2]],
+        [oBot[3], oBot[4], iBot[3]],
+      ];
+      addSymmetricTris(parts.body, botSpTris);
+      addInnerLining(botSpTris, -0.008, -0.008, 0.006, 0.22);
+
+      // Watertight Matte-Black Rear Windshield-to-Decklid Channel Bed (`32` tris, seals the 4 mm trunk-front cowl gap!)
+      const { tris: rwDeckSeal } = buildStructuredPatch(
+        (u, v) => {
+          const x = u * (RW_FOOT_X + 0.004);
+          const zBase = zRearGlassBaseAt(x);
+          const z = lerp(zBase + 0.008, zBase - 0.010, v);
+          const y = evalTrunkY(Math.min(x, 0.758), zBase) - 0.0015;
+          return [x, y, z];
+        },
+        8,
+        1,
+        { centerSymX: true, outwardHintFn: () => [0.08, 1.0, -0.25], aoFn: () => 0.24 },
+      );
+      addSymmetricTris(parts.trimBlack, rwDeckSeal);
     }
 
+    // Continuous 4-Sided Conformal Chrome Rear Windshield Moulding wrapping right onto the C-Pillar Bend!
     {
-      const rwTopIdx = rwTKnots.length - 1;
-      const rwUOuter = rwUKnots.length - 1;
-      const halfTop = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => rwGrid[i][rwTopIdx].slice(0, 3));
-      const topCorner = [0.20, 0.40, 0.60, 0.80, 1.00].map((w) => {
-        const bp = qBez3(P_RW_C_TOP, P_RW_C_APEX, P_RW_C_SIDE, w);
-        return [bp[0], bp[1] - 0.0018, bp[2] + 0.0020];
-      });
-      const sideRight = [4, 3, 2, 1].map((j) => rwGrid[rwUOuter][j].slice(0, 3));
-      const halfBot = Array.from({ length: rwUOuter + 1 }, (_, i) => rwGrid[rwUOuter - i][0].slice(0, 3));
-      const halfRwRaw = [...halfTop, ...topCorner, ...sideRight, ...halfBot];
-      const idxBotCorner = halfTop.length + topCorner.length + sideRight.length;
-      const smoothHalfRw = roundPolylineCorners3D(halfRwRaw, [idxBotCorner], 0.036, 4);
-      const smoothFullRw = [
-        ...smoothHalfRw,
-        ...smoothHalfRw.slice(1, -1).reverse().map((p) => [-p[0], p[1], p[2]]),
+      const halfTop = [0, 1, 2, 3, 4, 5, 6].map((i) => evalRwBasePt(rwUKnots[i], 1.0));
+      const topCorner = [0.16, 0.34, 0.52, 0.70, 0.86, 1.00].map((w) => qBez3(P_RW_C_TOP, P_RW_C_APEX, P_RW_C_SIDE, w));
+      const sideRight = [5, 4, 3, 2].map((j) => evalRwBasePt(1.0, rwTKnots[j]));
+      const botCorner = [0.16, 0.34, 0.52, 0.70, 0.86, 1.00].map((w) => qBez3(P_RW_B_SIDE, P_RW_B_APEX, P_RW_B_IN, w));
+      const halfBot = [6, 5, 4, 3, 2, 1, 0].map((i) => evalRwBasePt(rwUKnots[i], 0.0));
+      const halfRwLoop = [...halfTop, ...topCorner, ...sideRight, ...botCorner, ...halfBot];
+      const fullRwLoop = [
+        ...halfRwLoop,
+        ...halfRwLoop.slice(1, -1).reverse().map((p) => [-p[0], p[1], p[2]]),
       ];
       const rwNormalAt = (p) => {
-        const nx = 0.24 * (p[0] / 0.75), ny = 0.72, nz = -0.66;
+        const nx = 0.50 * (p[0] / RW_FOOT_X);
+        const ny = 0.68, nz = -0.54;
         const nl = Math.hypot(nx, ny, nz) || 1;
         return [nx / nl, ny / nl, nz / nl];
       };
       addSingleTris(
         parts.silver,
         buildConformalChromeRibbonTris(
-          smoothFullRw.map((p) => ({ p: [p[0], p[1] + 0.0006, p[2] - 0.0006], n: rwNormalAt(p) })),
-          { halfW: 0.0062, proudH: 0.0023, sinkH: -0.0010, closed: true },
+          fullRwLoop.map((p) => ({
+            p: [p[0] - 0.0008 * Math.sign(p[0]), p[1] - 0.0006, p[2] + 0.0006],
+            n: rwNormalAt(p),
+          })),
+          { halfW: 0.0062, proudH: 0.0023, sinkH: -0.0012, closed: true },
         ),
       );
     }
