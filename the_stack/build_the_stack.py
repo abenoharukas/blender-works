@@ -92,10 +92,14 @@ CORE_BRACE_BAYS = tuple(
      round((2 * i + 2) * CORE_BRACE_BAND, 3))
     for i in range(CORE_BRACE_COUNT))
 
-# The public route climbs a central shaft between the cores. The shaft runs from
-# the top of the retail atrium to the roof, and every office and apartment plate
-# is cut by it, so the escalator chain reads as one continuous vertical street.
-SPINE_HALF_X, SPINE_HALF_Y = 10.0, 6.0
+# The public route climbs a central shaft between the cores. The shaft sits
+# inside the inter-core rectangle ([-CORE_INNER, +CORE_INNER] x
+# [-CORE_DEPTH/2, +CORE_DEPTH/2]), inset 5 m from each core along X and 3 m
+# from each side along Y so every floor keeps comfortable walkways. All zones
+# (retail mall, offices, apartments) share this single central opening.
+SPINE_INSET_X, SPINE_INSET_Y = 5.0, 3.0
+SPINE_HALF_X = CORE_INNER - SPINE_INSET_X          # 15.0 m (30 m wide)
+SPINE_HALF_Y = CORE_DEPTH / 2 - SPINE_INSET_Y      # 7.0 m (14 m deep)
 
 # The apartment band carries two offset voids — one against the west core, one
 # against the east core — so the tower reads as one prism punctured by two
@@ -131,10 +135,9 @@ CHEVRON_DIAG_W = 0.70
 CHEVRON_CHORD_W = 0.80
 TRUSS_INSET = 0.55              # wrapped belt recessed behind the facade
 
-# The mall is a stack of retail floors around a central escalator atrium; the
-# retail runs climb it as a rectangular helix, so the public route reads as a
-# vertical street through the glazing.
-MALL_VOID_X, MALL_VOID_Y = 30.0, 14.0
+# The mall shares the exact same central opening as the upper shaft so the
+# retail atrium never exceeds the inter-core rectangle.
+MALL_VOID_X, MALL_VOID_Y = SPINE_HALF_X, SPINE_HALF_Y
 
 # The storey-by-storey escalator chains. The retail runs form a rectangular
 # helix around the void — a run on each face of the ring, one storey per run at
@@ -955,11 +958,9 @@ def band_base(face, z0, z1, mats):
 
 
 def base_interior(mats):
-    """The transparent base hall seen through its glass: a white stair block at
-    the foot, with the ground-to-first-floor trip served by the six perimeter
-    escalator runs rather than a long diagonal across the atrium opening."""
-    cube("Stack_Base_Stair", (-8, 0, 4.5), (20, 16, 9), mats["slab"],
-         cast_shadow=False)
+    """Keep the ground hall open beneath the unified central void so the
+    retail atrium opening reads cleanly through all floors."""
+    return None
 
 
 _ESCALATOR_SEQ = [0]
@@ -1130,7 +1131,7 @@ def base_escalator(name, start, end, mats, deck_t=0.30):
     normal.normalize()
     if normal.z < 0:
         normal = -normal
-    half_w, rail_h = 1.7, 1.10
+    half_w, rail_h = 0.80, 1.10
     slab_band(f"{name}_Belt", start, end, 2 * (half_w - trim - 0.02), deck_t,
               mats["core"])
     _append_stair_steps(f"{name}_Steps", start, end, half_w - 0.25 - trim,
@@ -1206,70 +1207,42 @@ def mall_escalators(mats):
 
 
 def spine_escalators(mats):
-    """The public route above the retail base: a 3D rectangular helix spiralling
-    up inside the central shaft between the two cores, plus super-long
-    monumental stairs leaping across the 3-storey sky-garden refuge voids
-    (where intermediate slabs are dropped). Inside the two apartment void bands
-    (VOIDS), the helix shifts into the enclosed half of the central shaft so
-    no stair ever protrudes outside the building envelope."""
+    """The public route above the retail base: paired side-by-side up/down
+    escalators spanning the 14 m short edge (Y in [-SPINE_HALF_Y, +SPINE_HALF_Y])
+    of the central void on every storey. Both ends land squarely on the North
+    and South floor slab edges (no floating runs), and each pair sits side by
+    side so visitors on either edge can go up or down. Inside the two apartment
+    void bands (VOIDS), the pair shifts into the enclosed half of the shaft."""
     levels = [REFUGE_DECK_LEVELS[0]] + [
         z for z in storey_levels()
         if z > LEVEL_BASE and z not in REFUGE_DROP_LEVELS
     ]
-    # Full-width helical legs hugging the four edges of [-10,10]x[-6,6]
-    hx, hy = 4.5, 4.3
-    x_lane, y_lane = 8.2, 4.3
-    full_legs = (
-        ((-hx, -y_lane), (hx, -y_lane)),
-        ((x_lane, -hy), (x_lane, hy)),
-        ((hx, y_lane), (-hx, y_lane)),
-        ((-x_lane, hy), (-x_lane, -hy)),
-    )
-    # Shifted helical legs when VOID_LOW (x in [-20, -2.5], z in [175, 211])
-    # cuts the west half: keep all stairs strictly in x >= -2.4 (enclosed).
-    east_legs = (
-        ((-0.8, -y_lane), (5.7, -y_lane)),
-        ((x_lane, -4.0), (x_lane, 4.0)),
-        ((5.7, y_lane), (-0.8, y_lane)),
-        ((-0.7, 4.0), (-0.7, -4.0)),
-    )
-    # Shifted helical legs when VOID_HIGH (x in [2.5, 20], z in [235, 271])
-    # cuts the east half: keep all stairs strictly in x <= +2.4 (enclosed).
-    west_legs = (
-        ((-5.7, -y_lane), (0.8, -y_lane)),
-        ((0.7, -4.0), (0.7, 4.0)),
-        ((0.8, y_lane), (-5.7, y_lane)),
-        ((-x_lane, 4.0), (-x_lane, -4.0)),
-    )
-    # Super-long stairs spanning the 3-storey refuge gaps (12-15 m rise)
-    # diagonally across the inter-core void, clear of both cores (|x| <= 13.5).
-    refuge_spans = (
-        ((-13.5, -15.5), (13.5, -7.5)),   # Mall refuge: 40 -> 55
-        ((13.5, -7.5), (-13.5, 7.5)),     # Office refuge: 110 -> 125
-        ((-13.5, 7.5), (13.5, 7.5)),      # Apartment base refuge: 160 -> 175
-        ((13.5, 7.5), (-13.5, -7.5)),     # Mid-apartment refuge: 223 -> 235
-    )
-    helix_idx = 0
-    refuge_idx = 0
+    y_edge = SPINE_HALF_Y
+    pair_half_gap = 1.0  # 1.60 m outer width each -> 0.40 m clear gap between
+
     for i in range(len(levels) - 1):
         z0, z1 = levels[i], levels[i + 1]
-        if z1 - z0 > 6.0:
-            (x0, y0), (x1, y1) = refuge_spans[refuge_idx % len(refuge_spans)]
-            base_escalator(f"Stack_Spine_Escalator_{i}_Refuge",
-                           (x0, y0, z0), (x1, y1, z1), mats, deck_t=0.50)
-            refuge_idx += 1
+        z_mid = (z0 + z1) / 2.0
+        if VOID_LOW_Z0 <= z_mid <= VOID_LOW_Z1:
+            x_pair = 6.0   # stay strictly in enclosed east half (x > -2.5)
+        elif VOID_HIGH_Z0 <= z_mid <= VOID_HIGH_Z1:
+            x_pair = -6.0  # stay strictly in enclosed west half (x < +2.5)
         else:
-            z_mid = (z0 + z1) / 2.0
-            if VOID_LOW_Z0 <= z_mid <= VOID_LOW_Z1:
-                legs = east_legs
-            elif VOID_HIGH_Z0 <= z_mid <= VOID_HIGH_Z1:
-                legs = west_legs
-            else:
-                legs = full_legs
-            (x0, y0), (x1, y1) = legs[helix_idx % 4]
-            base_escalator(f"Stack_Spine_Escalator_{i}",
-                           (x0, y0, z0), (x1, y1, z1), mats)
-            helix_idx += 1
+            x_pair = 0.0   # centered cleanly in the 30 m void
+
+        is_refuge_gap = (z1 - z0) > 6.0
+        deck_t = 0.42 if is_refuge_gap else 0.30
+        tag = f"Stack_Spine_Escalator_{i}_Refuge" if is_refuge_gap else f"Stack_Spine_Escalator_{i}"
+
+        # Side-by-side criss-cross pair:
+        #   A (west): South slab edge -> North slab edge
+        #   B (east): North slab edge -> South slab edge
+        xa = x_pair - pair_half_gap
+        xb = x_pair + pair_half_gap
+        base_escalator(f"{tag}_A", (xa, -y_edge, z0), (xa, y_edge, z1),
+                       mats, deck_t=deck_t)
+        base_escalator(f"{tag}_B", (xb, y_edge, z0), (xb, -y_edge, z1),
+                       mats, deck_t=deck_t)
 
 
 def room_light_state(zc):
@@ -1680,20 +1653,65 @@ def sky_garden(name, z, mats, plates, trees):
         cube(f"{name}_Track_{side}", (px, py, z + 0.06), (dx, dy, 0.10),
              mats["track"])
     # Street lamps along the inner edge of the running track, centred in each
-    # spacing segment so the corner lamps of two sides never double up. The
-    # track ring hugs the outer deck edge, so every lamp stands on a plate.
+    # spacing segment so the corner lamps of two sides never double up. Small
+    # brown park benches sit at the midpoints between adjacent lamps (facing
+    # inward toward the lawn), so benches and lamps never overlap.
     lamp_x = tx - TRACK_W - LAMP_INSET
     lamp_y = ty - TRACK_W - LAMP_INSET
+    bench_wood_boxes = []
+    bench_leg_boxes = []
+    bench_l, bench_d = 1.8, 0.52
+    seat_h, seat_t = 0.44, 0.06
+    back_h, back_t = 0.42, 0.06
+    bench_inset = 0.20
+    z_lawn_top = z + 0.05
     for half, fixed, along_x in ((tx, lamp_y, True), (tx, -lamp_y, True),
                                  (ty, lamp_x, False), (ty, -lamp_x, False)):
         n = max(1, int(2 * half / LAMP_SPACING))
+        seg = 2 * half / n
         for i in range(n):
-            u = -half + (i + 0.5) * 2 * half / n
+            u = -half + (i + 0.5) * seg
             px, py = (u, fixed) if along_x else (fixed, u)
             beam(f"{name}_Lamp_Post", (px, py, z - 0.1),
                  (px, py, z + LAMP_H), LAMP_POLE_R, mats["dark"])
             sphere(f"{name}_Lamp_Head", (px, py, z + LAMP_H), LAMP_HEAD_R,
                    mats["light_warm"])
+        inward = -1.0 if fixed > 0 else 1.0
+        for i in range(1, n):
+            u = -half + i * seg
+            if along_x:
+                bx, by = u, fixed + inward * bench_inset
+            else:
+                bx, by = fixed + inward * bench_inset, u
+            if not any(x0 + 0.4 < bx < x1 - 0.4 and y0 + 0.4 < by < y1 - 0.4
+                       for x0, x1, y0, y1 in plates):
+                continue
+            z_seat = z_lawn_top + seat_h - seat_t / 2.0
+            z_back = z_lawn_top + seat_h + back_h / 2.0
+            leg_h = seat_h - seat_t
+            z_leg = z_lawn_top + leg_h / 2.0
+            if along_x:
+                bench_wood_boxes.append(((bx, by, z_seat),
+                                         (bench_l, bench_d, seat_t)))
+                bench_wood_boxes.append(
+                    ((bx, by - inward * (bench_d / 2.0 - back_t / 2.0), z_back),
+                     (bench_l, back_t, back_h)))
+                for dx in (-(bench_l / 2.0 - 0.16), bench_l / 2.0 - 0.16):
+                    bench_leg_boxes.append(((bx + dx, by, z_leg),
+                                            (0.08, bench_d - 0.08, leg_h)))
+            else:
+                bench_wood_boxes.append(((bx, by, z_seat),
+                                         (bench_d, bench_l, seat_t)))
+                bench_wood_boxes.append(
+                    ((bx - inward * (bench_d / 2.0 - back_t / 2.0), by, z_back),
+                     (back_t, bench_l, back_h)))
+                for dy in (-(bench_l / 2.0 - 0.16), bench_l / 2.0 - 0.16):
+                    bench_leg_boxes.append(((bx, by + dy, z_leg),
+                                            (bench_d - 0.08, 0.08, leg_h)))
+    if bench_wood_boxes:
+        merged_boxes(f"{name}_Benches", bench_wood_boxes, mats["bench_wood"])
+    if bench_leg_boxes:
+        merged_boxes(f"{name}_Bench_Legs", bench_leg_boxes, mats["desk_metal"])
     rng = random.Random(7100 + int(z))
     placed = 0
     for _ in range(trees * 8):
@@ -1720,23 +1738,22 @@ def sky_garden(name, z, mats, plates, trees):
 
 
 def refuge_gardens(mats):
-    """The three refuge decks are planted sky gardens, the same deck as the
-    roof: a lawn, a running track and a dense grove of trees, so the stack reads
-    as a vertical forest. The lowest garden is the mall's last ring plate around
-    the atrium; the mid-office and upper decks are full plates."""
+    """All four refuge decks are planted sky gardens around the unified central
+    escalator void, so the escalators pass cleanly through every lawn deck
+    just as they do through the structural floor plates."""
     hx = WIDTH / 2 + FACADE - GLASS_BACK - GLASS_T - GARDEN_MARGIN
     hy = DEPTH / 2 + FACADE - GLASS_BACK - GLASS_T - GARDEN_MARGIN
-    vx, vy = MALL_VOID_X + 0.02, MALL_VOID_Y + 0.02
-    mall_ring = ((vx, hx, -hy, hy), (-hx, -vx, -hy, hy),
-                 (-vx, vx, vy, hy), (-vx, vx, -hy, -vy))
+    vx, vy = SPINE_HALF_X + 0.02, SPINE_HALF_Y + 0.02
+    garden_ring = ((vx, hx, -hy, hy), (-hx, -vx, -hy, hy),
+                   (-vx, vx, vy, hy), (-vx, vx, -hy, -vy))
     sky_garden("Stack_Refuge_Mall_Garden", REFUGE_DECK_LEVELS[0] + 0.14, mats,
-               mall_ring, trees=12)
+               garden_ring, trees=12)
     sky_garden("Stack_Refuge_Office_Garden", REFUGE_DECK_LEVELS[1] + 0.14, mats,
-               ((-hx, hx, -hy, hy),), trees=14)
+               garden_ring, trees=14)
     sky_garden("Stack_Refuge_Apartment_Garden", REFUGE_DECK_LEVELS[2] + 0.14,
-               mats, ((-hx, hx, -hy, hy),), trees=16)
+               mats, garden_ring, trees=16)
     sky_garden("Stack_Refuge_Apartment_Mid_Garden", REFUGE_DECK_LEVELS[3] + 0.14,
-               mats, ((-hx, hx, -hy, hy),), trees=16)
+               mats, garden_ring, trees=16)
 
 
 def band_roof(mats):
@@ -2080,13 +2097,14 @@ def apartment_partitions(mats):
                      mats["interior_wall"])
 
 
-def _append_cylinder(verts, faces, center, radius, z0, z1, segs=16):
+def _append_cylinder(verts, faces, center, radius, z0, z1, segs=16,
+                     angle_offset=0.0):
     """Append a vertical closed cylinder to `verts`/`faces`."""
     cx, cy = center
     base = len(verts)
     for z in (z0, z1):
         for k in range(segs):
-            ang = 2.0 * math.pi * k / segs
+            ang = angle_offset + 2.0 * math.pi * k / segs
             verts.append((cx + radius * math.cos(ang),
                           cy + radius * math.sin(ang), z))
     faces.append(tuple(base + k for k in range(segs - 1, -1, -1)))
@@ -2113,10 +2131,9 @@ def _append_oriented_box(verts, faces, center, axis_u, dims):
 
 
 def office_furniture(mats):
-    """Meeting rooms aligned strictly along the long X-axis on the inner and
-    outer flanks of both service cores (within Y in [-9.9, +9.9]), leaving the
-    entire North and South strips plus the E/W window bays as one continuous
-    open-plan workspace filled with staggered circular 3-sector desks."""
+    """Meeting rooms aligned strictly along the long X-axis on the outer
+    flanks of both service cores (within Y in [-9.9, +9.9]), keeping the space
+    between the two cores clear for the central void and circulation."""
     desk_verts, desk_faces = [], []
     part_verts, part_faces = [], []
     leg_boxes = []
@@ -2143,12 +2160,11 @@ def office_furniture(mats):
         wall_h = z_ceil - z_floor - 0.01
         wall_zm = (z_floor + z_ceil) / 2.0
 
-        # 1. Meeting rooms along the long axis (inner & outer X flanks of both
-        #    cores), flush with the core depth (Y in [-9.9, +9.9]) so the
-        #    North/South open workstation strips stay completely uninterrupted.
+        # 1. Meeting rooms along the long axis on the outer X flanks of both
+        #    cores only, flush with the core depth (Y in [-9.9, +9.9]), keeping
+        #    the space between the two cores clear for the central void.
         for core_s in (-1, 1):
             for x_a, x_b, portal_at in (
-                (12.8, 19.9, 12.8),   # Inner X flank (facing central shaft)
                 (43.6, 51.6, 51.6),   # Outer X flank (facing E/W window bay)
             ):
                 rx0, rx1 = sorted((core_s * x_a, core_s * x_b))
@@ -2189,12 +2205,13 @@ def office_furniture(mats):
                             (0.70, 0.22, desk_h),
                         ))
 
-        # 2. Staggered circular 3-sector desks across the continuous N/S strips
-        #    and the E/W end window bays.
+        # 2. Staggered alternating triangular 3-sector desks across the
+        #    continuous N/S strips and the E/W end window bays.
         y_rows = (-17.2, -12.6, -4.6, 0.0, 4.6, 12.6, 17.2)
         for row, y in enumerate(y_rows):
             x_off = (dx / 2.0) if (row % 2 == 1) else 0.0
             x = -54.0 + x_off
+            col = 0
             while x <= 54.0 + 1e-4:
                 in_core_band = (12.8 - margin < abs(x) < 51.6 + margin
                                 and abs(y) < 10.0 + margin)
@@ -2203,15 +2220,16 @@ def office_furniture(mats):
                 in_outrigger = (abs(abs(x) - OUTRIGGER_COL_X) < 1.2 + margin
                                 and abs(abs(y) - OUTRIGGER_COL_Y) < 1.2 + margin)
                 if not (in_core_band or in_shaft_lobby or in_outrigger):
+                    base_ang = (math.pi / 3.0) if ((row + col) % 2 == 1) else 0.0
                     _append_cylinder(
                         desk_verts, desk_faces, (x, y), r_desk,
-                        z_floor + desk_h, z_floor + desk_h + desk_t, segs=10,
+                        z_floor + desk_h, z_floor + desk_h + desk_t,
+                        segs=3, angle_offset=base_ang,
                     )
                     leg_boxes.append((
                         (x, y, z_floor + desk_h / 2.0),
                         (0.45, 0.45, desk_h),
                     ))
-                    base_ang = (math.pi / 3.0) if (row % 2 == 1) else 0.0
                     pz = z_floor + desk_h + desk_t + 0.005 + part_h / 2.0
                     for k in range(3):
                         ang = base_ang + k * (2.0 * math.pi / 3.0)
@@ -2223,6 +2241,7 @@ def office_furniture(mats):
                             (ux, uy), (pr, part_t, part_h),
                         )
                 x += dx
+                col += 1
 
     for obj_name, verts, faces, mat in (
         ("Stack_Office_Desks", desk_verts, desk_faces, mats["desk_wood"]),
@@ -2252,7 +2271,8 @@ def mall_tables(mats):
     for zc in storey_levels():
         if zc >= LEVEL_BASE:
             break
-        if zc < LEVEL_MALL_FIRST or zc in REFUGE_DROP_LEVELS:
+        if (zc < LEVEL_MALL_FIRST or zc in REFUGE_DROP_LEVELS
+                or zc in REFUGE_DECK_LEVELS):
             continue
         z_floor = zc + 0.14
         z_top = z_floor + table_h + table_t / 2.0
@@ -2683,6 +2703,8 @@ def build_materials():
                                              color=(0.88, 0.87, 0.84)),
         "desk_wood": materials.make_wall("Stack_Desk_Wood",
                                          color=(0.76, 0.62, 0.44)),
+        "bench_wood": materials.make_wall("Stack_Bench_Wood",
+                                          color=(0.34, 0.20, 0.11)),
         "desk_partition": materials.make_wall("Stack_Desk_Partition",
                                               color=(0.42, 0.50, 0.48)),
         "desk_metal": materials.make_metal("Stack_Desk_Metal",

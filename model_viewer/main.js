@@ -312,7 +312,8 @@ controls.maxDistance = 720;
 controls.minZoom = 0.35;
 controls.maxZoom = 8;
 // glTF is Y-up: Blender Z becomes Three.js Y after export.
-controls.target.set(0, 145, 0);
+// Orbit around the building's ground-level footprint centre.
+controls.target.set(0, 0, 0);
 
 let renderQueued = false;
 function requestRender() {
@@ -649,7 +650,7 @@ originMarker.position.y = 0.04;
 scene.add(originMarker);
 
 const views = {
-  overview: { position: new THREE.Vector3(310, 260, -390), target: new THREE.Vector3(0, 145, 0) },
+  overview: { position: new THREE.Vector3(310, 260, -390), target: new THREE.Vector3(0, 0, 0) },
   garden: { position: new THREE.Vector3(180, 128, -215), target: new THREE.Vector3(0, 118, 0) },
   base: { position: new THREE.Vector3(185, 42, -250), target: new THREE.Vector3(0, 30, 0) },
 };
@@ -766,7 +767,7 @@ function getView(name) {
   if (name === 'axon') {
     const target = (activeModelId === 'stack' && views.overview)
       ? views.overview.target.clone()
-      : (modelBounds ? modelBounds.center.clone() : new THREE.Vector3(0, 145, 0));
+      : (modelBounds ? modelBounds.baseCenter.clone() : new THREE.Vector3(0, 0, 0));
     const dist = modelBounds ? Math.max(modelBounds.maxSize * 1.6, 6) : 520;
     const isoDir = new THREE.Vector3(1, 0.78, -1).normalize();
     return {
@@ -852,8 +853,9 @@ function frameModel(object) {
   const center = box.getCenter(new THREE.Vector3());
   const maxSize = Math.max(size.x, size.y, size.z);
   const distance = maxSize / (2 * Math.tan(THREE.MathUtils.degToRad(perspCamera.fov / 2))) * 1.45;
-  modelBounds = { center, size, maxSize, distance, minY: box.min.y, maxY: box.max.y };
-  controls.target.copy(center);
+  const baseCenter = new THREE.Vector3(center.x, Math.max(0, box.min.y), center.z);
+  modelBounds = { center, baseCenter, size, maxSize, distance, minY: box.min.y, maxY: box.max.y };
+  controls.target.copy(baseCenter);
   perspCamera.position.set(
     center.x + distance * 0.72,
     center.y + distance * 0.26,
@@ -866,7 +868,7 @@ function frameModel(object) {
   perspCamera.updateProjectionMatrix();
   orthoCamera.near = -maxSize * 2.2;
   orthoCamera.far = maxSize * 3.5;
-  defaultView = { position: perspCamera.position.clone(), target: center.clone() };
+  defaultView = { position: perspCamera.position.clone(), target: baseCenter.clone() };
   updateOrthoFrustum();
 
   sectionMinY = Math.floor(box.min.y);
