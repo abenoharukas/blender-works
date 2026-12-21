@@ -554,9 +554,10 @@ def main():
     if args.profile != "animated" and not args.no_merge_materials:
         merged = merge_meshes_by_material()
     fix_inverted_closed_meshes()
+    if not args.preserve_materials:
+        fixture_panel_materials()
     detached_lights = []
     if args.no_fake_lights:
-        fixture_panel_materials()
         detached_lights = detach_fake_lights()
 
     export_options = {
