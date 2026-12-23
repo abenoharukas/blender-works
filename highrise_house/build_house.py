@@ -890,6 +890,13 @@ def join(parts, name, smooth=False):
     return merged
 
 
+def tree_component(parts, name, web_export_name=None):
+    """Name a tree mesh semantically and keep that name through web merging."""
+    obj = join(parts, name)
+    obj["web_export_name"] = web_export_name or name
+    return obj
+
+
 def tapered_cylinder(name, center, radius_bottom, radius_top, height, mat,
                      vertices=12):
     """Create one smooth tapered round element, such as a tree trunk.
@@ -2234,6 +2241,10 @@ def build(reset=True, mats=None, add_trusses=False,
     if mats is None:
         mats = materials.build_all(engine=RENDER_ENGINE, wall_color=WALL_COLOR,
                                     glass_tint=GLASS_TINT)
+    mats["foliage"].name = "Tree_Foliage"
+    mats["foliage"]["web_export_name"] = "Tree_Foliage"
+    mats["trunk"].name = "Tree_Trunk"
+    mats["trunk"]["web_export_name"] = "Tree_Trunk"
     ensure_grouped_light_materials(mats)
     concrete = mats["concrete"]
     spandrel = mats["spandrel"]
@@ -2438,8 +2449,8 @@ def build(reset=True, mats=None, add_trusses=False,
         "Windows_Glass": join(glazing, "Windows_Glass"),
         "Ceiling_Lights": join(ceiling_lights_mesh, "Ceiling_Lights"),
         "Sky_Garden_Grille": join(grilles, "Sky_Garden_Grille"),
-        "Sky_Garden_Planting": join(plants, "Sky_Garden_Planting"),
-        "Sky_Garden_Trunks": join(trunks, "Sky_Garden_Trunks"),
+        "Sky_Garden_Planting": tree_component(plants, "Tree_Canopy", "Tree_Canopy"),
+        "Sky_Garden_Trunks": tree_component(trunks, "Tree_Trunks", "Tree_Trunks"),
         "Sky_Garden_Lights": join(garden_lights, "Sky_Garden_Lights", smooth=True),
         "Window_Mullions": join(frames, "Window_Mullions"),
         "Vent_Louvres": join(louvres, "Vent_Louvres"),
@@ -2888,8 +2899,10 @@ def build_podium(mats, base_rectangles, diamond_grid_only=False):
         "Podium_Floor_Plates": join(slab_parts, "Podium_Floor_Plates"),
         "Podium_Structure": join(column_parts, "Podium_Structure"),
         "Podium_Garden_Planters": join(garden_planters, "Podium_Garden_Planters"),
-        "Podium_Garden_Foliage": join(garden_foliage, "Podium_Garden_Foliage"),
-        "Podium_Garden_Trunks": join(garden_trunks, "Podium_Garden_Trunks"),
+        "Podium_Garden_Foliage": tree_component(
+            garden_foliage, "Tree_Canopy_Podium", "Tree_Canopy"),
+        "Podium_Garden_Trunks": tree_component(
+            garden_trunks, "Tree_Trunks_Podium", "Tree_Trunks"),
         "Podium_Garden_Lights": join(garden_lights, "Podium_Garden_Lights", smooth=True),
     }
 

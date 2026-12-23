@@ -16,13 +16,14 @@ import build_house as house
 
 PODIUM_ROOTS = {
     "Podium_Ceiling_Lights", "Podium_Diamond_Grid", "Podium_Floor_Plates",
-    "Podium_Garden_Foliage", "Podium_Garden_Planters", "Podium_Garden_Trunks",
+    "Podium_Garden_Planters",
+    "Tree_Canopy_Podium", "Tree_Trunks_Podium",
     "Podium_Glass", "Podium_Mullions", "Podium_Pilotis_Ceiling_Lights",
     "Podium_Structure",
 }
 TOWER_ROOTS = {
   "Ceiling_Lights", "Facade_Spandrels", "Floor_Plates", "Pilotis_Arcades",
-  "Sky_Garden_Grille", "Sky_Garden_Planting", "Sky_Garden_Trunks",
+  "Sky_Garden_Grille", "Tree_Canopy", "Tree_Trunks",
   "Structural_Trusses", "Structural_Trusses_LowerTower",
   "Vent_Louvres", "Vent_Shadowboxes", "Window_Mullions", "Windows_Glass",
 }
@@ -76,8 +77,8 @@ def main():
         "podium_diamond": bpy.data.materials["PodiumDiamondWhite"],
         "podium_ceiling_light_cool": bpy.data.materials["PodiumCeilingLight_Cool"],
         "podium_ceiling_light_warm": bpy.data.materials["PodiumCeilingLight_Warm"],
-        "foliage": bpy.data.materials["Foliage"],
-        "trunk": bpy.data.materials["Trunk"],
+        "foliage": bpy.data.materials["Tree_Foliage"],
+        "trunk": bpy.data.materials["Tree_Trunk"],
     }
     house.configure_tower(2, 18, core_column_bays=2)
     first_w = house.W

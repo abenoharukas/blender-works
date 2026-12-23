@@ -268,12 +268,23 @@ def translate_glass_materials(transmissive=False):
                 trans = float(_input_value(bsdf, "Transmission Weight", 0.0))
                 if 0.0 < trans < 0.5:
                     if material.name not in opaque_cache:
-                        copy_mat = material.copy()
-                        copy_mat.name = f"{material.name}_Web"
-                        copy_bsdf = copy_mat.node_tree.nodes.get("Principled BSDF")
-                        if copy_bsdf and "Transmission Weight" in copy_bsdf.inputs:
-                            copy_bsdf.inputs["Transmission Weight"].default_value = 0.0
-                        opaque_cache[material.name] = copy_mat
+                        export_name = material.get("web_export_name")
+                        if export_name:
+                            # The export runs in a temporary scene, so semantic
+                            # materials can be made web-safe in place without a
+                            # misleading `_Web` suffix or a duplicate datablock.
+                            material.name = export_name
+                            bsdf = material.node_tree.nodes.get("Principled BSDF")
+                            if bsdf and "Transmission Weight" in bsdf.inputs:
+                                bsdf.inputs["Transmission Weight"].default_value = 0.0
+                            opaque_cache[material.name] = material
+                        else:
+                            copy_mat = material.copy()
+                            copy_mat.name = f"{material.name}_Web"
+                            copy_bsdf = copy_mat.node_tree.nodes.get("Principled BSDF")
+                            if copy_bsdf and "Transmission Weight" in copy_bsdf.inputs:
+                                copy_bsdf.inputs["Transmission Weight"].default_value = 0.0
+                            opaque_cache[material.name] = copy_mat
                     materials[index] = opaque_cache[material.name]
     print(f"Translated Blender glass materials for glTF: {translated}")
     return translated
@@ -463,11 +474,13 @@ def merge_meshes_by_material():
     for obj in bpy.context.scene.objects:
         if obj.type != "MESH" or len(obj.data.materials) == 0:
             continue
-        key = tuple(m.name if m else "" for m in obj.data.materials)
+        material_key = tuple(m.name if m else "" for m in obj.data.materials)
+        semantic_name = obj.get("web_export_name")
+        key = (material_key, semantic_name)
         groups.setdefault(key, []).append(obj)
 
     before = sum(len(objects) for objects in groups.values())
-    for key, objects in groups.items():
+    for (key, semantic_name), objects in groups.items():
         if len(objects) < 2:
             continue
         bpy.ops.object.select_all(action="DESELECT")
@@ -475,8 +488,8 @@ def merge_meshes_by_material():
             obj.select_set(True)
         bpy.context.view_layer.objects.active = objects[0]
         bpy.ops.object.join()
-        objects[0].name = (
-            f"Web_{key[0]}" if len(key) == 1 else f"Web_{key[0]}_Dual"
+        objects[0].name = semantic_name or (
+            f"Web_{key[0][0]}" if len(key[0]) == 1 else f"Web_{key[0][0]}_Dual"
         )
 
     after = len([obj for obj in bpy.context.scene.objects if obj.type == "MESH"])

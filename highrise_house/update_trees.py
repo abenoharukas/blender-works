@@ -27,11 +27,11 @@ def main():
     blend_path = os.path.abspath(argv[0] if argv else os.path.join(os.path.dirname(os.path.abspath(__file__)), "out", "highrise_house.blend"))
     bpy.ops.wm.open_mainfile(filepath=blend_path)
 
-    foliage_mat = bpy.data.materials["Foliage"]
-    trunk_mat = bpy.data.materials["Trunk"]
+    foliage_mat = bpy.data.materials["Tree_Foliage"]
+    trunk_mat = bpy.data.materials["Tree_Trunk"]
     concrete_mat = bpy.data.materials["Concrete"]
-    remove_meshes(("Podium_Garden_Planters", "Podium_Garden_Foliage",
-                   "Podium_Garden_Trunks"))
+    remove_meshes(("Podium_Garden_Planters", "Tree_Canopy_Podium",
+                   "Tree_Trunks_Podium"))
 
     house.configure_tower(2, 18, core_column_bays=2)
     first_w = house.W
@@ -49,8 +49,8 @@ def main():
         podium_specs, house.PODIUM_TOP_Z,
         {"concrete": concrete_mat, "foliage": foliage_mat, "trunk": trunk_mat})
     house.join(planters, "Podium_Garden_Planters")
-    house.join(foliage, "Podium_Garden_Foliage")
-    house.join(trunks, "Podium_Garden_Trunks")
+    house.tree_component(foliage, "Tree_Canopy_Podium", "Tree_Canopy")
+    house.tree_component(trunks, "Tree_Trunks_Podium", "Tree_Trunks")
 
     bpy.ops.wm.save_as_mainfile(filepath=blend_path)
     print(f"updated only tree meshes -> {blend_path}")

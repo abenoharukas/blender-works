@@ -1781,7 +1781,7 @@ def main():
               piers_here >= 4, f"{piers_here} pier pieces in the corner zones")
 
         # Planting, and it has to sit inside the void rather than anywhere else.
-        for name in ("Sky_Garden_Planting", "Sky_Garden_Trunks"):
+        for name in ("Tree_Canopy", "Tree_Trunks"):
             refuge_pieces = [(lo, hi) for lo, hi in piece_bounds(objs[name])
                              if hi[2] <= REFUGE_Z1 + 0.02]
             pz_ = (min(lo[2] for lo, _ in refuge_pieces),
@@ -1789,11 +1789,11 @@ def main():
             check(f"{name} sits inside the refuge void",
                pz_[0] >= REFUGE_Z0 - 0.02 and pz_[1] <= REFUGE_Z1 - 0.02,
                f"z {pz_[0]:.2f}..{pz_[1]:.2f} in {REFUGE_Z0:.0f}..{REFUGE_Z1:.0f}")
-        trees = [(lo, hi) for lo, hi in piece_bounds(objs["Sky_Garden_Trunks"])
+        trees = [(lo, hi) for lo, hi in piece_bounds(objs["Tree_Trunks"])
                  if hi[2] <= REFUGE_Z1 + 0.02]
         check("the garden is planted with trees", len(trees) >= 8,
               f"{len(trees)} trunks")
-        canopy_top = max(hi[2] for lo, hi in piece_bounds(objs["Sky_Garden_Planting"])
+        canopy_top = max(hi[2] for lo, hi in piece_bounds(objs["Tree_Canopy"])
                          if hi[2] <= REFUGE_Z1 + 0.02)
         check("tree canopies clear the ceiling above",
               canopy_top < REFUGE_Z1 - 0.3,
@@ -1849,7 +1849,7 @@ def main():
                         and (hi[1] - lo[1]) > D * 0.9]
         check("roof garden has no ceiling", not roof_ceiling,
               f"{len(roof_ceiling)} full-footprint pieces above roof grille")
-        roof_plants = [(lo, hi) for name in ("Sky_Garden_Planting", "Sky_Garden_Trunks")
+        roof_plants = [(lo, hi) for name in ("Tree_Canopy", "Tree_Trunks")
                        for lo, hi in piece_bounds(objs[name])
                        if lo[2] >= ROOF_GARDEN_Z0 - 0.02]
         check("roof garden is planted", roof_plants,
