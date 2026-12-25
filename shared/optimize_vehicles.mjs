@@ -57,6 +57,7 @@ export const VEHICLES = [
   { key: 'r32', src: 'nissan_r32_gtr_clean.glb', out: 'nissan_r32_gtr.optimized.glb' },
   { key: 'fc3s', src: 'mazda_rx7_fc3s_clean.glb', out: 'mazda_rx7_fc3s.optimized.glb' },
   { key: 'century', src: 'toyota_century_clean.glb', out: 'toyota_century.optimized.glb' },
+  { key: '993', src: 'porsche_993_clean.glb', out: 'porsche_993.optimized.glb', lossless: true },
 ];
 
 // Per-part attribute-aware QEM simplification targets.
@@ -471,7 +472,7 @@ if (selected.length === 0) {
 
 const vehiclesDir = path.join(REPO, 'model_viewer', 'assets', 'vehicles');
 
-for (const { src, out } of selected) {
+for (const { src, out, lossless } of selected) {
   const inPath = path.join(vehiclesDir, src);
   const outPath = path.join(vehiclesDir, out);
 
@@ -490,7 +491,7 @@ for (const { src, out } of selected) {
     for (const prim of mesh.listPrimitives()) {
       const mat = prim.getMaterial();
       const matName = mat ? mat.getName() : '';
-      const rule = PART_RULES[partName] ?? PART_RULES[matName] ?? DEFAULT_RULE;
+      const rule = lossless ? { keep: true } : (PART_RULES[partName] ?? PART_RULES[matName] ?? DEFAULT_RULE);
       stripUnusedZeroTexcoord(prim, partName);
 
       const srcRenderVerts = getPrimitiveVertexCount(prim, VertexCountMethod.RENDER);

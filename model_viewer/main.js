@@ -726,6 +726,15 @@ const models = {
     intro: 'Formal 3-box executive limousine with vertical-slat chrome grille, fender-mounted wing mirrors and full chrome brightwork.',
     metrics: ['1.48', '—', '5.27 × 1.89'],
   },
+  '993': {
+    label: 'Porsche 911 (993)', meta: '10 / air-cooled coupe · 4.25 m',
+    asset: './assets/vehicles/porsche_993.optimized.glb',
+    hiAsset: './assets/vehicles/porsche_993_clean.glb',
+    eyebrow: '993 Carrera / textured GLB conversion',
+    title: '911 Carrera<br /><i>993 air-cooled icon.</i>',
+    intro: 'Rigged 993 Carrera with wraparound Garnet rear light bar, H4 headlamps, white coachwork and period alloy wheels.',
+    metrics: ['1.39', '—', '4.25 × 1.86'],
+  },
 };
 function parseHashRoute() {
   const raw = window.location.hash.replace(/^#\/?/, '').trim();
@@ -852,6 +861,8 @@ function frameModel(object) {
   const size = box.getSize(new THREE.Vector3());
   const center = box.getCenter(new THREE.Vector3());
   const maxSize = Math.max(size.x, size.y, size.z);
+  // The origin ring is sized for ~300 m buildings; scale it down for vehicle-scale assets.
+  originMarker.scale.setScalar(Math.max(0.04, Math.min(1, maxSize / 300)));
   const distance = maxSize / (2 * Math.tan(THREE.MathUtils.degToRad(perspCamera.fov / 2))) * 1.45;
   const baseCenter = new THREE.Vector3(center.x, Math.max(0, box.min.y), center.z);
   modelBounds = { center, baseCenter, size, maxSize, distance, minY: box.min.y, maxY: box.max.y };
