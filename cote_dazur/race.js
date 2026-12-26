@@ -96,7 +96,7 @@ export async function race(scene,cam){
   window.addEventListener('keyup',e=>keys.delete(e.code))
   window.addEventListener('blur',()=>{if(state==='running')mode('paused');sound?.update(car,false,inside)})
   const held=(a,b)=>keys.has('Key'+a)||keys.has('Arrow'+b)
-  return dt=>{
+  return (dt,yaw,pitch)=>{
     if(state==='running'){
       advance(car,dt,{gas:held('W','Up'),brake:held('S','Down'),turn:Number(held('D','Right'))-Number(held('A','Left'))})
       if(car.s>=end)mode('finished')
@@ -105,7 +105,7 @@ export async function race(scene,cam){
     sound?.update(car,state==='running'&&!muted,inside)
     cam.fov=inside?64:43+car.speed*.09
     cam.updateProjectionMatrix()
-    pose(car,cam,inside)
+    pose(car,cam,inside,yaw,pitch)
     $('speed').textContent=Math.round(car.speed*3.6)
     $('gear').textContent='D'+car.gear
     $('rpm').style.width=car.rpm/80+'%'

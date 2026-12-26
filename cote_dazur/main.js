@@ -67,12 +67,33 @@ const sky=atmosphere(new T.SphereGeometry(2700,48,32),`
   c+=vec3(1.,.96,.82)*(.35*exp(-4.*r)+1.7*exp(-23.*r));
 `)
 const sea=atmosphere(new T.PlaneGeometry(5400,5400).rotateX(-Math.PI/2),`
-  vec2 uv=p.xz*vec2(.39,2.9);
-  float wave=noise(uv+vec2(0.,t*.48))*.6+noise(uv*2.4-t*.32)*.4;
+  // Crossed swell and wind ripples in world space. Fade unresolved waves
+  // as the pixel footprint grows toward the horizon.
   float dist=length(p-cameraPosition);
-  float shine=exp(-abs(d.x-l.x)*13.)*max(0.,-d.z);
-  c=mix(vec3(.012,.18,.225),vec3(.14,.39,.49),wave);
-  c=mix(c,vec3(.46,.803,.946),smoothstep(110.,840.,dist));
+  vec2 uv=mat2(.86,.51,-.51,.86)*p.xz;
+  float footprint=length(fwidth(uv));
+  float detail=1.-smoothstep(.18,1.75,footprint);
+  float swell=noise(uv*vec2(.104,.28)+vec2(.04,-.23)*t);
+  vec2 ripple=uv*vec2(.46,1.16)+vec2(.13,.58)*t+swell*1.5;
+  vec2 slope=vec2(swell,noise(uv*.24-vec2(.17,.05)*t))-.5;
+  slope*=.28*(1.-smoothstep(1.,8.,footprint));
+  slope+=detail*.34*(vec2(noise(ripple),noise(ripple.yx*1.38-t*.76))-.5);
+  vec3 normal=normalize(vec3(slope.x,1.,slope.y));
+  vec3 reflected=reflect(d,normal);
+  float grazing=pow(1.-clamp(dot(-d,normal),0.,1.),4.);
+  float wave=clamp(.5+slope.y*1.65+slope.x,0.,1.);
+  vec3 water=mix(vec3(.009,.145,.203),vec3(.035,.305,.346),swell);
+  vec3 skyTint=mix(vec3(.36,.68,.82),vec3(.083,.35,.58),smoothstep(.0,.7,reflected.y));
+  c=mix(water,skyTint,.16+.51*grazing);
+  float alignment=max(0.,dot(reflected,l));
+  // Small facets catch the sun even on the flanks of broad waves.
+  vec3 halfDir=normalize(l-d);
+  vec2 facets=vec2(noise(ripple*1.84+t*.27),noise(ripple.yx*2.11-t*.37))-.5;
+  vec3 facetNormal=normalize(vec3(slope.x+facets.x*.83,1.,slope.y+facets.y*.83));
+  float glint=.18*pow(alignment,10.)+.58*pow(alignment,64.);
+  glint+=.87*pow(max(0.,dot(halfDir,facetNormal)),120.)*(1.-smoothstep(.45,3.,footprint));
+  c+=vec3(1.,.95,.81)*glint;
+  c=mix(c,vec3(.46,.803,.946),smoothstep(85.,720.,dist));
   // Approximate the freighter reflected in the rippled surface.
   vec2 right=vec2(-.58168,.81342),forward=vec2(.81342,.58168);
   float q=dot(vec2(217.,-149.)-p.xz,right)/min(-.001,dot(d.xz,right));
@@ -82,7 +103,6 @@ const sea=atmosphere(new T.PlaneGeometry(5400,5400).rotateX(-Math.PI/2),`
     float top=along< -30.?18.:8.+smoothstep(29.,56.,along)*5.;
     if(abs(along)<53. && h<top)c=mix(c,h<2.?vec3(.27,.066,.04):vec3(.035,.055,.08),.62*(1.-smoothstep(2.,19.,h)));
   }
-  c+=vec3(.92,.99,1.)*(shine*.45+2.*smoothstep(.73,.8,wave+shine*.25))*(1.-smoothstep(180.,630.,dist));
 `)
 const $=id=>document.getElementById(id)
 const touring=new URLSearchParams(location.search).has('tour')
@@ -124,12 +144,14 @@ $('next').onclick=()=>seek(stops.find(([v])=>v>s)?.[0]??start)
 $('prev').onclick=()=>seek(stops.findLast(([v])=>v<s-1)?.[0]??stops.at(-1)[0])
 $('full').onclick=()=>document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen()
 const canvas=renderer.domElement
-canvas.onpointerdown=e=>{if(!touring)return;canvas.setPointerCapture(e.pointerId);drag=[e.clientX,e.clientY,yaw,pitch]}
+canvas.onpointerdown=e=>{if(!e.isPrimary||e.button!==0)return;canvas.setPointerCapture(e.pointerId);drag=[e.clientX,e.clientY,yaw,pitch,e.pointerId]}
 canvas.onlostpointercapture=()=>drag=null
 canvas.onpointermove=e=>{
-  if(!drag)return
+  if(!drag||drag[4]!==e.pointerId)return
   yaw=drag[2]+(e.clientX-drag[0])*.003
-  pitch=T.MathUtils.clamp(drag[3]+(e.clientY-drag[1])*.003,-1,1)
+  const limit=touring?1:.32
+  if(!touring)yaw=T.MathUtils.clamp(yaw,-.72,.72)
+  pitch=T.MathUtils.clamp(drag[3]+(e.clientY-drag[1])*.003,-limit,limit)
 }
 canvas.ondblclick=()=>yaw=pitch=0
 if(touring)window.onkeydown=e=>{
@@ -145,7 +167,7 @@ renderer.setAnimationLoop(now=>{
   const dt=Math.max(0,(now-before)/1000)
   before=now;time.value+=dt
   if(playing&&!document.hidden){seek(station(elapsed(s)+dt));if(s===end)play(false)}
-  if(drive)s=drive(Math.min(.2,dt))
+  if(drive)s=drive(Math.min(.2,dt),yaw,pitch)
   else if(road){
     cam.position.set(x(s)+1.8,y(s)+1.65,-s)
     // Briefly look towards the freighter, then return to the road.
@@ -156,7 +178,7 @@ renderer.setAnimationLoop(now=>{
     cam.position.set(x(s-30)+54,y(s-30)+20+lift*37,30-s)
     cam.lookAt(x(s+55)+5,y(s+55)+3,-s-60)
   }
-  cam.rotateY(yaw);cam.rotateX(pitch)
+  if(touring){cam.rotateY(yaw);cam.rotateX(pitch)}
   sea.position.z=-s
   sky.position.copy(cam.position)
   sun.target.position.set(x(s),y(s),-s-35)

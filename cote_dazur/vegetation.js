@@ -54,7 +54,7 @@ export function vegetation(add){
         const t=i/35,a=i*2.4+random()*.33
         const r=(.245-.191*t)*(.64+.53*random())
         const p=new T.Vector3(sin(a)*r*.48,.18+.76*t+random()*.037,cos(a)*r*.48)
-        cluster(p,r*.39,.03+.017*random(),r*.73,a,.08+.56*t+random()*.24,.52)
+        cluster(p,r*.43,.039+.023*random(),r*.64,a,.02+.49*t+random()*.23,.24)
       }
       cluster(new T.Vector3(0,.934,0),.032,.089,.032)
     }else if(cypress){

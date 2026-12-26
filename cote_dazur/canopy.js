@@ -1,26 +1,40 @@
 import * as T from 'three'
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js'
 
-// Rounded, irregular branch volumes. Keep the smooth radial normals to group
-// small silhouette changes into larger planes of light.
+// Each bough carries a staggered fan of overlapping washes. Keep a private
+// random stream so changing the brush count never moves the roadside trees.
 export function canopy(random){
   const near=[],far=[]
   function cluster(p,width,height,length,yaw=0,lift=0,taper=0){
-    const phase=random()*6.28
-    for(const distant of [false,true]){
-      const g=new T.SphereGeometry(1,distant?4:9,distant?3:6)
+    let seed=Math.floor(random()*4294967296)
+    const next=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296)
+    function dab(out,x,y,z,w,h,d,tilt,turn){
+      const g=new T.SphereGeometry(1,5,3)
       const pos=g.attributes.position
+      const phase=next()*6.28
       for(let i=0;i<pos.count;i++){
-        const x=pos.getX(i),y=pos.getY(i),z=pos.getZ(i)
-        const r=1+.12*Math.sin(7*x+phase+4*z)*Math.cos(8*y-3*z)+
-          .075*Math.sin(19*z+8*y+phase)*Math.cos(13*x)
-        const tip=1-taper*z
-        pos.setXYZ(i,x*r*tip,y*r*tip,z*r)
+        const a=pos.getX(i),b=pos.getY(i),c=pos.getZ(i)
+        const r=1+.19*Math.sin(4*a+phase+3*c)*Math.cos(5*b-3*c)
+        pos.setXYZ(i,a*r+.13*b,b*r+.09*c,c*r)
       }
+      g.scale(w,h,d).rotateX(-tilt).rotateY(turn).translate(x,y,z)
+      // All dabs in this bough share a lighting gradient, including the LOD.
+      const wash=[]
+      for(let i=0;i<pos.count;i++)wash.push(pos.getY(i),pos.getZ(i))
+      g.setAttribute('wash',new T.Float32BufferAttribute(wash,2))
       g.scale(width,height,length).rotateX(-lift).rotateY(yaw).translate(p.x,p.y,p.z)
-      if(distant)far.push(g)
-      else near.push(g)
+      out.push(g)
     }
+    dab(near,0,-.06,-.23,.88,.81,.86,0,0)
+    for(let i=0;i<6;i++){
+      const side=i%2?1:-1
+      const t=Math.floor(i/2)*.39+next()*.36-.49
+      const scale=(1-t*taper)*(.78+.31*next())
+      dab(near,side*(.36+next()*.29)*scale,next()*.7-.21,t,
+        .59*scale,.66*scale,.36+next()*.18,.07+next()*.25,side*(.16+next()*.51))
+    }
+    dab(near,next()*.36-.18,.22,.68,.5,.63,.38,.14,0)
+    dab(far,0,0,0,1.16,1.08,1.14,.09,0)
   }
   return {cluster,build:()=>[mergeGeometries(near),mergeGeometries(far)]}
 }
@@ -41,28 +55,35 @@ export function canopyMaterial(){
   grain.generateMipmaps=grain.needsUpdate=true
   mat.onBeforeCompile=shader=>{
     shader.uniforms.leafNoise={value:grain}
-    const vars='varying vec3 leafSite; varying vec3 localCrown;\n'
-    shader.vertexShader=vars+shader.vertexShader.replace('#include <begin_vertex>',`
+    const vars='varying vec3 leafSite; varying vec3 crown; varying vec2 stroke;\n'
+    shader.vertexShader=vars+'attribute vec2 wash;\n'+shader.vertexShader.replace('#include <begin_vertex>',`
       #include <begin_vertex>
       leafSite=(instanceMatrix*vec4(position,1.)).xyz;
-      localCrown=position;
+      crown=mat3(instanceMatrix)*position/length(instanceMatrix[1].xyz);
+      stroke=wash;
     `)
     shader.fragmentShader=vars+'uniform highp sampler3D leafNoise;\n'+shader.fragmentShader.replace('#include <opaque_fragment>',`
-      vec3 q=leafSite;
-      float broad=texture(leafNoise,q*.058).r-.5;
-      float small=texture(leafNoise,q*.18).r-.5;
-      float fleck=texture(leafNoise,q*.39).r-.5;
-      float brush=.79*broad+.59*small+.38*fleck;
-      float edge=max(0.,dot(normal,normalize(vViewPosition)));
-      if(edge<.28+brush*.72 && brush>.0) discard;
-      float openAir=clamp(length(localCrown.xz)*3.6+localCrown.y*.55,0.,1.);
+      // Stretched pigment pools and a finer broken edge, anchored in world space.
+      vec3 q=leafSite*vec3(.79,1.24,.85);
+      q.y-=.32*q.x;
+      float pool=texture(leafNoise,q*.023).r-.5;
+      float bleed=texture(leafNoise,q*.088).r-.5;
+      float grain=texture(leafNoise,q*.24).r-.5;
+      float pigment=pool+.51*bleed+.22*grain;
+      float facing=dot(normal,normalize(vViewPosition));
+      if(facing<max(.08,.34+.92*bleed+.57*grain+.28*pool)) discard;
+
+      // Paint light across the whole tree and branch rather than around each dab.
+      vec3 dir=inverseTransformDirection(directionalLights[0].direction,viewMatrix);
+      float side=dot(crown.xz,normalize(dir.xz))/max(.075,length(crown.xz));
+      float sky=clamp(length(crown.xz)*3.6+crown.y*.64,0.,1.);
       float sun=reflectedLight.directDiffuse.g/max(.001,diffuseColor.g);
-      float light=sun*.81+openAir*.29+brush*.53;
-      vec3 shade=mix(vec3(.009,.039,.046),vec3(.028,.124,.074),smoothstep(.16,.22,light));
-      shade=mix(shade,vec3(.072,.232,.136),smoothstep(.38,.44,light));
-      shade=mix(shade,vec3(.19,.396,.173),smoothstep(.66,.72,light));
-      shade=mix(shade,vec3(.49,.68,.30),smoothstep(.88,.96,light+.13*(1.-edge)));
-      outgoingLight=shade*diffuseColor.rgb*(.84+.32*openAir+.16*brush);
+      float light=.04+.32*side+.32*sky+.21*stroke.x+.12*stroke.y+.24*sun+.34*pigment;
+      vec3 shade=mix(vec3(.019,.044,.044),vec3(.045,.102,.074),smoothstep(.12,.21,light));
+      shade=mix(shade,vec3(.106,.196,.114),smoothstep(.39,.47,light));
+      shade=mix(shade,vec3(.294,.39,.17),smoothstep(.62,.71,light));
+      shade=mix(shade,vec3(.71,.72,.35),smoothstep(.84,.94,light));
+      outgoingLight=shade*mix(vec3(1.),diffuseColor.rgb,.58)*(.96+.29*pigment);
       #include <opaque_fragment>
     `)
   }

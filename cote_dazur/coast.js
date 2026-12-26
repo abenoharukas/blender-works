@@ -86,7 +86,7 @@ export function coast(scene){
         [39,(-b-2)*(1-land)+hill*13],[68,(-b-3)*(1-land)+land*(13+5*sin(s/55))],
         [98,(-b-4)*(1-land)+land*(23+8*sin(s/65)+rand())]]
         .map(([k,h])=>[a+k,b+h,-s])
-      slopes.push({s,land,left:row[0],right:row.at(-1)})
+      slopes.push({s,land,left:row[0],right:row.at(-1),row})
       const palette=[0x546c64,0x70805a,0x818450,0x878447,0xb58f62,0xd1b288,0x514f53,0xe2c598,0xb89272,0xc49f81,0x878547,0x68804a,0x53694a]
       if(land>.5){
         palette.splice(2,4,0x669441,0x80ac3c,0x96bc39,0xa3bd42)
@@ -99,12 +99,31 @@ export function coast(scene){
       last=row
     }
     grass.finish()
-    function tree(a,b,z,h){
+    // Sample the same two triangles as quad(), including its diagonal.
+    // At station s each edge intersects the section at fraction t.
+    function groundHeight(east,s){
+      const index=Math.floor((s-slopes[0].s)/2)
+      const {row:a,s:base}=slopes[index],b=slopes[index+1].row
+      const t=(s-base)/2
+      const mix=(u,v)=>u+(v-u)*t
+      let i=0
+      while(i<a.length-2 && east>mix(a[i+1][0],b[i+1][0]))i++
+      const diagonal=mix(a[i][0],b[i+1][0])
+      const edge=east<diagonal?b:a
+      const gradient=(edge[i+1][1]-edge[i][1])/(edge[i+1][0]-edge[i][0])
+      return mix(a[i][1],b[i+1][1])+(east-diagonal)*gradient
+    }
+    function tree(a,z,h){
       const tall=rand()<.43
       // Keep the existing scenery seed sequence independent of canopy detail.
       if(!tall)for(let i=0;i<10;i++)rand()
       // Open occasional gaps for shafts of sunlight between the roadside trees.
       if(z>2008 && z<2302 && a>x(-z)-16)return
+      // Preserve the half-hidden treeline behind the high inland ridge.
+      const ground=groundHeight(a,-z)
+      const b=a<x(-z)-20?Math.min(ground,y(-z)+7):ground
+      // The outer bank drops away before the coastal retaining wall.
+      if(a>x(-z)+7 && b<y(-z)-1.5)return
       if(z>2480){
         const offset=a-x(-z)
         if(offset>-20&&offset<14&&sin(z*.14)+cos(z*.52)>-.52)return
@@ -115,15 +134,15 @@ export function coast(scene){
       forest.tree(a,b,z,h,tall)
     }
     for(let s=start-120;s<end+430;s+=4){
-      const a=x(s),b=y(s)
-      if(bay(s)<.7 && rand()<.68)tree(a-8-rand()*2,b-1,-s,5+rand()*8)
+      const a=x(s)
+      if(bay(s)<.7 && rand()<.68)tree(a-8-rand()*2,-s,5+rand()*8)
       if(s<-2480){
-        tree(a+8+rand()*2,b-.5,-s,10+rand()*9)
-        tree(a+16+rand()*3,b+1,-s,13+rand()*9)
-        if(s<-3200)tree(a-7.5,b-.6,-s,14+rand()*6)
+        tree(a+8+rand()*2,-s,10+rand()*9)
+        tree(a+16+rand()*3,-s,13+rand()*9)
+        if(s<-3200)tree(a-7.5,-s,14+rand()*6)
       }
-      if(inland(s)<.1 && bay(s)<.6 && rand()<.12)tree(a+(s>-310&&s<245?-12:6),b-2,-s,6+rand()*5)
-      for(let i=0;i<2;i++)tree(a-28-rand()*19,b+7,-s-rand()*5,8+rand()*13)
+      if(inland(s)<.1 && bay(s)<.6 && rand()<.12)tree(a+(s>-310&&s<245?-12:6),-s,6+rand()*5)
+      for(let i=0;i<2;i++)tree(a-28-rand()*19,-s-rand()*5,8+rand()*13)
     }
     function villa(a,b,z,w,h,d){
       const wall=pick([0xf3cd98,0xf7dbb3,0xffefce,0xe19a74,0xf2b46d])
@@ -268,7 +287,7 @@ export function coast(scene){
         const k=9+i*2.6
         add(rock,i%2?0x95649a:0x795392,x(s)+k,y(s)+.55,-s,1.85,1.5,3.4,0,rand()*.3)
       }
-      if(s%18===0)forest.tree(x(s)+36,y(s)-1,-s,13,true)
+      if(s%18===0)forest.tree(x(s)+36,groundHeight(x(s)+36,s),-s,13,true)
     }
     const head=x(3270)+58
     add(rock,0xb89b78,head,-4,-3270,55,26,64)

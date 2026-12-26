@@ -4,7 +4,7 @@
 
 在 blender-works 根目录运行 `npm exec -- vite cote_dazur --host 127.0.0.1 --port 8136`，访问 http://127.0.0.1:8136/ 。使用仓库现有的 Three.js 和 Vite。
 
-默认进入 R32 单人计时赛。按住 W 或 ↑ 起步加速，S 或 ↓ 刹车，A / D 或左右键转向。V 切换追尾和右舵驾驶舱，M 静音，空格暂停或继续，R 重来。五挡自动换挡，擦碰路边减速。引擎声由 Web Audio 实时合成。驾驶手感和传动参数按街机玩法调整。
+默认进入 R32 单人计时赛。按住 W 或 ↑ 起步加速，S 或 ↓ 刹车，A / D 或左右键转向。V 切换追尾和右舵驾驶舱，M 静音，空格暂停或继续，R 重来。拖动画面可绕车调整追尾角度或在车内转头，双击回正。五挡自动换挡，擦碰路边减速。高速入急弯会自动收油并辅助制动，手动或辅助制动时四个圆形刹车灯亮起。引擎声由 Web Audio 实时合成。驾驶手感和传动参数按街机玩法调整。
 
 车型使用仓库中的 [Nissan Skyline R32 GT-R (improved)](https://sketchfab.com/3d-models/nissan-skyline-r32-gt-r-improved-81b21ffb76854051923c5c6425c79d2d)，作者 Dan_man5000，[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)。沿用仓库的白色涂装、比例与车牌，在驾驶场景中添加仪表、方向盘和车轮动画。
 

@@ -17,13 +17,34 @@ export async function loadR32(scene){
     if(!o.isMesh)return
     if(o.material.name==='cabin_glass')glass.push(o)
     else o.castShadow=true
-    if(o.material.name==='red glass'){
-      const light=new T.Mesh(o.geometry,new T.MeshBasicMaterial({color:0xff3216,polygonOffset:true,polygonOffsetFactor:-2}))
+    if(['red glass','dark red glass'].includes(o.material.name)){
+      const light=new T.Mesh(o.geometry,new T.MeshBasicMaterial({color:o.material.name==='red glass'?0xffb189:0xff2012,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2}))
       brakes.push([o,light])
     }
     o.receiveShadow=true
   })
   for(const [lens,light] of brakes)lens.add(light)
+  // Four lens centres measured on the clean R32, in vehicle coordinates.
+  const glow=new T.Group()
+  root.add(glow)
+  const halo=new T.ShaderMaterial({
+    transparent:true,depthWrite:false,blending:T.AdditiveBlending,
+    vertexShader:`varying vec2 p;
+      void main(){
+        p=uv*2.-1.;
+        gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
+      }`,
+    fragmentShader:`varying vec2 p;
+      void main(){
+        gl_FragColor=vec4(1.,.064,.016,.66*exp(-5.*dot(p,p)));
+      }`
+  })
+  const quad=new T.PlaneGeometry(.46,.46)
+  for(const side of [-1,1])for(const [lateral,z] of [[.417,2.20],[.65,2.18]]){
+    const bloom=new T.Mesh(quad,halo)
+    bloom.position.set(side*lateral,.727,z)
+    glow.add(bloom)
+  }
   // Soft contact shadow fades out beyond the tyres and bumpers.
   const shadow=new T.Mesh(new T.PlaneGeometry(2.65,5.36),new T.ShaderMaterial({
     transparent:true,depthWrite:false,
@@ -87,11 +108,14 @@ export async function loadR32(scene){
   const axis=new T.Vector3(1,0,0),up=new T.Vector3(0,1,0)
   const tilt=new T.Quaternion(),spin=new T.Quaternion()
   const eye=new T.Vector3(),aim=new T.Vector3()
-  return (car,cam,inside)=>{
+  return (car,cam,inside,yaw,pitch)=>{
     const {s,heading,steer,offset,speed}=car
     const grade=(y(s+1)-y(s-1))*.5
     root.position.set(x(s)+offset,y(s)+.018,-s)
     root.rotation.set(Math.atan(grade),-heading,0,'XYZ')
+    root.rotateX(car.pitch)
+    root.rotateZ(car.lean)
+    glow.visible=car.brake&&!inside
     for(const [wheel,rest] of wheels){
       spin.setFromAxisAngle(axis,car.roll)
       tilt.setFromAxisAngle(up,wheel.name.startsWith('wheel_F')?-steer*.27:0)
@@ -111,10 +135,13 @@ export async function loadR32(scene){
     if(inside){
       cam.position.copy(root.localToWorld(eye.set(.345,1.125,.08)))
       cam.lookAt(root.localToWorld(aim.set(.345,.25,-10)))
+      cam.rotateY(yaw)
+      cam.rotateX(pitch)
     }else{
-      const angle=tangent(s)*.65+heading*.35
-      const back=7.35+speed*.016
-      cam.position.set(root.position.x-back*Math.sin(angle),y(s-back*Math.cos(angle))+2.65,-s+back*Math.cos(angle))
+      const angle=tangent(s)*.65+heading*.35-yaw
+      const back=(7.35+speed*.016)*Math.cos(pitch)
+      const height=2.65-4.8*Math.sin(pitch)
+      cam.position.set(root.position.x-back*Math.sin(angle),y(s-back*Math.cos(angle))+height,-s+back*Math.cos(angle))
       cam.lookAt(root.position.x+5*Math.sin(angle),y(s+5*Math.cos(angle))+.59,-s-5*Math.cos(angle))
     }
   }
