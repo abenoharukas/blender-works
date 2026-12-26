@@ -16,9 +16,9 @@ function resize(){
 }
 resize()
 window.onresize=resize
-scene.fog=new T.FogExp2(0xffd1ab,.00192)
-scene.add(new T.HemisphereLight(0xfff1ff,0xe0ab9e,1.54))
-const sun=new T.DirectionalLight(0xffc181,2.55)
+scene.fog=new T.FogExp2(0xb5e5f6,.00212)
+scene.add(new T.HemisphereLight(0xd4ecff,0x99ae84,1.88))
+const sun=new T.DirectionalLight(0xfff4cd,2.75)
 sun.castShadow=true
 sun.shadow.mapSize.set(2048,2048)
 Object.assign(sun.shadow.camera,{left:-90,right:90,top:90,bottom:-90,near:1,far:500})
@@ -44,7 +44,7 @@ function atmosphere(geometry,fragment){
         return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+1.),f.x),f.y);
       }
       void main(){
-        vec3 d=normalize(p-cameraPosition),l=normalize(vec3(.095,.058,-1.));
+        vec3 d=normalize(p-cameraPosition),l=normalize(vec3(.55,.83,-.5));
         float r=length(d-l);
         vec3 c;
         ${fragment}
@@ -56,11 +56,15 @@ function atmosphere(geometry,fragment){
   return o
 }
 const sky=atmosphere(new T.SphereGeometry(2700,48,32),`
-  c=mix(vec3(1.,.49,.24),vec3(.075,.32,.64),smoothstep(-.065,.34,d.y));
-  vec2 uv=d.xz/max(.01,d.y)*vec2(1.2,4.);
-  float cloud=noise(uv)*.6+noise(uv*2.1)*.27+noise(uv*5.)*.13;
-  c=mix(c,vec3(1.,.74,.58),smoothstep(.53,.77,cloud)*smoothstep(.02,.16,d.y)*.64);
-  c+=vec3(1.,.54,.18)*(.34*exp(-4.*r)+.69*exp(-19.*r)+2.*(1.-smoothstep(.019,.020,r)));
+  c=mix(vec3(.46,.806,.94),vec3(.044,.236,.55),smoothstep(-.035,.39,d.y));
+  // Wrap around the horizon so low clouds keep their volume in the chase view.
+  vec2 uv=d.xz*(6.5-6.3*d.y)+vec2(t*.004+2.7,1.38);
+  float mass=noise(uv)*.6+noise(uv*2.4)*.24+noise(uv*5.4)*.1+
+    noise(uv*12.)*.045+noise(uv*25.)*.015;
+  float lit=smoothstep(.51,.79,mass+.1*noise(uv*3.+.3));
+  vec3 cloud=mix(vec3(.48,.7,.89),vec3(.97,.995,1.),lit);
+  c=mix(c,cloud,smoothstep(.512,.559,mass)*smoothstep(.005,.092,d.y)*(1.-smoothstep(.65,.92,d.y)));
+  c+=vec3(1.,.96,.82)*(.35*exp(-4.*r)+1.7*exp(-23.*r));
 `)
 const sea=atmosphere(new T.PlaneGeometry(5400,5400).rotateX(-Math.PI/2),`
   vec2 uv=p.xz*vec2(.39,2.9);
@@ -68,10 +72,27 @@ const sea=atmosphere(new T.PlaneGeometry(5400,5400).rotateX(-Math.PI/2),`
   float dist=length(p-cameraPosition);
   float shine=exp(-abs(d.x-l.x)*13.)*max(0.,-d.z);
   c=mix(vec3(.012,.18,.225),vec3(.14,.39,.49),wave);
-  c=mix(c,vec3(.93,.53,.34),smoothstep(110.,840.,dist));
-  c+=vec3(1.,.56,.24)*(shine*.45+2.*smoothstep(.73,.8,wave+shine*.25))*(1.-smoothstep(180.,630.,dist));
+  c=mix(c,vec3(.46,.803,.946),smoothstep(110.,840.,dist));
+  // Approximate the freighter reflected in the rippled surface.
+  vec2 right=vec2(-.58168,.81342),forward=vec2(.81342,.58168);
+  float q=dot(vec2(217.,-149.)-p.xz,right)/min(-.001,dot(d.xz,right));
+  if(q>0. && q<500. && dot(d.xz,right)<0.){
+    float along=dot(p.xz+q*d.xz-vec2(217.,-149.),forward)+(wave-.5)*8.;
+    float h=-q*d.y+(wave-.5)*5.;
+    float top=along< -30.?18.:8.+smoothstep(29.,56.,along)*5.;
+    if(abs(along)<53. && h<top)c=mix(c,h<2.?vec3(.27,.066,.04):vec3(.035,.055,.08),.62*(1.-smoothstep(2.,19.,h)));
+  }
+  c+=vec3(.92,.99,1.)*(shine*.45+2.*smoothstep(.73,.8,wave+shine*.25))*(1.-smoothstep(180.,630.,dist));
 `)
 const $=id=>document.getElementById(id)
+const touring=new URLSearchParams(location.search).has('tour')
+$('tour').hidden=!touring
+$('race').hidden=touring
+let drive
+if(!touring)import('./race.js').then(module=>module.race(scene,cam)).then(frame=>drive=frame).catch(err=>{
+  console.error(err)
+  $('status').textContent='R32 加载失败，请刷新页面'
+})
 let s=start,playing=false,road=true,yaw=0,pitch=0,drag
 const clock=t=>Math.floor(t/60)+':'+String(Math.floor(t%60)).padStart(2,'0')
 $('seek').max=duration
@@ -103,7 +124,7 @@ $('next').onclick=()=>seek(stops.find(([v])=>v>s)?.[0]??start)
 $('prev').onclick=()=>seek(stops.findLast(([v])=>v<s-1)?.[0]??stops.at(-1)[0])
 $('full').onclick=()=>document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen()
 const canvas=renderer.domElement
-canvas.onpointerdown=e=>{canvas.setPointerCapture(e.pointerId);drag=[e.clientX,e.clientY,yaw,pitch]}
+canvas.onpointerdown=e=>{if(!touring)return;canvas.setPointerCapture(e.pointerId);drag=[e.clientX,e.clientY,yaw,pitch]}
 canvas.onlostpointercapture=()=>drag=null
 canvas.onpointermove=e=>{
   if(!drag)return
@@ -111,22 +132,24 @@ canvas.onpointermove=e=>{
   pitch=T.MathUtils.clamp(drag[3]+(e.clientY-drag[1])*.003,-1,1)
 }
 canvas.ondblclick=()=>yaw=pitch=0
-window.onkeydown=e=>{
+if(touring)window.onkeydown=e=>{
   if(e.code==='Space'){e.preventDefault();play(!playing)}
   if(e.code==='KeyV')$('view').click()
   if(e.target!==$('seek')&&e.key.startsWith('Arrow'))seek(s+(['ArrowUp','ArrowRight'].includes(e.key)?3:-3))
 }
-seek(start)
+const preview=Number(new URLSearchParams(location.search).get('tour'))
+seek(touring&&preview>0?station(Math.min(duration,preview)):start)
 let before=performance.now()
 document.addEventListener('visibilitychange',()=>{before=performance.now()})
 renderer.setAnimationLoop(now=>{
   const dt=Math.max(0,(now-before)/1000)
   before=now;time.value+=dt
   if(playing&&!document.hidden){seek(station(elapsed(s)+dt));if(s===end)play(false)}
-  if(road){
+  if(drive)s=drive(Math.min(.2,dt))
+  else if(road){
     cam.position.set(x(s)+1.8,y(s)+1.65,-s)
-    // Briefly look across the quay, then return to the road.
-    const glance=smooth(300,398,s)-smooth(405,450,s)
+    // Briefly look towards the freighter, then return to the road.
+    const glance=smooth(-133,-54,s)-smooth(-10,56,s)
     cam.lookAt(x(s+15)+1.8+glance*4.8,y(s+15)+1.8,-s-15)
   }else{
     const lift=inland(s-30)
@@ -137,8 +160,13 @@ renderer.setAnimationLoop(now=>{
   sea.position.z=-s
   sky.position.copy(cam.position)
   sun.target.position.set(x(s),y(s),-s-35)
-  sun.position.copy(sun.target.position).add(new T.Vector3(115,96,-150))
+  sun.position.copy(sun.target.position).add(new T.Vector3(115,174,-105))
   // Objects beyond the fog no longer contribute to the image.
-  for(const {mesh,bounds} of sectors)mesh.visible=Math.abs(bounds.center.z+s)<1400+bounds.radius
+  for(const {mesh,bounds} of sectors){
+    const gap=Math.abs(bounds.center.z+s)-bounds.radius
+    const lod=mesh.userData.lod
+    mesh.visible=gap<(mesh.userData.range??(lod?1050:1400))
+    if(lod&&mesh.visible)mesh.geometry=gap>290?lod.far:lod.near
+  }
   renderer.render(scene,cam)
 })

@@ -2,7 +2,7 @@
 export const start=-4000,end=4400,duration=450
 export const stops=[
   [start,'松林小径'],[-3200,'石灰岩山口'],[-2330,'山腰拱廊'],[-1520,'悬崖公路'],
-  [-530,'海湾长坡'],[305,'渡轮码头'],[530,'渔村出口'],[1190,'山间花田'],
+  [-530,'海湾长坡'],[-160,'货轮海湾'],[305,'渔村码头'],[530,'渔村出口'],[1190,'山间花田'],
   [2180,'红岩海岸'],[3150,'海角灯塔'],[3810,'落日长湾']
 ]
 export function smooth(a,b,s){
@@ -37,14 +37,16 @@ const scale=duration/seconds.at(-1)
 const sample=(arr,s)=>arr[Math.floor(s-start)]+(s-Math.floor(s))*((arr[Math.ceil(s-start)]-arr[Math.floor(s-start)]))
 export const elapsed=s=>sample(seconds,s)*scale
 export const distance=s=>sample(metres,s)
-export function station(t){
-  if(t>=duration)return end
-  const goal=t/scale
-  let lo=0,hi=seconds.length-1
+export const station=t=>t>=duration?end:lookup(seconds,t/scale)
+export const stationAtDistance=m=>lookup(metres,m)
+function lookup(table,goal){
+  if(goal<=0)return start
+  if(goal>=table.at(-1))return end
+  let lo=0,hi=table.length-1
   while(hi-lo>1){
     const mid=(lo+hi)>>1
-    if(seconds[mid]<=goal)lo=mid
+    if(table[mid]<=goal)lo=mid
     else hi=mid
   }
-  return start+lo+(goal-seconds[lo])/(seconds[hi]-seconds[lo])
+  return start+lo+(goal-table[lo])/(table[hi]-table[lo])
 }

@@ -20,8 +20,52 @@ input::-moz-range-track{background:#fff8;height:2px}#place{letter-spacing:.23em}
 @media(max-width:720px){footer{align-items:start;flex-direction:column;gap:24px}small,header{font-size:10px}nav{width:100%}#view{margin-right:auto}}
 #timer{margin-left:auto;margin-right:20px;font:14px monospace;letter-spacing:.08em}
 @media(max-width:480px){#timer{font-size:11px;margin-right:8px}header{letter-spacing:.08em}}
+
+[hidden]{display:none}
+#race{padding:4vh 4vw;font-variant-numeric:tabular-nums;background:linear-gradient(#07152195,transparent 24%,transparent 71%,#071521be)}
+#race header{display:flex;gap:16px;letter-spacing:.12em;font-size:13px}
+#race button,#race a{pointer-events:auto;font:13px system-ui;color:inherit;padding:0 15px;height:36px;display:grid;place-items:center}
+#race a{text-decoration:none}
+#split{margin-right:auto;font:600 19px monospace}
+#race footer{margin:0;align-items:end;flex-direction:row}
+#race b{font:bold italic clamp(50px,6vw,92px)/1 system-ui}
+#gear{font:bold italic 24px system-ui;color:#ffc179}
+#status{position:absolute;top:23%;align-self:center;font:bold 17px system-ui;letter-spacing:.15em;padding:11px 24px;background:#0e1e2bc9;border-radius:32px}
+#status:empty{display:none}
+#dash{min-width:196px;text-align:right}
+.track{height:4px;background:#ffffff54;margin:12px 0}
+.track i{display:block;background:#ffbd74;height:100%}
+#district{font-size:21px;margin-right:15px}
+#help{font-size:13px;letter-spacing:.06em}
+#brand{font:italic 26px Georgia,serif}
+@media(max-width:800px){#race header{gap:4px;flex-wrap:wrap}#race button,#race a{padding:0 8px}#brand,#help{display:none}#dash{min-width:118px}}
+#tools{display:flex;align-items:center;gap:14px;margin-top:12px}
+#tools[hidden],#resume[hidden]{display:none}
+#tools select{pointer-events:auto;cursor:pointer;background:#132737aa;color:inherit;border:1px solid #fff8;border-radius:18px;padding:7px 10px}
+#tools input{height:32px;touch-action:none}
+#tools input::-moz-range-progress{background:#ffcf85}
+#tools label,#percent{font-size:12px;color:#ffcf85}
+#tools button{color:#ffe1ac}
+@media(max-width:650px){#tools{gap:6px;flex-wrap:wrap}#tools label{display:none}#tools input{flex-basis:100%;order:5}}
 </style></head>
-<body><main><header><span>FRANCE &nbsp; / &nbsp; 06</span><output id="timer"></output><button id="full" title="全屏" aria-label="全屏">⛶</button></header>
+<body>
+<main id="race">
+<header><span id="brand">Côte d’Azur</span><output id="split"></output>
+<a href="?tour">自动游览</a><button id="sound">M　静音</button><button id="camera">V　车内</button><button id="pause">开始</button></header>
+<output id="status">正在载入 R32…</output>
+<div><footer><div><strong id="district"></strong><output id="km"></output><div class="track"><i id="progress"></i></div>
+<div id="help">W 加速　S 刹车　A / D 转向　·　空格 暂停　R 重来</div></div>
+<div id="dash"><small>SKYLINE　GT-R　/　R32</small><div class="track"><i id="rpm"></i></div>
+<output id="gear"></output>　<b id="speed">0</b>　<small>KM/H</small></div></footer>
+<div id="tools" hidden>
+<label for="position">试跑定位</label>
+<select id="segment" aria-label="跳转路段"></select>
+<input id="position" type="range" min="0" step="1" value="0" aria-label="试跑位置（米）">
+<output id="percent"></output>
+<button id="resume" hidden></button>
+</div></div>
+</main>
+<main hidden id="tour"><a href="./" style="position:absolute;top:13%;pointer-events:auto;color:inherit">返回计时赛</a><header><span>FRANCE &nbsp; / &nbsp; 06</span><output id="timer"></output><button id="full" title="全屏" aria-label="全屏">⛶</button></header>
 <div><footer><div><small id="place"></small><h1>Côte d’Azur</h1><span>蔚蓝海岸　/　法国南部</span></div>
 <nav><button id="view">切换到全景</button><button id="prev" aria-label="上一站">❮</button><button id="play" aria-label="播放">▶</button><button id="next" aria-label="下一站">❯</button></nav></footer>
 <section><output id="meter"></output><input id="seek" type="range" min="0" value="0" step=".1" aria-label="路线位置"><span id="length"></span></section></div></main>
