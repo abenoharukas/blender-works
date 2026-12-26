@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,"><title>Côte d’Azur · 蔚蓝海岸</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#fff9e9;background:#234457;font:14px system-ui,sans-serif;overflow:hidden}
+canvas{display:block;touch-action:none;cursor:grab}canvas:active{cursor:grabbing}
+main{position:absolute;inset:0;pointer-events:none;background:linear-gradient(#1120394a,transparent 18%,transparent 58%,#0c1b2cb8);padding:5vh 5vw;display:flex;flex-direction:column;justify-content:space-between;text-shadow:0 2px 14px #13233355}
+header,footer,section,nav{display:flex;align-items:center;justify-content:space-between}
+header,small{font:bold 11px system-ui;letter-spacing:.22em}
+header span:before{content:"";display:inline-block;width:27px;height:15px;margin-right:14px;vertical-align:-3px;background:linear-gradient(90deg,#205292 33%,ivory 33% 66%,#ef634a 66%)}
+button,input{pointer-events:auto;cursor:pointer}button{border:1px solid #fff8;border-radius:50px;background:#13273740;color:inherit;min-width:45px;height:45px;font:16px system-ui;backdrop-filter:blur(8px)}
+button:hover{background:#ffffff45}#play{background:#fff7e4;color:#163041;border:0;width:55px;height:55px}
+h1{font:italic 500 clamp(52px,7vw,124px)/1 Georgia,serif;margin:10px 0 15px;letter-spacing:-.055em}
+footer{align-items:end;margin-bottom:3vh}nav{gap:9px}#view{padding:0 18px;font-size:14px;margin-right:10px}
+section{gap:18px;font:12px monospace;letter-spacing:.08em}
+input{flex:1;min-width:0;height:24px;margin:0;appearance:none;background:transparent}
+input::-webkit-slider-runnable-track{height:2px;background:linear-gradient(to right,#ffcf85 var(--p),#fff6 var(--p))}
+input::-webkit-slider-thumb{appearance:none;width:12px;height:12px;border-radius:50%;background:ivory;margin-top:-5px}
+input::-moz-range-track{background:#fff8;height:2px}#place{letter-spacing:.23em}
+@media(max-width:720px){footer{align-items:start;flex-direction:column;gap:24px}small,header{font-size:10px}nav{width:100%}#view{margin-right:auto}}
+#timer{margin-left:auto;margin-right:20px;font:14px monospace;letter-spacing:.08em}
+@media(max-width:480px){#timer{font-size:11px;margin-right:8px}header{letter-spacing:.08em}}
+</style></head>
+<body><main><header><span>FRANCE &nbsp; / &nbsp; 06</span><output id="timer"></output><button id="full" title="全屏" aria-label="全屏">⛶</button></header>
+<div><footer><div><small id="place"></small><h1>Côte d’Azur</h1><span>蔚蓝海岸　/　法国南部</span></div>
+<nav><button id="view">切换到全景</button><button id="prev" aria-label="上一站">❮</button><button id="play" aria-label="播放">▶</button><button id="next" aria-label="下一站">❯</button></nav></footer>
+<section><output id="meter"></output><input id="seek" type="range" min="0" value="0" step=".1" aria-label="路线位置"><span id="length"></span></section></div></main>
+<script type="module" src="./main.js"></script></body></html>
