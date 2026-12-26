@@ -5,16 +5,46 @@ import url from '../model_viewer/assets/vehicles/nissan_r32_gtr_clean.glb?url'
 import {x,y} from './route.mjs'
 import {tangent} from './drive.mjs'
 
+// Centres of the two chrome reflector bowls in the R32's quantized
+// lens coordinates. Mirror them across the grille and leave the glass clear.
+function runningLight(lens){
+  const lamp=new T.Mesh(lens.geometry,new T.ShaderMaterial({
+    transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetUnits:-3,polygonOffsetFactor:-1,
+    vertexShader:`
+      varying vec2 lensXY;
+      void main(){
+        lensXY=position.xy*32767.;
+        gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
+      }`,
+    fragmentShader:`
+      varying vec2 lensXY;
+      void main(){
+        vec2 p=vec2(abs(lensXY.x),lensXY.y);
+        float inner=length(p-vec2(6230.,-1470.))/545.;
+        float outer=length(p-vec2(7880.,-1465.))/570.;
+        float r=min(inner,outer);
+        float aa=clamp(fwidth(r),.035,.45);
+        float rim=1.-smoothstep(.94-aa,1.+aa,r);
+        float core=exp(-3.2*r*r);
+        float glow=exp(-1.9*r*r);
+        gl_FragColor=vec4(1.,.965+.035*core,.85+.15*core,
+                         min(1.,rim*(.57+.45*core)+.42*glow));
+      }`
+  }))
+  lens.add(lamp)
+}
+
 export async function loadR32(scene){
   const {scene:model}=await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(url)
   const root=new T.Group()
   model.rotation.y=Math.PI
   root.add(model)
   scene.add(root)
-  const wheels=[],glass=[],brakes=[]
+  const wheels=[],glass=[],brakes=[],lamps=[]
   model.traverse(o=>{
     if(o.name.startsWith('wheel_'))wheels.push([o,o.quaternion.clone()])
     if(!o.isMesh)return
+    if(o.material.name==='headlamp_lens')lamps.push(o)
     if(o.material.name==='cabin_glass')glass.push(o)
     else o.castShadow=true
     if(['red glass','dark red glass'].includes(o.material.name)){
@@ -23,6 +53,7 @@ export async function loadR32(scene){
     }
     o.receiveShadow=true
   })
+  for(const lamp of lamps)runningLight(lamp)
   for(const [lens,light] of brakes)lens.add(light)
   // Four lens centres measured on the clean R32, in vehicle coordinates.
   const glow=new T.Group()

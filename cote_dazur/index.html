@@ -23,7 +23,7 @@ input::-moz-range-track{background:#fff8;height:2px}#place{letter-spacing:.23em}
 
 [hidden]{display:none}
 #race{padding:4vh 4vw;font-variant-numeric:tabular-nums;background:linear-gradient(#07152195,transparent 24%,transparent 71%,#071521be)}
-#race header{display:flex;gap:16px;letter-spacing:.12em;font-size:13px}
+#race header{display:flex;flex-wrap:wrap;gap:16px;letter-spacing:.12em;font-size:13px}
 #race button,#race a{pointer-events:auto;font:13px system-ui;color:inherit;padding:0 15px;height:36px;display:grid;place-items:center}
 #race a{text-decoration:none}
 #split{margin-right:auto;font:600 19px monospace}
@@ -40,18 +40,34 @@ input::-moz-range-track{background:#fff8;height:2px}#place{letter-spacing:.23em}
 #brand{font:italic 26px Georgia,serif}
 @media(max-width:800px){#race header{gap:4px;flex-wrap:wrap}#race button,#race a{padding:0 8px}#brand,#help{display:none}#dash{min-width:118px}}
 #tools{display:flex;align-items:center;gap:14px;margin-top:12px}
-#tools[hidden],#resume[hidden]{display:none}
+#race #review[hidden],#tools[hidden],#resume[hidden]{display:none}
 #tools select{pointer-events:auto;cursor:pointer;background:#132737aa;color:inherit;border:1px solid #fff8;border-radius:18px;padding:7px 10px}
 #tools input{height:32px;touch-action:none}
 #tools input::-moz-range-progress{background:#ffcf85}
 #tools label,#percent{font-size:12px;color:#ffcf85}
 #tools button{color:#ffe1ac}
 @media(max-width:650px){#tools{gap:6px;flex-wrap:wrap}#tools label{display:none}#tools input{flex-basis:100%;order:5}}
+#race #demo{background:#ffe4ae;color:#182b3a;border:0}
+#cinema{padding:4vh 4vw;background:none}
+#cinema header,#cinema nav,#cinema section{transition:opacity .35s;text-shadow:0 1px 5px #071521}
+#cinema.quiet header,#cinema.quiet nav{opacity:0;visibility:hidden}
+#cinema.quiet section{opacity:.55}
+#cinema button{padding:0 16px;height:36px;font-size:13px;background:#0d213980}
+#cinema header,#cinema nav{flex-wrap:wrap;gap:10px}
+#shot{color:#ffcf85;margin-right:auto}
+#cinema section{margin-top:12px;letter-spacing:0}
+#film{touch-action:none;height:36px}
+#film::-webkit-slider-runnable-track{height:4px;background:linear-gradient(to right,#ffcf85 var(--p),#fff8 var(--p));box-shadow:0 1px 4px #07152177}
+#film::-webkit-slider-thumb{width:16px;height:16px;margin-top:-6px;box-shadow:0 1px 5px #07152177}
+#film::-moz-range-progress{background:#ffcf85}
+#cinema section{font-variant-numeric:tabular-nums;gap:10px}
+#location{font:italic 22px Georgia,serif;margin-right:auto}
+@media(max-width:660px){#location{width:100%;font-size:16px}#cinema button{padding:0 9px}}
 </style></head>
 <body>
 <main id="race">
 <header><span id="brand">Côte d’Azur</span><output id="split"></output>
-<a href="?tour">自动游览</a><button id="sound">M　静音</button><button id="camera">V　车内</button><button id="pause">开始</button></header>
+<button id="demo">B　自动观赛</button><button id="review" hidden>P　精彩回放</button><a href="?tour">自动游览</a><button id="sound">M　静音</button><button id="camera">V　车内</button><button id="pause">开始</button></header>
 <output id="status">正在载入 R32…</output>
 <div><footer><div><strong id="district"></strong><output id="km"></output><div class="track"><i id="progress"></i></div>
 <div id="help">W 加速　S 刹车　A / D 转向　·　空格 暂停　R 重来</div></div>
@@ -64,6 +80,11 @@ input::-moz-range-track{background:#fff8;height:2px}#place{letter-spacing:.23em}
 <output id="percent"></output>
 <button id="resume" hidden></button>
 </div></div>
+</main>
+<main hidden id="cinema">
+<header><span id="filmTitle">精彩回放</span><output id="shot"></output><button id="leave">退出回放　Esc</button></header>
+<div><nav><output id="location"></output><button id="filmSound">M　静音</button><button id="director">V　自动</button><button id="rewind" aria-label="后退 5 秒">↶ 5 秒</button><button id="transport">暂停</button><button id="forward" aria-label="前进 5 秒">5 秒 ↷</button></nav>
+<section><output id="now"></output><input id="film" type="range" min="0" step="any" aria-label="回放时间"><output id="lengthFilm"></output></section></div>
 </main>
 <main hidden id="tour"><a href="./" style="position:absolute;top:13%;pointer-events:auto;color:inherit">返回计时赛</a><header><span>FRANCE &nbsp; / &nbsp; 06</span><output id="timer"></output><button id="full" title="全屏" aria-label="全屏">⛶</button></header>
 <div><footer><div><small id="place"></small><h1>Côte d’Azur</h1><span>蔚蓝海岸　/　法国南部</span></div>

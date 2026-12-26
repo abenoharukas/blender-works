@@ -65,7 +65,7 @@ export function engine(){
   const scrape=layer(noise,'bandpass',1750,.85)
   return {
     resume:()=>ctx.resume(),
-    update(car,audible,inside){
+    update(car,audible,inside,gain=1){
       const t=ctx.currentTime
       const ramp=(param,value,tau=.045)=>param.setTargetAtTime(value,t,tau)
       const rev=car.rpm/8000,load=car.load
@@ -81,7 +81,7 @@ export function engine(){
       ramp(road.volume,car.speed*.004)
       ramp(scrape.volume,car.contact ? .29:0,.022)
       ramp(cabin.frequency,inside?1250:5100)
-      ramp(master.gain,audible?(inside ? .39:.49):0,.024)
+      ramp(master.gain,audible?gain*(inside ? .39:.49):0,.024)
     }
   }
 }
