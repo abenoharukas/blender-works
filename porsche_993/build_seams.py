@@ -129,6 +129,28 @@ def local_fit(p, n, tree, radius):
     return np.concatenate(result)
 
 
+def fair_quadratic_patch(p, faces, width, influence=None):
+    tree = KDTree(len(p))
+    for i, q in enumerate(p):
+        tree.insert(q, i)
+    tree.balance()
+    n = normals(p, faces)
+    u = unit(np.cross(n, np.eye(3)[np.argmin(np.abs(n), axis=1)]))
+    v = np.cross(n, u)
+    result = p.copy()
+    for i, q in enumerate(p):
+        if influence is not None and influence[i] == 0:
+            continue
+        ids = [j for _, j, _ in tree.find_range(q, 2.55 * width[i])]
+        r = (p[ids] - q) / width[i]
+        s, t, h = r @ u[i], r @ v[i], r @ n[i]
+        weights = np.exp(-np.sum(r * r, axis=1) * 0.75) * np.clip(n[ids] @ n[i], 0.0, 1.0) ** 2
+        mat = np.array([np.ones_like(h), s, t, s * s, s * t, t * t])
+        coef = np.linalg.solve((mat * weights) @ mat.T + np.eye(6) * 1e-6, mat @ (weights * h))
+        result[i] += n[i] * np.clip(coef[0] * width[i], -18.0, 18.0)
+    return result
+
+
 def fair_envelope(points, faces, proxy):
     p = points.copy()
     x, y, z = p.T.copy()
@@ -155,25 +177,9 @@ def fair_envelope(points, faces, proxy):
     analytic = p.copy()
     bumper_boost = 34.0 * (smooth((-1720.0 - x) / 180.0) + smooth((x - 1700.0) / 180.0)) * smooth((600.0 - z) / 120.0)
     for scale in (1.0, 0.88):
-        tree = KDTree(len(p))
-        for i, q in enumerate(p):
-            tree.insert(q, i)
-        tree.balance()
-        n = normals(p, faces)
         width = (54.0 + 13.0 * smooth((z - 540.0) / 360.0) + 24.0 * smooth((710.0 - ay) / 240.0) + bumper_boost) * scale
         width += 19.0 * smooth((750.0 - np.abs(x)) / 300.0) * smooth((z - 300.0) / 200.0)
-        u = unit(np.cross(n, np.eye(3)[np.argmin(np.abs(n), axis=1)]))
-        v = np.cross(n, u)
-        result = p.copy()
-        for i, q in enumerate(p):
-            ids = [j for _, j, _ in tree.find_range(q, 2.55 * width[i])]
-            r = (p[ids] - q) / width[i]
-            s, t, h = r @ u[i], r @ v[i], r @ n[i]
-            weights = np.exp(-np.sum(r * r, axis=1) * 0.75) * np.clip(n[ids] @ n[i], 0.0, 1.0) ** 2
-            mat = np.array([np.ones_like(h), s, t, s * s, s * t, t * t])
-            coef = np.linalg.solve((mat * weights) @ mat.T + np.eye(6) * 1e-6, mat @ (weights * h))
-            result[i] += n[i] * np.clip(coef[0] * width[i], -18.0, 18.0)
-        p = result
+        p = fair_quadratic_patch(p, faces, width)
     core = smooth((-x - 800.0) / 150.0) * smooth((x + 1870.0) / 130.0) * smooth((450.0 - ay) / 120.0) * smooth((z - 490.0) / 130.0)
     return p + core[:, None] * (analytic - p)
 
@@ -806,6 +812,7 @@ F_AXLE_X = -1250.0
 R_AXLE_X = 1124.0
 ARCH_Z = 333.0
 ARCH_R = 360.0
+HINGE_X = -686.0
 
 stations = []
 def straight(a_x, b_x, count, z0=204.0, z1=204.0, t0=None, t1=None):
@@ -2540,7 +2547,7 @@ for vid in nose_verts:
         ]) + 124.0 * (ay / 650.0) ** 2.28
         fitted_p[vid, 0] = mix(vx, prof_fx, 0.80 * w_fr)
 
-# 3C. Sculpt continuous Class-A Rocker Sill & Lower Rear Bumper surface bends (弯折, ZERO cut seams!) + Door-Handle Thumb Recess!
+# 3C. Door handle recess
 for s_sign, s_let in [(-1, 'L'), (1, 'R')]:
     door_vs = {v for f in panels['Door ' + s_let] for v in f}
     door_b = {v for loop in contours(panels['Door ' + s_let]) for v in loop}
@@ -2552,37 +2559,6 @@ for s_sign, s_let in [(-1, 'L'), (1, 'R')]:
         if r2 < 1.35:
             cup_w = smooth(1.20 - sqrt(r2))
             fitted_p[vid, 1] -= s_sign * 7.2 * cup_w
-
-shell_vs_all = {v for f in panels['Shell'] for v in f}
-shell_b_all = {v for loop in contours(panels['Shell']) for v in loop}
-for vid in (shell_vs_all - shell_b_all):
-    vx, vy, vz = fitted_p[vid]
-    if -892.0 < vx < 766.0 and 206.0 < vz < 338.0 and abs(vy) > 740.0:
-        # Exclude actual wheel-arch rim vertices below R < 368 mm only slightly so bend reaches cleanly to both wheel arches!
-        r_f = np.hypot(vx - F_AXLE_X, vz - ARCH_Z)
-        r_r = np.hypot(vx - R_AXLE_X, vz - ARCH_Z)
-        wx_s = smooth((r_f - 358.0) / 36.0) * smooth((r_r - 358.0) / 36.0)
-        if wx_s <= 0.0:
-            continue
-        s_y = 1.0 if vy >= 0.0 else -1.0
-        # Authentic 993 rocker S-bend profile (弯折): subtle inward crease at Z~318 mm + crisp outward rocker ridge at Z~275..302 mm!
-        groove = -3.2 * np.exp(-((vz - 320.0) / 13.0) ** 2)
-        ridge = 7.4 * smooth((vz - 222.0) / 38.0) * smooth((312.0 - vz) / 16.0)
-        fitted_p[vid, 1] += s_y * wx_s * (groove + ridge)
-
-# Also apply subtle lower rear-bumper skirt surface bend (弯折, zero cut seam!) behind rear wheel
-rb_b_all = {v for loop in contours(panels['Rear bumper']) for v in loop}
-for vid in (rb_all_verts - rb_b_all):
-    vx, vy, vz = fitted_p[vid]
-    if vx > 1478.0 and 220.0 < vz < 355.0 and abs(vy) > 660.0:
-        r_r = np.hypot(vx - R_AXLE_X, vz - ARCH_Z)
-        wx_b = smooth((r_r - 356.0) / 32.0) * smooth((1950.0 - vx) / 150.0) * smooth((abs(vy) - 660.0) / 85.0)
-        if wx_b <= 0.0:
-            continue
-        s_y = 1.0 if vy >= 0.0 else -1.0
-        groove_b = -2.4 * np.exp(-((vz - 332.0) / 14.0) ** 2)
-        tuck_b = -3.8 * smooth((322.0 - vz) / 28.0) * smooth((vz - 222.0) / 40.0)
-        fitted_p[vid, 1] += s_y * wx_b * (groove_b + tuck_b)
 
 # 3D. Final Post-Fit Seam & Flank Tangential Polish (Front Wing-Return + Rear Flank & Valence Seams)
 fit_bvh = BVHTree.FromPolygons(fitted_p.tolist(), faces_all)
@@ -2696,6 +2672,141 @@ for _ in range(14):
                     upd_nt[v] = np.array([float(proj_pt.x), cand_pt[1], float(proj_pt.z)])
     for v, val in upd_nt.items():
         fitted_p[v] = val
+
+
+def shape_roof(p):
+    """Fit the roof crown and daylight opening together, in axle-relative mm."""
+    x, y, z = p.T.copy()
+    ay = np.abs(y)
+    # The side and front elevations share a gently crowned roof. Carry the
+    # lift across the rear header so the backlight stays flush with the skin.
+    upper = smooth((z - 960) / 235)
+    crown = 12 * np.exp(-((x - 290) / 422)**2) + 35 * np.exp(-((x - 920) / 340)**2)
+    shoulder = (ay / 620)**3
+    # Bring the top of the screen aft in plan. Continue the movement into
+    # the first roof rows along the windscreen slope to preserve the tangent.
+    header = np.exp(-((x + 198) / 183)**2) * (1 - .65 * shoulder)
+    p[:, 0] += upper * 22 * header
+    p[:, 2] += upper * (crown + 14 * header)
+
+    # Reduce the heavy triangular corner above the vent. The upper rail
+    # transitions into the long window arc without lifting the window sill.
+    rail = upper * shoulder
+    corner = np.exp(-((x + 148) / 108)**2)
+    p[:, 2] += rail * (27 * corner + 10 * np.exp(-((x + 30) / 205)**2))
+    p[:, 1] += np.sign(y) * rail * (18 * np.exp(-((x - 135) / 720)**4))
+
+
+def refine_cabin(p, panels):
+    """Narrow the shared A-pillar strip while keeping the glass and paint welded."""
+    x, y, z = p.T.copy()
+    ay = np.abs(y)
+    # At each height, interpolate between the outer windshield rail and the
+    # leading vent edge. Carry the adjustment into the glass and cowl.
+    for side, sign in [('L', -1), ('R', 1)]:
+        wind = np.array(next(contours(panels['Windshield'])))
+        wind = wind[(sign*y[wind] > 555) & (z[wind] < 1230)]
+        wind = wind[np.argsort(z[wind])]
+        vent = np.array(next(contours(panels['Vent glass ' + side])))
+        divider = set(next(contours(panels['Vent pillar ' + side])))
+        vent = np.array([v for v in vent if v not in divider and z[v] > 930])
+        vent = vent[np.argsort(z[vent])]
+        wx = np.interp(np.maximum(945, z), z[wind], x[wind])
+        wy = np.interp(np.maximum(945, z), z[wind], ay[wind])
+        vx = np.interp(np.maximum(945, z), z[vent], x[vent])
+        span = np.clip(vx - wx, 75., 180.)
+        u = np.clip((x - wx) / span, 0., 1.)
+        # Keep the divider straight even where the triangular pane runs out.
+        edge = sorted(set(next(contours(panels['Vent glass ' + side]))) & divider,
+                      key=lambda v: z[v])
+        divider_x = np.interp(z, z[edge], x[edge])
+        fade = (smooth((z - 835) / 105) * smooth((1240 - z) / 72)
+                * smooth((sign*y - wy + 100) / 100) * smooth((x - wx + 145) / 145)
+                * smooth((divider_x - x) / np.maximum(55, divider_x - vx)))
+        p[:, 0] += fade * ((1 - u)*15 - u*(.56*span - 15))
+        p[:, 1] += sign * fade * ((1 - u)*14 - u*4)
+
+        # Round the rail into the roof, including the narrow pillar top.
+        glazing = [part + ' ' + side for part in ('Vent glass', 'Vent pillar', 'Door glass')]
+        rim = next(contours([f for name in glazing for f in panels[name]]))
+        rail = sorted([v for v in rim if z[v] > 1020 and x[v] < 165], key=lambda v: x[v])
+        for _ in range(16):
+            q = p[rail]
+            chord = np.linalg.norm(np.diff(q, axis=0), axis=1)
+            t = chord[:-1] / (chord[:-1] + chord[1:])
+            p[rail[1:-1]] += .55 * (q[:-2] + t[:, None]*(q[2:] - q[:-2]) - q[1:-1])
+
+        # Let the door shoulder meet the new window foot in one sweep.
+        seam = sorted([v for v in next(contours(panels['Door ' + side]))
+                       if x[v] < -370 and z[v] > 880], key=lambda v: x[v])
+        q = p[seam]
+        for _ in range(6):
+            q[1:-1, 0] += .22 * np.diff(q[:, 0], n=2)
+        p[seam, 0] = q[:, 0]
+
+
+def fair_body_lines(p, panels, faces, wings):
+    """Finish shared contours in millimetres before cutting features and hems."""
+    for side in ('L', 'R'):
+        names = [part + ' ' + side for part in
+                 ('Vent glass', 'Vent pillar', 'Door glass', 'B pillar', 'Quarter glass')]
+        rim = np.array(next(contours([f for name in names for f in panels[name]])))
+        x, y, z = p[rim].T
+        # A single belt datum through both dividers, fading into the rounded ends.
+        belt_weight = smooth((x + 375) / 125) * smooth((1040 - x) / 100) * smooth((950 - z) / 23)
+        p[rim, 2] += belt_weight * (920 - .014 * x - z)
+
+    x, y, z = p.T.copy()
+    ay = abs(y)
+    # Tighten the lower corners while retaining a continuous door-to-sill gap.
+    base = smooth((690 - z) / 315) * smooth((z - 235) / 100) * smooth((ay - 710) / 65)
+    p[:, 0] += base * (29 * np.exp(-((x - 330) / 190)**2) - 20 * np.exp(-((x + 615) / 100)**2))
+
+    # One sill section carried between both arches. The ends widen with the wings.
+    sill = smooth((x + 990) / 115) * smooth((855 - x) / 105) * smooth((ay - 710) / 65)
+    p[:, 2] += sill * smooth((255 - z) / 36) * (-2 - .003*x)
+    width = 841 - .019*x + 26*smooth((x - 355) / 430) + 6*smooth((-525 - x) / 350)
+    h = p[:, 2] - 340
+    section = width + .17*h - .00032*h*h - 18*smooth((-h - 68) / 65)
+    p[:, 1] += np.sign(y) * sill * smooth((500 - z) / 155) * (section - ay)
+
+    # Continue the rear arch into a near-vertical tangent, then round the skirt foot.
+    rear = smooth((x - 1280) / 105) * smooth((1940 - x) / 160) * smooth((ay - 595) / 90)
+    dx = np.maximum(0, x - R_AXLE_X)
+    radius = np.sqrt(np.maximum(0, ARCH_R**2 - np.maximum(0, z - ARCH_Z)**2))
+    shift = np.maximum(0, radius - dx)
+    # Translate adjacent columns together to avoid collapsing the first quad strip.
+    for sign in (-1, 1):
+        edge = [v for loop in contours(panels['Rear bumper']) for v in loop
+                if sign*y[v] > 750 and 1380 < x[v] < 1490 and 215 < z[v] < 580]
+        edge.sort(key=lambda v: z[v])
+        offset = np.interp(z, z[edge], shift[edge])
+        p[:, 0] += (sign*y > 0) * rear * offset * smooth((590 - z) / 55)
+    d = p[:, 0] - 1460
+    h = z - 590
+    bumper = 844 - .233*d - .000115*d*d + .028*h - .00017*h*h
+    p[:, 1] += np.sign(y) * rear * smooth((592 - z) / 120) * (bumper - ay)
+
+    # Fit across panel boundaries so the reflection continues through the gaps.
+    nose = smooth((-x - 1650) / 190) * smooth((ay - 365) / 120) * smooth((z - 390) / 100) * smooth((760 - z) / 130)
+    flank = smooth((ay - 710) / 90) * smooth((900 - z) / 125) * smooth((z - 270) / 145)
+    influence = np.maximum(nose, flank)
+    for scale in (1., .85):
+        target = fair_quadratic_patch(p, faces, (115 - 42*nose)*scale, influence)
+        p += influence[:, None] * (target - p)
+
+    # Fair the shut line after the normal fit, keeping both junctions pinned.
+    for chain in wings.values():
+        q = p[chain]
+        w = smooth((abs(q[:, 1]) - 465) / 90) * smooth((-q[:, 0] - 1720) / 130)
+        for _ in range(36):
+            q[1:-1, 2] += .24 * w[1:-1] * np.diff(q[:, 2], n=2)
+        p[chain] = q
+
+
+fair_body_lines(fitted_p, panels, faces_all, wing_chains)
+refine_cabin(fitted_p, panels)
+shape_roof(fitted_p)
 
 jambs.update({i: Vector(q) for i, q in enumerate(fitted_p)})
 support = uncut_fender = BVHTree.FromPolygons(fitted_p.tolist(), faces_all)
@@ -3368,7 +3479,7 @@ for name, fs in panels.items():
         # Authentic flush-bonded 993 rear glass: sit -1.25 mm recessed inside Shell header/C-pillar channel so it NEVER steps above roof!
         pts = {i: Vector(pts[i]) - support.find_nearest(Vector(pts[i]))[1] * 0.65 for i in ids}
     is_door_part = is_door or name in ('Door glass L', 'Door glass R', 'Vent glass L', 'Vent glass R', 'Vent pillar L', 'Vent pillar R')
-    origin = (-686.0, 810.0 if name.endswith('R') else -810.0, 600.0) if is_door_part else (0.0, 0.0, 0.0)
+    origin = (HINGE_X, 810.0 if name.endswith('R') else -810.0, 600.0) if is_door_part else (0.0, 0.0, 0.0)
     ob = create_mesh_obj(name, [pts[i] for i in ids], [[local[i] for i in f] for f in fs], mat, group, sub=0, origin_mm=origin, auto_recalc=False)
     if is_rear_lamp:
         ob.data.materials.append(amber_rear)
@@ -3462,7 +3573,8 @@ def quad_lathe(name, center_mm, axis_vec, profile_hr, mat, group, res=48, closed
     return quad_grid(name, rows, mat, group, wrap=closed, closed=True, sub=sub, origin_mm=(center_mm if origin_mm is None else origin_mm))
 
 
-# 5A. Steerable Cup II Wheels + Tucked Airtight Dark Wheelhouses & Undertray (ZERO peek below rocker!)
+# 5A. Steerable Cup II wheels, wheelhouses and undertray
+body_rim = {v for loop in contours(faces_all) for v in loop}
 for s, side_tag in [(-1, 'L'), (1, 'R')]:
     for ax_code, x_ax, y_ax in [('F', F_AXLE_X, 744.0), ('R', R_AXLE_X, 738.0)]:
         tag = ax_code + side_tag
@@ -3528,19 +3640,36 @@ for s, side_tag in [(-1, 'L'), (1, 'R')]:
         parent_keep(cal_ob, pivot)
 
         r_lin = 376.0 if ax_code == 'F' else 374.0
+        if ax_code == 'R':
+            # Bridge the painted lip to the recessed liner along the actual opening.
+            lip = [v for v in body_rim if s*fitted_p[v, 1] > 740 and
+                   abs(fitted_p[v, 0] - x_ax) < 390 and 212 < fitted_p[v, 2] < 720]
+            lip.sort(key=lambda v: atan2(fitted_p[v, 0] - x_ax, fitted_p[v, 2] - ARCH_Z))
+            returns = []
+            for v in lip:
+                lx, ly, lz = fitted_p[v]
+                angle = atan2(max(0., lz - ARCH_Z), lx - x_ax)
+                inside_x = x_ax + r_lin*cos(angle)
+                inside_z = min(lz, ARCH_Z) + r_lin*sin(angle)
+                returns.append([(lx, ly - s*1.2, lz),
+                                (mix(lx, inside_x, .25), ly - s*12, mix(lz, inside_z, .25)),
+                                (inside_x, s*(764 + 58*sin(angle)), inside_z)])
+            quad_grid('Arch return.' + tag, returns, dark, 'Body', sub=0)
+
         y_wall = 472.0 if ax_code == 'F' else 512.0
-        # r_lin > ARCH_R & angle-tapered y_outer seals front/rear wheel-well sky gap completely while staying strictly behind painted arch lip!
-        l_angs = np.linspace(-0.10, pi + 0.10, 33)
+        # Below axle height the liner follows the vertical arch legs.
+        l_angs = np.linspace(-0.27, pi + 0.27, 45)
         l_rows = []
         for tl in l_angs:
             arch_mid = max(0.0, sin(min(pi, max(0.0, tl))))
             y_out_t = (812.0 + 62.0 * (arch_mid ** 0.7)) if ax_code == 'F' else (764.0 + 58.0 * arch_mid)
-            l_rows.append([(x_ax + r_lin * cos(tl), s * yl, max(268.0, ARCH_Z + r_lin * sin(tl)))
+            x_leg = x_ax + r_lin * cos(np.clip(tl, 0, pi))
+            z_leg = ARCH_Z + r_lin * sin(tl)
+            l_rows.append([(x_leg, s * yl, z_leg)
                            for yl in (y_wall, y_wall + 45.0, y_out_t - 28.0, y_out_t)])
         quad_grid('Liner.' + tag, l_rows, dark, 'Body', sub=0, origin_mm=(x_ax, s * 640.0, ARCH_Z))
-        wh_rows = [[(x_ax + rr_w * r_lin * cos(tl), s * y_wall, max(268.0, ARCH_Z + rr_w * r_lin * sin(tl)))
-                    for rr_w in (0.04, 0.38, 0.72, 1.01)]
-                   for tl in l_angs]
+        wh_rows = [[(mix(x_ax, row[0][0], rr), s * y_wall, mix(ARCH_Z, row[0][2], rr))
+                    for rr in (0.04, 0.38, 0.72, 1.01)] for row in l_rows]
         quad_grid('Wheelhouse.' + tag, wh_rows, dark, 'Body', sub=0, origin_mm=(x_ax, s * y_wall, ARCH_Z))
 
 under_rows = []
@@ -3630,10 +3759,10 @@ for s, suffix in [(-1, 'L'), (1, 'R')]:
 
     # Crisp Door Handle Pull + Thin Contact-Foot Rubber Gaskets (painted door metal visible in thumb recess!)
     h_seal_f = surface_patch('Handle seal front.' + suffix, (295.0, 782.0), (11.0, 6.5), trim, 'Doors',
-                             flank_point, 0.7, rounding=5.5, dense_step=6.0, flip_winding=(s > 0), hem_depth=1.5, origin_override=(-686.0, 810.0 * s, 600.0))
+                             flank_point, 0.7, rounding=5.5, dense_step=6.0, flip_winding=(s > 0), hem_depth=1.5, origin_override=(HINGE_X, 810.0 * s, 600.0))
     parent_keep(h_seal_f, door)
     h_seal_r = surface_patch('Handle seal rear.' + suffix, (472.0, 782.0), (16.0, 8.0), trim, 'Doors',
-                             flank_point, 0.7, rounding=6.5, dense_step=6.0, flip_winding=(s > 0), hem_depth=1.5, origin_override=(-686.0, 810.0 * s, 600.0))
+                             flank_point, 0.7, rounding=6.5, dense_step=6.0, flip_winding=(s > 0), hem_depth=1.5, origin_override=(HINGE_X, 810.0 * s, 600.0))
     parent_keep(h_seal_r, door)
 
     h_rows = []
@@ -3641,18 +3770,18 @@ for s, suffix in [(-1, 'L'), (1, 'R')]:
         base_pt = flank_point(hx, 782.0, hh)
         h_rows.append([(base_pt[0], base_pt[1] + s * hr * cos(th) * 0.72, base_pt[2] + hr * sin(th))
                        for th in np.arange(12) * 2.0 * pi / 12.0])
-    pull_ob = quad_grid('Pull.' + suffix, h_rows, paint, 'Doors', wrap=True, closed=False, sub=1, origin_mm=(-686.0, 810.0 * s, 600.0))
+    pull_ob = quad_grid('Pull.' + suffix, h_rows, paint, 'Doors', wrap=True, closed=False, sub=1, origin_mm=(HINGE_X, 810.0 * s, 600.0))
     parent_keep(pull_ob, door)
 
     # Side repeater aligned horizontally with door handle beltline (Z = 768 mm, matching Carrera.blend & front_993.png!)
-    surface_patch('Side repeater.' + suffix, (-756.0, 768.0), (38.0, 14.0), amber_front, 'Lighting',
+    surface_patch('Side repeater.' + suffix, (-782.0, 768.0), (38.0, 14.0), amber_front, 'Lighting',
                   flank_point, 4.4, rounding=10.5, dense_step=8.0, flip_winding=(s > 0), hem_depth=3.8)
 
     # Authentic 993 AeroCup Mirror: Broad Sculpted Body-Colored Door Foot + Thin 1.8 mm Black Rubber Bead + Swept Mirror Head!
-    door_org_mm = (-686.0, 810.0 * s, 600.0)
-    foot_cx, foot_cz = -352.0, 882.0
+    door_org_mm = (HINGE_X, 810.0 * s, 600.0)
+    foot_cx, foot_cz = -432.0, 875.0
     door_foot = Vector(flank_point(foot_cx, foot_cz, 0.0))
-    m_org = Vector((-310.0, s * (abs(door_foot.y) + 146.0), 974.0))
+    m_org = Vector((foot_cx + 42.0, s * (abs(door_foot.y) + 146.0), 974.0))
     m_prof = [(-94, 5), (-87, 36), (-64, 76), (-32, 99), (12, 108), (44, 105), (54, 101), (55, 95), (49, 89)]
     housing = quad_lathe('Mirror housing.' + suffix, m_org, (1, -0.06 * s, 0), m_prof, paint, 'Doors', res=32, closed=False, stretch=0.58, sub=1, origin_mm=door_org_mm)
     parent_keep(housing, door)
