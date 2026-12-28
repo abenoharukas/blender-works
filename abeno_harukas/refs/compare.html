@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>阿倍野 Harukas · 三处立面对照</title>
+<style>
+body{margin:4vw auto;padding:0 4vw;max-width:1120px;background:#f5f5f1;color:#162735;font:17px/1.75 system-ui,sans-serif}
+h1,h2{line-height:1.3;margin:.5em 0}h1{font-size:clamp(26px,4vw,44px)}
+section{border-top:1px solid #b9c5cb;margin-top:2em;padding-top:1em}
+div{display:grid;grid-template-columns:1fr 1fr;gap:1vw}
+a,small{color:#11665f}svg{display:block;width:100%;background:#dae1e6}
+p{max-width:52em}small{letter-spacing:.1em}nav a{margin-right:1em}
+@media(max-width:600px){body{font-size:15px}}
+</style>
+<small>ABENO HARUKAS　/　REBUILD</small>
+<h1>两段塔身与偏置的低层电梯区</h1>
+<p>左列为实景，右列为本地生成的重建模型。以错层桁架和塔顶为参照，画面左右按照片描述。相机透视不同，只比较构件关系。点击任一图可查看原尺寸。</p>
+<p>新版渲染可查看 <a href="../out/rebuild/street.png">全楼</a>、<a href="../out/rebuild/lift.png">电梯区</a>、<a href="../out/rebuild/crown.png">塔冠</a> 和 <a href="../out/rebuild/terraces.png">露台</a>。本地生成后可用。</p>
+<nav><a href="#lift">01 电梯区</a><a href="#tower">02 竖带</a><a href="#roof">03 顶部</a><a href="#all">全景与红框</a></nav>
+<section id="lift">
+<h2>01　电梯区与悬挑的底边分开</h2>
+<div>
+<a href="09-elevation.png"><svg viewBox="125 635 600 670"><image href="09-elevation.png" width="960" height="1437"/></svg>09　转角实景</a>
+<a href="../out/rebuild/street.png"><svg viewBox="226 650 540 603"><image href="../out/rebuild/street.png" width="1024" height="1360"/></svg>模型　低层至办公桁架</a>
+</div>
+<p>沿白色桁架向下看，靠右的玻璃电梯区一直落地，右侧有窄而深的凹槽。左侧深色格栅的上沿向左挑出，底面下方能看到天空。<a href="06-lift.png">近景 06</a> 还能看到格栅后逐层的板边。<a href="07-aerial.png">航拍 07</a> 显示另一面也有高于下部墙面的横向挑出。</p>
+<p>旧版模型把 1–15 层全部套用同一轮廓，整条约 69.43 米的前沿向外延伸 33.2 米，形成了约 2305 平方米的整幅露台。这里应分别确定落地边界、电梯区、连接凹槽和上部悬挑。<a href="03-section.png">剖面 14</a> 只能说明这一刀切到了花园，无法确定花园横贯全宽。</p>
+</section>
+<section id="tower">
+<h2>02　塔身左端有一条独立的竖带</h2>
+<div>
+<a href="11-crown.png"><svg viewBox="850 25 1100 1430"><image href="11-crown.png" width="2375" height="4596"/></svg>11　酒店段与观景层</a>
+<a href="../out/rebuild/street.png"><svg viewBox="384 88 340 442"><image href="../out/rebuild/street.png" width="1024" height="1360"/></svg>模型　酒店段与观景层</a>
+</div>
+<p>左端窄带的横向分格更密，普通客房窗下的连续浅色带在这里中断。右侧短立面仍是竖框占主导。旧版模型在四面重复同一套上下窗和窗帘，缺少这个分界。照片能确认分格变化，无法单凭深浅判定背后是设备、楼梯还是其他空间。</p>
+</section>
+<section id="roof">
+<h2>03　横向结构带与上方开口有不同的边界</h2>
+<div>
+<a href="11-crown.png"><svg viewBox="875 35 1040 880"><image href="11-crown.png" width="2375" height="4596"/></svg>11　塔冠放大</a>
+<a href="../out/rebuild/street.png"><svg viewBox="395 104 309 261.46"><image href="../out/rebuild/street.png" width="1024" height="1360"/></svg>模型　塔冠放大</a>
+</div>
+<p>从下往上依次能辨认出暗色桁架带、观景层局部透空和屋顶细框。亮开口偏向中右，左端竖带与横带相交。旧版模型已有桁架和天井，但外层玻璃一直封到 300 米，屋顶框架与观景层没有分开。应分别控制外框、退后的玻璃面和实板，保留桁架后方的空间。暗色区域是否有玻璃仍需节点图核定。</p>
+</section>
+<section id="all">
+<h2>全景与红框</h2>
+<div>
+<a href="08-marked.png"><svg viewBox="0 0 884 1238"><image href="08-marked.png" width="884" height="1238"/></svg>08　原始标注</a>
+<a href="../out/rebuild/street.png"><svg viewBox="80 57 884 1238"><image href="../out/rebuild/street.png" width="1024" height="1360"/></svg>模型　街景基准</a>
+</div>
+<p><a href="10-skyline.png">比例示意 10</a> 和 <a href="12-program.png">功能图 12</a> 可用于区分低翼与塔身。<a href="13-yards.png">施工图 13</a> 中的临时平台不计入永久轮廓。<a href="15-outrigger.png">结构图 15</a> 用于判断桁架的错层关系。方位和尺寸仍需分层平面图配准。</p>
+</section>
+</html>
