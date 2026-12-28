@@ -1,6 +1,6 @@
 # 西武 30000 系 · 30102F
 
-用 Blender 后台生成模型和六张检查图。输出在本目录的 `out/` 下。
+用 Blender 后台生成模型和六张检查图。模型保存于 `out/30102F.blend`，检查图输出至 `/tmp/blender-works/seibu30000/`。
 
 ```sh
 blender --background --factory-startup --python-exit-code 1 --python seibu30000/build.py

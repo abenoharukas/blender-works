@@ -534,8 +534,9 @@ def setup_render():
     scene.render.resolution_x = 900
     scene.render.resolution_y = 900
     scene.render.resolution_percentage = 100
+    render_dir = "/tmp/blender-works/office_tower"
     scene.render.image_settings.file_format = "PNG"
-    scene.render.filepath = os.path.join(OUT_DIR, "office_preview.png")
+    scene.render.filepath = os.path.join(render_dir, "office_preview.png")
     scene.world = materials.make_sky_world(name="OfficeSky", strength=0.8)
 
     bpy.ops.object.light_add(type="SUN", location=(40, -40, 100))
@@ -635,6 +636,7 @@ def main():
     assert visible_curtain_count == total_windows - curtain_state_counts[0.0]
 
     os.makedirs(OUT_DIR, exist_ok=True)
+    bpy.context.preferences.filepaths.save_version = 0
     bpy.ops.wm.save_as_mainfile(filepath=os.path.join(OUT_DIR, OUTPUT_STEM + ".blend"))
     bpy.ops.object.select_all(action="SELECT")
     bpy.context.view_layer.objects.active = tower
@@ -643,6 +645,7 @@ def main():
         export_format="GLB",
     )
     if RENDER:
+        os.makedirs("/tmp/blender-works/office_tower", exist_ok=True)
         bpy.ops.render.render(write_still=True)
     print(f"Office tower: {FOOTPRINT:.1f} x {FOOTPRINT:.1f} x {TOWER_HEIGHT:.1f} m")
     print(f"Office floors: {OFFICE_FLOORS} in {OFFICE_GROUPS} groups of "

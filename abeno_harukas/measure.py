@@ -3,11 +3,16 @@ import bpy
 from pathlib import Path
 from math import atan2, degrees, dist, isclose
 import csv
+import sys
 from mathutils import Vector
 from bpy_extras.object_utils import world_to_camera_view
 
-out = Path(__file__).resolve().parents[1]/'out'/'rebuild'
-bpy.ops.wm.open_mainfile(filepath=str(out/'Harukas.blend'))
+out = Path(__file__).resolve().parent/'out'
+report_out = Path('/tmp/blender-works/abeno_harukas')
+report_out.mkdir(parents=True, exist_ok=True)
+argv = sys.argv[sys.argv.index('--')+1:] if '--' in sys.argv else []
+blend_path = Path(argv[0]) if argv else (out/'abeno_harukas.blend')
+bpy.ops.wm.open_mainfile(filepath=str(blend_path))
 scene = bpy.context.scene
 objects = scene.objects
 
@@ -143,7 +148,7 @@ assert len(objects['F58 Slab'].data.splines)==1
 assert len(objects['Observation roof'].data.splines)==2
 assert 'Section ink' not in bpy.data.collections
 elevations = []
-with (out/'dimensions.csv').open('w',newline='') as fp:
+with (report_out/'dimensions.csv').open('w',newline='') as fp:
     table = csv.writer(fp)
     table.writerow(['floor','z_m','max_width_m','max_depth_m','gross_outline_m2'])
     for floor in range(1,61):

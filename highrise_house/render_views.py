@@ -57,7 +57,8 @@ def main():
     bpy.ops.wm.open_mainfile(filepath=argv[0])
 
     scene = bpy.context.scene
-    out_dir = os.path.dirname(os.path.abspath(argv[0]))
+    out_dir = "/tmp/blender-works/highrise_house"
+    os.makedirs(out_dir, exist_ok=True)
     cam = scene.camera
 
     # A 160 m tower does not fit a landscape frame; render these views portrait.

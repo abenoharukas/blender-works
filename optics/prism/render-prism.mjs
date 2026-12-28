@@ -17,6 +17,7 @@ const BUNDLE_TOOL = path.join(THREERT_ROOT, "tools/bundle-game.ts");
 
 const SCENE_SRC = path.join(__dirname, "prism-optics.ts");
 const OUT_DIR = path.join(__dirname, "out");
+const RENDER_DIR = "/tmp/blender-works/optics/prism";
 const BUNDLE_OUT = path.join(OUT_DIR, "prism-optics.js");
 
 const WIDTH = 1600;
@@ -24,6 +25,7 @@ const HEIGHT = 900;
 const SPP = 256;
 
 fs.mkdirSync(OUT_DIR, { recursive: true });
+fs.mkdirSync(RENDER_DIR, { recursive: true });
 
 console.log("[1/3] Baking 64-wavelength Snell's-law prism caustics...");
 bakeAllPrismCaustics();
@@ -44,7 +46,7 @@ const jobs = [
     spp: SPP,
     width: WIDTH,
     height: HEIGHT,
-    out: path.join(OUT_DIR, "prism-studio.png"),
+    out: path.join(RENDER_DIR, "prism-studio.png"),
   },
   {
     id: "prism-wall",
@@ -55,7 +57,7 @@ const jobs = [
     spp: SPP,
     width: WIDTH,
     height: HEIGHT,
-    out: path.join(OUT_DIR, "prism-wall.png"),
+    out: path.join(RENDER_DIR, "prism-wall.png"),
   },
 ];
 

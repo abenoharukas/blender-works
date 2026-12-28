@@ -3480,7 +3480,8 @@ def setup_render() -> None:
 
 def render_views() -> None:
     scene = bpy.context.scene
-    os.makedirs(OUT, exist_ok=True)
+    render_dir = "/tmp/blender-works/ship"
+    os.makedirs(render_dir, exist_ok=True)
     for cam_name, filename in [
         ("CAM_Hero", "hero.png"),
         ("CAM_Side", "side.png"),
@@ -3488,7 +3489,7 @@ def render_views() -> None:
         ("CAM_Bow", "bow.png"),
     ]:
         scene.camera = bpy.data.objects[cam_name]
-        scene.render.filepath = os.path.join(OUT, filename)
+        scene.render.filepath = os.path.join(render_dir, filename)
         bpy.ops.render.render(write_still=True)
         print(f"[ship] rendered {filename}")
 

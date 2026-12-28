@@ -32,6 +32,7 @@ const BUNDLE_TOOL = path.join(THREERT_ROOT, "tools/bundle-game.ts");
 
 const SCENE_SRC = path.join(__dirname, "diamond-optics.ts");
 const OUT_DIR = path.join(__dirname, "out");
+const RENDER_DIR = "/tmp/blender-works/optics/diamond";
 const BUNDLE_OUT = path.join(OUT_DIR, "diamond-optics.js");
 
 const args = process.argv.slice(2);
@@ -45,6 +46,7 @@ const HEIGHT = flagNum("--height", 900);
 const SPP = flagNum("--spp", 512);
 
 fs.mkdirSync(OUT_DIR, { recursive: true });
+fs.mkdirSync(RENDER_DIR, { recursive: true });
 
 console.log("[1/3] Baking 64-wavelength continuous-spectrum forward wavefront caustics (2K)...");
 bakeAllCaustics();
@@ -65,7 +67,7 @@ const jobs = [
     spp: SPP,
     width: WIDTH,
     height: HEIGHT,
-    out: path.join(OUT_DIR, "diamond-caustics-studio.png"),
+    out: path.join(RENDER_DIR, "diamond-caustics-studio.png"),
   },
   {
     id: "diamond-caustics-wall",
@@ -76,7 +78,7 @@ const jobs = [
     spp: SPP,
     width: WIDTH,
     height: HEIGHT,
-    out: path.join(OUT_DIR, "diamond-caustics-wall.png"),
+    out: path.join(RENDER_DIR, "diamond-caustics-wall.png"),
   },
   {
     id: "diamond-crystal-macro",
@@ -87,7 +89,7 @@ const jobs = [
     spp: SPP,
     width: WIDTH,
     height: HEIGHT,
-    out: path.join(OUT_DIR, "diamond-crystal-macro.png"),
+    out: path.join(RENDER_DIR, "diamond-crystal-macro.png"),
   },
 ];
 

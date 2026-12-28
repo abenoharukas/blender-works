@@ -25,7 +25,7 @@ from mathutils import Vector
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_BLEND = os.path.join(HERE, "out", "elegant_ship.blend")
-DEFAULT_OUT = os.path.join(HERE, "out", "ship_blue_hour_cycles.png")
+DEFAULT_OUT = "/tmp/blender-works/ship/ship_blue_hour_cycles.png"
 
 
 def is_glass_material(name: str) -> bool:
@@ -533,6 +533,7 @@ def configure_cycles(samples: int, width: int, height: int, output_path: str) ->
     scene.render.resolution_percentage = 100
     scene.render.image_settings.file_format = "PNG"
     scene.render.image_settings.color_mode = "RGB"
+    os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
     scene.render.filepath = output_path
 
     scene.view_settings.view_transform = "AgX"

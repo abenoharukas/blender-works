@@ -34,7 +34,8 @@ _west_lo, _west_hi = _grid[_west_center - 1], _grid[_west_center + 1]
 CORE_W = (_west_hi - _west_lo) + COL_SIZE
 CORE_OFFSET = abs((_west_lo + _west_hi) / 2.0)
 CORE_D = 11.0
-OUT = Path(__file__).with_name("out") / "floor_plan.svg"
+OUT = Path("/tmp/blender-works/highrise_house/floor_plan.svg")
+OUT.parent.mkdir(parents=True, exist_ok=True)
 SCALE = 18
 MARGIN_X = 155
 MARGIN_Y = 125

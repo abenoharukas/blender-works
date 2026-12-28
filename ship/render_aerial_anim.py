@@ -42,8 +42,8 @@ if HERE not in sys.path:
 import render_cycles as rc  # noqa: E402
 
 DEFAULT_BLEND = os.path.join(HERE, "out", "elegant_ship.blend")
-DEFAULT_FRAMES_DIR = os.path.join(HERE, "out", "aerial_anim")
-DEFAULT_MP4 = os.path.join(HERE, "out", "ship_aerial_blue_hour.mp4")
+DEFAULT_FRAMES_DIR = "/tmp/blender-works/ship/aerial_anim"
+DEFAULT_MP4 = "/tmp/blender-works/ship/ship_aerial_blue_hour.mp4"
 
 
 def _set_linear_interpolation(id_block) -> None:

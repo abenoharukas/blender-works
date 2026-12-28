@@ -2766,12 +2766,15 @@ def build(args):
     band_roof(mats)
     cameras = setup_scene(args, mats)
     os.makedirs(OUT_DIR, exist_ok=True)
+    bpy.context.preferences.filepaths.save_version = 0
     bpy.ops.wm.save_as_mainfile(filepath=BLEND_PATH)
     if not args.no_render:
+        render_dir = "/tmp/blender-works/the_stack"
+        os.makedirs(render_dir, exist_ok=True)
         for view in args.views:
             bpy.context.scene.camera = cameras[view]
             bpy.context.scene.render.filepath = os.path.join(
-                OUT_DIR, f"the_stack_{view}.png")
+                render_dir, f"the_stack_{view}.png")
             bpy.ops.render.render(write_still=True)
     print(f"Built The Stack proposal: {len(bpy.data.objects)} objects")
     print(f"Saved editable model: {BLEND_PATH}")

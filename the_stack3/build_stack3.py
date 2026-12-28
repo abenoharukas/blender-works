@@ -1178,9 +1178,12 @@ def build(args):
         res = (900, 1200) if name == "preview" else (640, 1200) if name == "elevation" else (900, 1200)
         print(f"CAMERA {name}: worst NDC {ndc_worst(cam, res):.3f}")
 
+    bpy.context.preferences.filepaths.save_version = 0
     bpy.ops.wm.save_as_mainfile(filepath=BLEND_PATH)
 
     if not args.no_render:
+        render_dir = "/tmp/blender-works/the_stack3"
+        os.makedirs(render_dir, exist_ok=True)
         suffix = "_night" if args.night else ""
         for view in args.views:
             scene.camera = cams[view]
@@ -1189,7 +1192,7 @@ def build(args):
             else:
                 scene.render.resolution_x, scene.render.resolution_y = 1200, 900
             scene.render.filepath = os.path.join(
-                OUT_DIR, f"the_stack3_{view}{suffix}.png")
+                render_dir, f"the_stack3_{view}{suffix}.png")
             bpy.ops.render.render(write_still=True)
 
     meshes = [o for o in bpy.data.objects if o.type == "MESH"]

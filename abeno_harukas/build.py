@@ -10,9 +10,11 @@ from bpy_extras.object_utils import world_to_camera_view
 import bmesh
 
 HERE = Path(__file__).resolve().parent
-OUT = HERE.parent / 'out' / 'rebuild'
+OUT = HERE / 'out'
 OUT.mkdir(exist_ok=True, parents=True)
-sys.path[:0] = [str(HERE), str(HERE.parents[1]/'shared')]
+RENDER_OUT = Path('/tmp/blender-works/abeno_harukas')
+RENDER_OUT.mkdir(exist_ok=True, parents=True)
+sys.path[:0] = [str(HERE), str(HERE.parent/'shared')]
 from geometry import (Z, plan, edges, trace, area, zone_plans, office_xy,
                       NORTH, LIFT, REAR_ROOF, STORE, OFFICE, HOTEL, COURT, VOID, ARCADE, DECKS, SOUTH, hotel_front,
                       rear_east, rear_west, rear_wrap)
@@ -683,7 +685,7 @@ for f in (1,14,18,24,45,58):
     view.data.clip_end = 500-Z[f]+.6
 scene.camera = main
 scene.render.resolution_x,scene.render.resolution_y = views['street'][1]
-scene['drawing'] = 'See ../../rebuild/README.md for drawing calibration and estimates'
+scene['drawing'] = 'See README.md for drawing calibration and estimates'
 scene['source'] = 'https://www.abenoharukas-300.jp/office/images/abenoharukas_office.pdf#page=7'
 scene['scope'] = 'Above-ground tower study. Podium, hotel and vertical datums partially inferred.'
 for screen in bpy.data.screens:
@@ -707,8 +709,12 @@ for f in range(1,61):
         for z in (Z[f],Z[f+1]):
             x,y,d = world_to_camera_view(scene,main,point(p,z))
             assert .01<x<.99 and .01<y<.99 and d>0,(x,y,d)
-bpy.ops.wm.save_as_mainfile(filepath=str(OUT/'Harukas.blend'))
-for name in (sys.argv[sys.argv.index('--')+1:] if '--' in sys.argv else views):
+bpy.context.preferences.filepaths.save_version = 0
+bpy.ops.wm.save_as_mainfile(filepath=str(OUT/'abeno_harukas.blend'))
+cli_args = sys.argv[sys.argv.index('--')+1:] if '--' in sys.argv else None
+selected_views = ([] if cli_args is not None and '--no-render' in cli_args
+                  else (cli_args if cli_args is not None else views))
+for name in selected_views:
     cam,(w,h) = views[name]
     scene.camera = cam
     scene.render.resolution_x,scene.render.resolution_y = w,h
@@ -721,7 +727,7 @@ for name in (sys.argv[sys.argv.index('--')+1:] if '--' in sys.argv else views):
         flush()
     for key,collection in groups.items():
         collection.hide_render = name.startswith('steel_') and key not in ('Steel','Views')
-    scene.render.filepath = str(OUT/(name+'.png'))
+    scene.render.filepath = str(RENDER_OUT/(name+'.png'))
     bpy.ops.render.render(write_still=True)
     if name.startswith('plan'):
         for obj in list(groups['Section ink'].objects):

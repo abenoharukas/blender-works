@@ -157,7 +157,7 @@ blender --background --factory-startup --python-exit-code 1 \
   --python the_stack/export_the_stack.py -- \
   --profile architectural \
   --compression meshopt \
-  --report the_stack/out/the_stack_web_report.json \
+  --report /tmp/blender-works/the_stack/the_stack_web_report.json \
   --source the_stack/out/the_stack.blend \
   --output model_viewer/assets/the_stack.glb
 
@@ -411,11 +411,12 @@ Blender 5.x is required. The project is currently developed with Blender 5.2.0 L
 blender --background --factory-startup --python highrise_house/build_house.py
 ```
 
-The build writes the following files to `highrise_house/out/`:
+The build writes model outputs to `highrise_house/out/`:
 
 - `highrise_house.blend`: the complete editable scene
 - `highrise_house.glb`: an uncompressed glTF export for web and other DCC viewers
-- `preview.png`: the overall preview render
+
+And writes the overall preview render to `/tmp/blender-works/highrise_house/preview.png`.
 
 The GLB carries no Draco or meshopt compression, so any importer can read its
 buffers; that costs size (about 27 MB uncompressed against 1.8 MB compressed).
@@ -445,7 +446,7 @@ This opens `highrise_house/out/highrise_house.blend` and switches the 3D viewpor
 blender --background --factory-startup --python highrise_house/render_views.py -- highrise_house/out/highrise_house.blend
 ```
 
-The renderer writes all views to `highrise_house/out/`, including two reproducible ground-level upward views. The README images are repository snapshots stored in each work's `images/` directory, allowing GitHub to display the project without relying on external release assets.
+The renderer writes all views to `/tmp/blender-works/highrise_house/`, including two reproducible ground-level upward views. The README images are repository snapshots stored in each work's `images/` directory, allowing GitHub to display the project without relying on external release assets.
 
 ### Run Validation
 

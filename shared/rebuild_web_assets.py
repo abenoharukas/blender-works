@@ -30,10 +30,10 @@ TARGETS = {
         ],
     },
     "abeno_harukas": {
-        "build": ["abeno_harukas/build_abeno_harukas.py", "--", "--no-render"],
+        "build": ["abeno_harukas/build.py", "--", "--no-render"],
         "blend": "abeno_harukas/out/abeno_harukas.blend",
         "verifiers": [
-            ["abeno_harukas/verify_abeno_harukas.py", "--", "abeno_harukas/out/abeno_harukas.blend"],
+            ["abeno_harukas/measure.py", "--", "abeno_harukas/out/abeno_harukas.blend"],
         ],
     },
     "centre_pompidou": {

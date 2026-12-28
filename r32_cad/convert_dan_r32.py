@@ -19,7 +19,7 @@ import mathutils
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 SRC_BLEND = os.path.join(REPO, "r32_cad", "out", "dan_man5000_r32.blend")
-PLATE_PNG = os.path.join(REPO, "r32_cad", "out", "jp_plate_r32.png")
+PLATE_PNG = os.path.join(REPO, "r32_cad", "jp_plate_r32.png")
 OUT_RAW_GLB = os.path.join(REPO, "r32_cad", "out", "dan_r32_white_raw.glb")
 
 TARGET_LENGTH_M = 4.545  # Authentic BNR32 overall length (4,545 mm)

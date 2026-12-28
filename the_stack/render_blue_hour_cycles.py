@@ -17,7 +17,7 @@ from mathutils import Vector
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_BLEND = os.path.join(HERE, "out", "the_stack.blend")
-DEFAULT_OUT = os.path.join(HERE, "out", "the_stack_blue_hour_cycles.png")
+DEFAULT_OUT = "/tmp/blender-works/the_stack/the_stack_blue_hour_cycles.png"
 
 
 def build_blue_hour_world():
@@ -300,6 +300,7 @@ def configure_cycles(samples, width, height, output_path):
     scene.render.resolution_percentage = 100
     scene.render.image_settings.file_format = "PNG"
     scene.render.image_settings.color_mode = "RGB"
+    os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
     scene.render.filepath = output_path
 
     scene.view_settings.view_transform = "AgX"

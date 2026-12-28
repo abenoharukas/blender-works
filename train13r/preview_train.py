@@ -23,6 +23,7 @@ from mathutils import Vector
 HERE = os.path.dirname(os.path.abspath(__file__))
 GLB = os.path.join(HERE, "out", os.environ.get("TRAIN_GLB", "train1000_ginza.glb"))
 OUT = os.path.join(HERE, "out")
+RENDER_OUT = "/tmp/blender-works/train13r"
 
 # The three prototypes all come out of the simulator at the origin; lay them out
 # nose-to-tail the way the consist is assembled in the app (16.5 m cars).
@@ -160,9 +161,11 @@ def main():
 
     setup_scene()
 
+    os.makedirs(RENDER_OUT, exist_ok=True)
+
     # three-car consist, 3/4 from the track side
     shoot(
-        os.path.join(OUT, os.environ.get("TRAIN_GLB", "train1000_ginza.glb").replace(".glb", "") + "_consist.png"),
+        os.path.join(RENDER_OUT, os.environ.get("TRAIN_GLB", "train1000_ginza.glb").replace(".glb", "") + "_consist.png"),
         (-26.0, -34.0, floor + 11.0),
         (0.0, 0.0, floor + 1.7),
         lens=45,
@@ -174,7 +177,7 @@ def main():
     for tag, y_sign in (("a", 1), ("b", -1)):
         y_end = lhi.y + 1.5 if y_sign > 0 else llo.y - 1.5
         shoot(
-            os.path.join(OUT, os.environ.get("TRAIN_GLB", "train1000_ginza.glb").replace(".glb", "") + f"_cab_{tag}.png"),
+            os.path.join(RENDER_OUT, os.environ.get("TRAIN_GLB", "train1000_ginza.glb").replace(".glb", "") + f"_cab_{tag}.png"),
             (-8.2, y_end + y_sign * 8.5, floor + 3.0),
             (0.0, cy, floor + 1.6),
             lens=50,

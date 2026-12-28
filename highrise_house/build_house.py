@@ -3429,7 +3429,9 @@ def main():
                    compress="--draco" in sys.argv)
 
     if "--no-render" not in sys.argv:
-        bpy.context.scene.render.filepath = os.path.join(OUT_DIR, "preview.png")
+        render_dir = "/tmp/blender-works/highrise_house"
+        os.makedirs(render_dir, exist_ok=True)
+        bpy.context.scene.render.filepath = os.path.join(render_dir, "preview.png")
         bpy.ops.render.render(write_still=True)
 
     print(f"saved -> {blend_path}")

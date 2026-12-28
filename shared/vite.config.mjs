@@ -18,7 +18,8 @@ const ASSET_SOURCES = {
   ],
   abeno_harukas: [
     'shared/materials.py',
-    'abeno_harukas/build_abeno_harukas.py',
+    'abeno_harukas/geometry.py',
+    'abeno_harukas/build.py',
     'the_stack/export_the_stack.py',
     'abeno_harukas/out/abeno_harukas.blend',
   ],

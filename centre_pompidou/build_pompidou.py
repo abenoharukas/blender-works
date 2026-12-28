@@ -9,10 +9,11 @@ from mathutils import Vector
 
 
 OUT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "out")
+RENDER_DIR = "/tmp/blender-works/centre_pompidou"
 BLEND_PATH = os.path.join(OUT_DIR, "centre_pompidou.blend")
-RENDER_PATH = os.path.join(OUT_DIR, "centre_pompidou_preview.png")
-FRONT_RENDER_PATH = os.path.join(OUT_DIR, "centre_pompidou_front.png")
-SIDE_RENDER_PATH = os.path.join(OUT_DIR, "centre_pompidou_side.png")
+RENDER_PATH = os.path.join(RENDER_DIR, "centre_pompidou_preview.png")
+FRONT_RENDER_PATH = os.path.join(RENDER_DIR, "centre_pompidou_front.png")
+SIDE_RENDER_PATH = os.path.join(RENDER_DIR, "centre_pompidou_side.png")
 
 WIDTH = 216.0
 DEPTH = 60.0
@@ -524,8 +525,10 @@ def build():
     add_services(mats)
     add_escalator(mats)
     setup_world_and_camera()
+    bpy.context.preferences.filepaths.save_version = 0
     bpy.ops.wm.save_as_mainfile(filepath=BLEND_PATH)
     if "--no-render" not in sys.argv:
+        os.makedirs(RENDER_DIR, exist_ok=True)
         bpy.ops.render.render(write_still=True)
         render_front_elevation(bpy.context.scene, bpy.context.scene.camera)
         render_side_elevation(bpy.context.scene, bpy.context.scene.camera)

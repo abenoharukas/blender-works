@@ -9,6 +9,8 @@ from mathutils import Vector
 
 out = Path(__file__).resolve().parent / "out"
 out.mkdir(exist_ok=True)
+render_out = Path("/tmp/blender-works/seibu30000")
+render_out.mkdir(parents=True, exist_ok=True)
 b.ops.wm.read_factory_settings(use_empty=True)
 scene = b.context.scene
 scene.unit_settings.system = "METRIC"
@@ -798,5 +800,5 @@ for name in sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else views:
     # Isolate the first pair in the elevation without changing the saved consist.
     for o in b.data.collections["30102F • 10 cars"].objects:
         o.hide_render = name == "side" and o.matrix_world.translation.y >= 40
-    scene.render.filepath = str(out / (name + ".png"))
+    scene.render.filepath = str(render_out / (name + ".png"))
     b.ops.render.render(write_still=True)
