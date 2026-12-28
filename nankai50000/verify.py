@@ -12,9 +12,26 @@ for i in range(1,7):
     def parts(name):
         return [obj for obj in objects if obj.name.split('.')[0]==name]
 
-    assert len(parts('Bolster')) == 2
+    assert len(parts('Side frame')) == len(parts('Air spring')) == 4
+    assert len(parts('Primary coil')) == len(parts('Damper')) == len(parts('Brake shoe')) == 8
+    assert len(parts('Traction motor')) == (4 if i in (2,4,5) else 0)
+    axles = sorted(o.location.y for o in parts('Axle'))
+    assert len(axles)==4
+    for k in (0,2):
+        assert abs(axles[k+1]-axles[k]-2.1)<.0001
+    treads = [o for o in parts('Wheelset') if o.active_material.name=='Machined steel']
+    assert len(treads)==8
+    for tread in treads:
+        heights = [(tread.matrix_world @ v.co).z for v in tread.data.vertices]
+        assert abs(min(heights))<.0001 and abs(max(heights)-.86)<.0001
     assert len(parts('Plug door')) == 2
-    assert len(parts('Collector')) == (4 if i in (2,5) else 0)
+    pans = 2 if i in (2,5) else 0
+    assert len(parts('Collector')) == 2*pans
+    assert len(parts('Insulator')) == len(parts('Upper arm')) == len(parts('Lower arm')) == 4*pans
+    for shoe in parts('Collector'):
+        assert abs(shoe.location.z+shoe.dimensions.z/2-5.15)<.0001
+    assert abs(max((o.matrix_world @ Vector(p)).z for o in parts('Air conditioning')
+                   for p in o.bound_box)-4.057)<.0001
     assert len(parts('Lamp blade')) == (2 if i in (1,6) else 0)
     if i in (1,6):
         for wing in parts('Lamp blade'):
@@ -60,7 +77,7 @@ for i in range(1,7):
     assert abs(end-start-(21.5 if i in (1,6) else 20)) < .0001
     assert abs(max(p.x for p in hull)-min(p.x for p in hull)-2.85) < .0001
     corners = [obj.matrix_world @ Vector(p) for obj in objects for p in obj.bound_box]
-    assert abs(max(p.z for p in corners)-4.057)<.0001
+    assert abs(max(p.z for p in corners)-(5.15 if pans else 4.057))<.0001
     for p in corners:
         q = world_to_camera_view(scene,bpy.data.objects['train'],p)
         assert q.z>0 and 0<q.x<1 and 0<q.y<1
