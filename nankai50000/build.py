@@ -512,33 +512,122 @@ def body(i,L,end):
                 box('Fan slat',(k*.06,yy,4.051),(.022,2*sqrt(.54**2-(k*.06)**2),.012),steel)
 
 
-def truck(y):
-    box('Bolster',(0,y,.687),(2.19,2.65,.32),dark,.07)
-    for a in (y-1.05,y+1.05):
-        rod('Axle',(-1.14,a,.43),(1.14,a,.43),.086,steel)
+alloy = material('Machined steel',(.33,.35,.38),.71,.28)
+casting = material('Frame casting',(.149,.158,.169),.51,.41)
+carbon = material('Contact carbon',(.032,.026,.023),.24,.56)
+ceramic = material('Glazed porcelain',(.62,.69,.65),.13,.24)
+
+
+def truck(y, powered):
+    # Bolsterless H frame, with a dropped centre under each air bag.
+    for t in (-1,1):
+        rod('Cross member',(-1,y+t*.218,.496),(1,y+t*.218,.496),.113,dark,32)
+        a = y+t*1.05
+        rod('Axle',(-1.12,a,.43),(1.12,a,.43),.086,steel)
+        if powered:
+            rod('Traction motor',(-.34,a-t*.403,.48),(.34,a-t*.403,.48),.224,steel,32)
+            box('Reduction gear',(t*.36,a-t*.154,.46),(.192,.65,.362),dark,.085)
         for s in (-1,1):
-            for r,x,X,m in [(.43,.534,.665,steel),(.452,.501,.534,dark),(.335,.665,.687,dark),
-                            (.16,.68,.76,steel),(.172,1.09,1.247,steel),(.109,1.247,1.277,dark)]:
-                rod('Wheelset',(s*x,a,.43),(s*X,a,.43),r,m,40)
+            for r,x,X,m in [(.43,.534,.665,alloy),(.452,.51,.534,steel),(.397,.665,.672,steel),
+                            (.343,.672,.683,dark),(.171,.683,.734,casting)]:
+                rod('Wheelset',(s*x,a,.43),(s*X,a,.43),r,m,48)
+            box('Brake unit',(s*.607,a-t*.57,.48),(.19,.218,.32),steel,.034)
+            box('Brake shoe',(s*.607,a-t*.46,.46),(.094,.044,.209),carbon,.014)
+            rod('Brake cylinder',(s*.727,a-t*.55,.485),(s*.92,a-t*.55,.485),.102,dark,24)
     for s in (-1,1):
-        box('Side frame',(s*1.06,y,.54),(.241,2.71,.254),steel,.061)
-        for h in range(5):
-            rod('Air spring',(s*1.065,y,.665+h*.058),(s*1.065,y,.714+h*.058),.24,dark,28)
+        outline = [(-1.364,.812),(-.863,.812),(-.38,.586),(.38,.586),
+                   (.863,.812),(1.364,.812),(1.364,.94),(.804,.94),
+                   (.337,.68),(-.337,.68),(-.804,.94),(-1.364,.94)]
+        n = len(outline)
+        v = [(s*1.016+dx,y+dy,z) for dx in (-.117,.117) for dy,z in outline]
+        mesh('Side frame',v,[tuple(reversed(range(n))),tuple(range(n,2*n))]+
+             [(j,(j+1)%n,n+(j+1)%n,n+j) for j in range(n)],casting,bevel=.021)
+        box('Spring cradle',(s*1.016,y,.52),(.274,.76,.246),steel,.034)
+        for z,r,h,m in [(.68,.264,.045,casting),(.725,.21,.24,dark),(.967,.262,.054,casting)]:
+            rod('Spring seat',(s*1.016,y,z),(s*1.016,y,z+h),r,m,40)
+        grid('Air spring',[[(s*1.016+r*cos(u),y+r*sin(u),z) for u in steps(0,2*pi,48)]
+            for z,r in [(.725,.21),(.74,.26),(.764,.285),(.797,.29),(.834,.271),
+                        (.841,.268),(.873,.289),(.917,.287),(.95,.265),(.967,.21)]],seal)
         for t in (-1,1):
-            rod('Damper',(s*1.207,y+t*.29,.39),(s*1.207,y+t*.79,.79),.048,steel)
+            a = y+t*1.05
+            def pin(name,dy,z,x,X,r,m,segments=20):
+                rod(name,(s*x,y+t*dy,z),(s*X,y+t*dy,z),r,m,segments)
+            box('Axle box',(s*1.015,a,.442),(.313,.354,.346),casting,.056)
+            for x,X,r,m in [(1.16,1.207,.172,steel),(1.207,1.223,.145,alloy),
+                            (1.223,1.245,.134,casting),(1.245,1.27,.084,dark)]:
+                pin('Bearing cover',1.05,.43,x,X,r,m,36)
+            for u in steps(0,2*pi,6)[:-1]:
+                pin('Hub bolt',1.05+.113*cos(u),.43+.113*sin(u),1.244,1.263,.015,alloy,6)
+            for z in (.606,.791):
+                rod('Coil seat',(s*1.016,a,z),(s*1.016,a,z+.025),.146,dark,32)
+            # Round spring wire swept about the vertical axlebox guide.
+            grid('Primary coil',[[(s*1.016+(.102+.019*cos(v))*cos(u),
+                  a+(.102+.019*cos(v))*sin(u),.63+.161*u/(7*pi)+.019*sin(v))
+                  for v in steps(0,2*pi,10)] for u in steps(0,7*pi,84)],steel,True)
+            rod('Spring guide',(s*1.016,a,.62),(s*1.016,a,.8),.059,dark)
+            for z in (.331,.367):
+                box('Axle guide leaf',(s*1.018,y+t*.711,z),(.188,.471,.024),steel,.006)
+            box('Leaf clamp',(s*1.016,y+t*.523,.467),(.24,.15,.33),casting,.016)
+            box('Damper bracket',(s*1.143,y+t*.713,.76),(.177,.117,.146),steel,.017)
+            for d,z in [(.31,.46),(.713,.773)]:
+                pin('Damper bush',d,z,1.124,1.265,.062,dark)
+                pin('Damper nut',d,z,1.264,1.285,.032,alloy,6)
+            p,q = Vector((s*1.209,y+t*.31,.46)),Vector((s*1.209,y+t*.713,.773))
+            rod('Piston',p,q,.022,silver)
+            rod('Damper',p.lerp(q,.33),q,.046,casting)
+            rod('Dust seal',p.lerp(q,.32),p.lerp(q,.39),.051,dark)
 
 
 def pan(y):
+    # Crossed lower arms run in separate planes, with a common level head.
     for s in (-1,1):
-        x = s*.48
-        box('Insulator',(x,y,3.94),(.135,1.96,.102),steel,.026)
+        x = s*.51
+        box('Pantograph base',(x,y,4.094),(.081,1.91,.088),steel,.012)
         for t in (-1,1):
-            a,b,c = (x,y+t*.62,3.986),(x*.83,y-t*1.09,4.014),(x*.62,y+t*.11,4.023)
-            rod('Lower arm',a,b,.021,dark)
-            rod('Upper arm',b,c,.019,steel)
-            if s==1:
-                rod('Collector',(-.92,c[1],4.037),(.92,c[1],4.037),.02,dark)
-            rod('Horn',(s*.92,c[1],4.037),(s*1.08,c[1],3.944),.019,steel)
+            a = y+t*.825
+            rod('Roof foot',(x,a,3.858),(x,a,3.935),.104,casting)
+            rod('Insulator',(x,a,3.93),(x,a,4.061),.048,ceramic)
+            for z in (3.949,3.986,4.023):
+                rod('Porcelain shed',(x,a,z),(x,a,z+.018),.083,ceramic,32)
+    for t in (-1,1):
+        pivot,knee,head = y-t*.48,y+t*.944,y+t*.143
+        x = .406+t*.055
+        rod('Pivot shaft',(-.554,pivot,4.162),(.554,pivot,4.162),.036,steel)
+        rod('Elbow shaft',(-x-.04,knee,4.577),(x+.04,knee,4.577),.023,casting)
+        rod('Head crossbar',(-.557,head,5.051),(.557,head,5.051),.022,steel)
+        box('Shoe carrier',(0,head,5.113),(1.65,.07,.046),casting,.011)
+        box('Collector',(0,head,5.143),(1.64,.061,.014),carbon,.004)
+        for s in (-1,1):
+            a,b,c = (s*x,pivot,4.162),(s*x,knee,4.577),(s*.319,head,5.051)
+            rod('Lower arm',a,b,.026,steel)
+            rod('Upper arm',b,c,.022,casting)
+            rod('Upper brace',(0,knee,4.577),c,.012,steel)
+            for px,py,pz in (a,b,c):
+                rod('Joint',(px-.041,py,pz),(px+.041,py,pz),.045,dark)
+                rod('Pivot cap',(px-.047,py,pz),(px+.047,py,pz),.024,alloy,8)
+            box('Shoe support',(s*.521,head,5.079),(.062,.062,.069),steel,.009)
+            # Smooth, downturned ends of the collector.
+            horn = []
+            for u in steps(0,1,28):
+                slope = 1.045*6*u*(1-u)
+                angle = atan2(slope,1)
+                r,z = .79+.34*u,5.119-.237*u*u*(3-2*u)
+                horn.append([(s*(r+.016*sin(v)*sin(angle)),head+.016*cos(v),
+                              z+.016*sin(v)*cos(angle)) for v in steps(0,2*pi,16)])
+            grid('Horn',horn,alloy,s<0)
+        # Opposing cranks tension the lift springs along the centre of the base.
+        for side in (-1,1):
+            px = side*.21
+            rod('Lift crank',(px,pivot,4.162),(px,pivot+t*.095,4.065),.023,casting)
+            rod('Spring hook',(px,pivot+t*.095,4.065),(px,y-t*.32,4.065),.011,steel)
+        rod('Head tie',(t*.486,y-.143,5.051),(t*.486,y+.143,5.051),.017,steel)
+
+    for px in (-.21,.21):
+        grid('Lift spring',[[(px+(.039+.007*cos(v))*cos(u),y-.32+.64*u/(60*pi)+.007*sin(v),
+                             4.065+(.039+.007*cos(v))*sin(u)) for v in steps(0,2*pi,8)]
+                            for u in steps(0,60*pi,420)],steel)
+        for t in (-1,1):
+            rod('End loop',(px,y+t*.32,4.065),(px+.039,y+t*.32,4.065),.008,steel)
 
 
 for i in range(1,7):
@@ -552,7 +641,7 @@ for i in range(1,7):
     L = 21.5 if end else 20
     body(i,L,end)
     for y in (5.25 if end else 3,L-3):
-        truck(y)
+        truck(y,i in (2,4,5))
     if i in (2,5):
         pan(2.38)
         pan(L-2.38)
@@ -624,6 +713,8 @@ scene.render.resolution_x,scene.render.resolution_y = 1200,800
 scene.view_settings.look = 'AgX - Medium High Contrast'
 cams = {}
 for name,loc,target,lens in [
+        ('bogie',(6.8,3.72,.81),(1,5.25,.58),55),
+        ('pan',(5.4,21.12,5.69),(0,24.38,4.51),61),
         ('blade',(8,.03,2.9),(0,1.22,2.53),78),
         ('flank',(7,1.42,2.74),(0,2.7,2.34),62),
         ('windows',(-7,8.4,2.78),(0,11.3,2.28),74),
