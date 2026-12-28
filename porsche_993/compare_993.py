@@ -16,18 +16,45 @@ import numpy as np
 from mathutils import Vector
 
 root = Path(__file__).resolve().parent
+if '--blend' in sys.argv:
+    bpy.ops.wm.open_mainfile(filepath=sys.argv[sys.argv.index('--blend')+1])
 source = Path(bpy.data.filepath)
 label = sys.argv[sys.argv.index('--label')+1] if '--label' in sys.argv else source.stem
-out = root / 'out' / 'comparisons' / (datetime.now().strftime('%Y%m%d-%H%M%S-%f') + '-' + Path(label).name)
+out = Path('/tmp/blender-works/porsche_993/comparisons') / (datetime.now().strftime('%Y%m%d-%H%M%S-%f') + '-' + Path(label).name)
 out.mkdir(parents=True)
 scene = bpy.context.scene
+if '--cycles' in sys.argv:
+    scene.render.engine = 'CYCLES'
+    scene.cycles.device = 'CPU'
+    scene.cycles.samples = 12
+    scene.cycles.use_denoising = False
+    scene.cycles.max_bounces = 2
+    if not scene.world:
+        scene.world = bpy.data.worlds.new('World')
+    scene.world.use_nodes = True
+    bg = scene.world.node_tree.nodes.get('Background')
+    if bg:
+        bg.inputs[0].default_value = (0.72, 0.74, 0.78, 1.0)
+        bg.inputs[1].default_value = 1.15
+    if not any(o.type == 'LIGHT' for o in scene.objects):
+        ld = bpy.data.lights.new('CompareSun', type='SUN')
+        ld.energy = 2.5
+        lo = bpy.data.objects.new('CompareSun', ld)
+        lo.rotation_euler = (0.65, 0.35, -0.8)
+        scene.collection.objects.link(lo)
+else:
+    scene.render.engine = 'BLENDER_WORKBENCH'
 camera = scene.camera
+if camera is None:
+    cam_data = bpy.data.cameras.new('CompareCam')
+    camera = bpy.data.objects.new('CompareCam', cam_data)
+    scene.collection.objects.link(camera)
+    scene.camera = camera
 scene.render.resolution_percentage = 100
 scene.render.film_transparent = True
 scene.display.shading.color_type = 'MATERIAL'
 scene.display.shading.show_object_outline = True
 camera.data.type = 'ORTHO'
-(out / "compare_993.py").write_bytes(Path(__file__).read_bytes())
 
 
 def pixels(path):
@@ -49,9 +76,23 @@ def save_plot(name, data):
     bpy.data.images.remove(img)
 
 
-def points(name):
+def eval_mesh(name):
     obj = scene.objects[name]
-    return np.array([obj.matrix_world @ v.co for v in obj.data.vertices])
+    if obj.modifiers:
+        deps = bpy.context.evaluated_depsgraph_get()
+        eo = obj.evaluated_get(deps)
+        me = eo.to_mesh()
+        pts = np.array([obj.matrix_world @ v.co for v in me.vertices])
+        polys = [(f.use_smooth, f.material_index, tuple(f.vertices), tuple(f.edge_keys), f.normal.copy()) for f in me.polygons]
+        eo.to_mesh_clear()
+        return pts, polys
+    pts = np.array([obj.matrix_world @ v.co for v in obj.data.vertices])
+    polys = [(f.use_smooth, f.material_index, tuple(f.vertices), tuple(f.edge_keys), f.normal.copy()) for f in obj.data.polygons]
+    return pts, polys
+
+
+def points(name):
+    return eval_mesh(name)[0]
 
 
 def render(name, width, height):
@@ -187,17 +228,16 @@ for side in ('L', 'R'):
         circles[part] = circle_fit(points(part+'.'+side).reshape(-1, stride, 3)[:, column])
     # The painted lip is a boundary of the smooth outer shell. Exclude
     # flange walls and use the closest boundary sample at each lamp.
-    shell = scene.objects['Shell']
+    shell_xyz, shell_polys = eval_mesh('Shell')
     from collections import Counter
-    counts = Counter(e for face in shell.data.polygons if face.use_smooth and face.material_index == 0
-                     for e in face.edge_keys)
+    counts = Counter(e for use_s, mi, verts, ekeys, nrm in shell_polys if use_s and mi == 0
+                     for e in ekeys)
     # Use the complete connected loop, including any outliers.
     adjacency = {}
     for (a, b), count in counts.items():
         if count == 1:
             adjacency.setdefault(a, set()).add(b)
             adjacency.setdefault(b, set()).add(a)
-    shell_xyz = points('Shell')
     rim = points('Lens rubber.'+side).reshape(-1, 8, 3)[:, 1]
     start = min(adjacency, key=lambda v: np.linalg.norm(shell_xyz[v]-rim[0]))
     pending = [start]
@@ -211,8 +251,8 @@ for side in ('L', 'R'):
     # Check for paint folding back inside the opening, even if the rim
     # itself passes the circularity test. Project neighbouring vertices
     # onto the fitted ring plane and keep the signed clearance.
-    adjacent = {i for f in shell.data.polygons if f.use_smooth and f.material_index == 0
-                and not loop.isdisjoint(f.vertices) for i in f.vertices} - loop
+    adjacent = {i for use_s, mi, verts, ekeys, nrm in shell_polys if use_s and mi == 0
+                and not loop.isdisjoint(verts) for i in verts} - loop
     fit = circles['Painted lip']
     relative = shell_xyz[sorted(adjacent)]*1000 - np.asarray(fit['center_mm'])
     plane = relative - np.outer(relative @ fit['normal'], fit['normal'])
@@ -227,14 +267,14 @@ for side in ('L', 'R'):
     nearby = set(np.flatnonzero((gap >= -.01) & (gap <= 60) & (np.abs(local @ fit['normal']) < 160)))
     previous_normal = {}
     turns = []
-    for face in shell.data.polygons:
-        if not face.use_smooth or face.material_index != 0 or nearby.isdisjoint(face.vertices):
+    for use_s, mi, verts, ekeys, nrm in shell_polys:
+        if not use_s or mi != 0 or nearby.isdisjoint(verts):
             continue
-        for edge in face.edge_keys:
+        for edge in ekeys:
             if edge[0] in nearby and edge[1] in nearby:
                 if edge in previous_normal:
-                    turns.append(np.degrees(face.normal.angle(previous_normal[edge])))
-                previous_normal[edge] = face.normal.copy()
+                    turns.append(np.degrees(nrm.angle(previous_normal[edge])))
+                previous_normal[edge] = nrm
     report['lamps'][side]['paint_bend_60mm'] = dict(edges=len(turns),
         median_deg=np.median(turns), p95_deg=np.percentile(turns, 95), max_deg=max(turns))
     report['lamps'][side]['rim_geometry'] = circles
@@ -254,11 +294,11 @@ def wing_sections():
     import csv
     vertices, faces = [], []
     for name in ('Shell', 'Bonnet', 'Headlamp.L', 'Headlamp.R', 'Lens rubber.L', 'Lens rubber.R'):
-        obj = scene.objects[name]
+        pts, polys = eval_mesh(name)
         start = len(vertices)
-        vertices.extend((points(name)*1000).tolist())
-        faces.extend([start+i for i in f.vertices] for f in obj.data.polygons
-                     if f.use_smooth and f.material_index == 0)
+        vertices.extend((pts*1000).tolist())
+        faces.extend([start+i for i in verts] for use_s, mi, verts, ekeys, nrm in polys
+                     if use_s and mi == 0)
     tree = BVHTree.FromPolygons(vertices, faces)
     xs = np.arange(-1840, -1369, 10)
     peaks = {}

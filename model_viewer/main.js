@@ -730,10 +730,10 @@ const models = {
     label: 'Porsche 911 (993)', meta: '10 / air-cooled coupe · 4.25 m',
     asset: './assets/vehicles/porsche_993.optimized.glb',
     hiAsset: './assets/vehicles/porsche_993_clean.glb',
-    eyebrow: '993 Carrera / textured GLB conversion',
-    title: '911 Carrera<br /><i>993 air-cooled icon.</i>',
-    intro: 'Rigged 993 Carrera with wraparound Garnet rear light bar, H4 headlamps, white coachwork and period alloy wheels.',
-    metrics: ['1.39', '—', '4.25 × 1.86'],
+    eyebrow: '92U Arctic Silver · 993 Turbo (Edward P.)',
+    title: '911 Turbo<br /><i>993 air-cooled icon.</i>',
+    intro: '1:1 Porsche 911 (993) Turbo coupe with integrated whale-tail wing, Turbo Twist 5-spoke alloys, Garnet rear light bar, tinted glasshouse and full interior. Model by Edward P. (3D Warehouse).',
+    metrics: ['1.31', '—', '4.25 × 1.89'],
   },
 };
 function parseHashRoute() {

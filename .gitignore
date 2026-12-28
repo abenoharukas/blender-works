@@ -11,6 +11,7 @@ out/
 # Large reference model inputs kept locally in refs/
 porsche_993/refs/*.glb
 porsche_993/refs/*.fbx
+porsche_993/refs/*.blend
 
 # Generated web GLB assets (rebuilt on demand from Blender scenes when serving)
 model_viewer/assets/*.glb

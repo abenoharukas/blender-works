@@ -30,8 +30,10 @@ all_normals = []
 all_obj_names = []
 offset = 0
 
+deps = bpy.context.evaluated_depsgraph_get()
 for o in objs:
-    m = o.data
+    o_eval = o.evaluated_get(deps)
+    m = o_eval.to_mesh()
     mw = o.matrix_world
     rot = mw.to_3x3()
     vs = [mw @ v.co * 1000.0 for v in m.vertices]
@@ -48,6 +50,7 @@ for o in objs:
             a, b, c = p.vertices
             all_faces.append((offset + a, offset + b, offset + c))
     offset += len(vs)
+    o_eval.to_mesh_clear()
 
 bvh = BVHTree.FromPolygons(all_verts, all_faces)
 V = np.array([[v.x, v.y, v.z] for v in all_verts], dtype=np.float64)
