@@ -107,3 +107,128 @@ The current build was run with Blender 5.1.2. EEVEE raytracing is deliberately d
 on this open-shell scene it produced large false black occluders in review renders. The
 saved scene uses the stable non-raytraced EEVEE path; the verifier rejects re-enabling it.
 The model is a reference-driven approximation, not as-built CAD.
+
+## 1991 NA1 · Toyota Automobile Museum
+
+The five unmodified photographs in `refs/` below are from [Wikimedia Commons](https://commons.wikimedia.org/wiki/Category:Honda_NSX_(NA1)_in_the_Toyota_Automobile_Museum), dedicated to the public domain under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/).
+
+- TTTNIS — [front quarter](https://commons.wikimedia.org/wiki/File:1991_Honda_NSX_NA1.jpg) and [rear quarter](https://commons.wikimedia.org/wiki/File:1991_Honda_NSX_NA1_rear.jpg). Use these for the black roof, side intake, lamp returns and wing stance.
+- 先従隗始 — [head-on](https://commons.wikimedia.org/wiki/File:Honda_E-NA1_NSX_%2822022010314%29.jpg), [low rear](https://commons.wikimedia.org/wiki/File:Honda_E-NA1_NSX_%2822022010324%29.jpg) and [rear quarter](https://commons.wikimedia.org/wiki/File:Honda_E-NA1_NSX_%2824010610243%29.jpg). The clear front combination lights sit above recessed fog lamps. The reverse lamps flank the badge. There is one oval exhaust outlet on each side.
+
+The drawing sets the envelope. Details inferred from oblique photographs are approximate.
+
+### Reproduce the early NA1 review
+
+Run from the repository root. The `review` option writes Workbench and reflected-stripe views after saving the editable scene. The studio script reopens that file and adds temporary lighting and a floor.
+
+```sh
+blender --background --factory-startup --python-exit-code 1 --python NSX/build_na1.py -- review
+blender --background --factory-startup --python-exit-code 1 --python NSX/check_na1.py
+blender --background --factory-startup --python-exit-code 1 --python NSX/studio_na1.py
+```
+
+The saved file is `NSX/out/na1.blend`. Inspection images go to `/tmp/blender-works/NSX/`. The section check samples the analytical fields at the saved vertices, separating the intended side intake and hood reliefs from the convex shell. The envelope excludes mirrors and attached trim. The sampling does not certify continuity of all component interfaces. Door and lid shut lines are projected curves. The optics, cabin and wheel details are visual approximations.
+
+### Four-view calibration and outdoor scene
+
+`refs/na1_user_4view.png` is the supplied 872 × 704 drawing. It shows both sides, front and rear with headlamps raised. It is not a top view. The comparison uses 317 drawing pixels per 2530 mm axle spacing, 228 per 1810 mm body width, and 156 per 1170 mm height. These separate horizontal and vertical scales account for the proportions of the illustration only. They do not rescale the model. The same calibration is applied to every iteration.
+
+Run the comparison after each build. Use a different last argument for each pass to retain the previous renders under `/tmp/blender-works/NSX/`.
+
+```sh
+blender --background --factory-startup --python-exit-code 1 --python NSX/compare_na1.py -- final
+```
+
+The comparison sheet stacks the reference, the orthographic renders, then the overlay. Red traces the silhouette and blue follows the visible lower edge of the glazing above the red door. Side-view samples at four columns and six tail rows quantify alignment in source pixels. These sparse measurements do not determine 3D surface accuracy. Keep the red paint in Workbench when measuring the beltline. The default closed lids differ from the raised lights in the supplied drawing.
+
+The photographic scene uses Grzegorz Wronkowski's [Overcast Industrial Courtyard](https://polyhaven.com/a/overcast_industrial_courtyard) from Poly Haven (CC0). The environment is packed into `out/na1_photo.blend`. To regenerate that file from the base model use the following commands from the repository root.
+
+```sh
+mkdir -p /tmp/blender-works/NSX
+curl -fLsS https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/4k/overcast_industrial_courtyard_4k.hdr -o /tmp/blender-works/NSX/yard.hdr
+blender --background --factory-startup --python-exit-code 1 --python NSX/photo_na1.py
+```
+
+### Corner and shoulder review
+
+The additional [Toyota Automobile Museum NA1 record](https://toyota-automobile-museum.jp/archives/car-database/detail.html?id=24255) shows the same 1991 coupe with its headlamps retracted. The museum's photographs are retained for modeling reference only, separately from the CC0 Commons photographs.
+
+| Local file in refs | Original view |
+|---|---|
+| museum1.jpg | [Front quarter](https://toyota-automobile-museum.jp/archives/images/24255_1.jpg) |
+| museum2.jpg | [Front](https://toyota-automobile-museum.jp/archives/images/24255_2.jpg) |
+| museum3.jpg | [Side](https://toyota-automobile-museum.jp/archives/images/24255_3.jpg) |
+| museum4.jpg | [Rear](https://toyota-automobile-museum.jp/archives/images/24255_4.jpg) |
+
+Both saved scenes hide the `Raised lamps` collection by default. Use the collection's render and viewport switches together. The two states are static. The photographs guide the changes in tangent direction around the hood, shoulder bevel, side planes and roof edge. Camera poses are approximate.
+
+`check_na1.py` measures the length along a transverse section between tangent inclinations 15° and 65° for the body and 15° and 55° for the roof edge. These spans are model diagnostics in millimetres. They are neither constant-radius fillets nor factory measurements. The smooth intake ramp and the two hood press lines are reported separately from the underlying convex envelope.
+
+### Fixed detail cameras
+
+Run `blender --background --factory-startup --python-exit-code 1 --python NSX/detail_na1.py -- seam-review` after building the model. The five views in `/tmp/blender-works/NSX/seam-review/` cover the right A pillar, forward door reveal, rear lamp corner, side and overhead. Change the last argument to retain a second set for comparison.
+
+The door and bumper reveals are curves projected onto the shell. They describe cosmetic joints on a continuous skin. The saved-curve checks measure the implicit field residual at the curve centres and test the terminal constraints at the greenhouse, lamp aperture, molding height and wheel arch. They do not measure gaps between movable panels or certify Class-A continuity.
+
+### Wraparound rear glass
+
+[1991 Acura NSX, rear right, Huntington](https://commons.wikimedia.org/wiki/File:1991_Acura_NSX,_rear_right_(Huntington).jpg) in `refs/huntington.jpg` shows the hatch sweeping down both sides behind the door pillars. The museum profile above locates the recessed door pulls at the feet of the pillars. The US car is used for glazing geometry only. The saved scene opens in Material Preview. Workbench uses a translucent material colour while Cycles mixes direct transmission and angle-dependent reflection on a single sheet. The tint and reflectance are visual estimates.
+
+### Side intake and rear fascia
+
+These four images were supplied by the user and retained byte for byte. They show different trims and lenses. The profile guides the rising door crease, tapered intake and sill. The straight rear guides the lamp shape and valance. The two oblique views guide the return into the quarter panel. The coupe retains the black roof and stock-height wheels.
+
+| File | Use |
+|---|---|
+| `refs/na1_1_side.png` | Profile and scoop |
+| `refs/na1_2_quarter.png` | Bumper shoulder and hatch depth |
+| `refs/na1_3_low.png` | Lamp ends, tailpipes and lower opening |
+| `refs/na1_4_rear.png` | Relative widths and heights at the rear |
+
+Run `blender --background --factory-startup --python-exit-code 1 --python NSX/review_tail.py -- tail-final` from the repository root after building. The fixed inspection views are written to `/tmp/blender-works/NSX/tail-final/`. They approximate the viewpoints without inferring camera calibration from the photos.
+
+### Waist and hatch revision
+
+The new user references are `refs/na1_profile_sketch.png` and `refs/na1_rear_close.png`. The sketch is right-facing. Its rear wing and wheels differ from the coupe. The design target here is the upper painted contour, with two near-level intervals separated by the rising door shoulder. The rear photograph guides the transverse crown, rounded recess, corner lamps, continuous smoked lens and lock position. The rear photo view named `RearDetail` temporarily turns off the lower running lamps.
+
+Run `blender --background --factory-startup --python-exit-code 1 --python NSX/compare_profile.py -- waist-final` after the build. The profile comparison uses the axle centres at 410 and 127 pixels, ground at row 341 and roof at row 216. It renders the actual model with mirrors and wipers hidden, then superimposes the upper painted contour in blue. The 15 sampled stations are read from the sketch. Pixel discrepancies include line thickness and drawing proportions. They are not absolute manufacturing tolerances.
+
+`check_na1.py` reports the raw counts of negative sectional curvature. It also checks whether the specified shoulder rise and recessed hatch explain sign changes by holding the value and slope of the corresponding guide fixed while removing its second difference locally. The two guides meet at the hatch corners. These are numerical diagnostics on the implicit envelope, without a Class-A qualification of the tessellation.
+
+### Lamp and rear quarter section
+
+The bright bend in `refs/na1_rear_close.png` guides a shallow outward lower face and a steeper inward upper face. The estimated guide drops from Z 709 mm at the centre to Z 692 mm near the lamp ends. The shell carries this section around the rear corners before the lamp aperture is cut. The clear cover is sampled on the same implicit envelope. Its optical layers sit behind this surface. The saved mesh check measures the cover residual and the slopes above and below the bend at four lateral stations. The `LampCorner` inspection includes the cover in the reflection test. The `LampReturn` photo view shows the unlit lens at an oblique angle.
+
+### Upper door taper and outer lamp edge
+
+Compare the supplied low view in `refs/na1_lamp_low.png` with `refs/Honda_E-NA1_NSX_(24010610243).jpg` from the opposite side. The long sloping boundary of the light follows the painted shoulder to the wing. A short horizontal bumper joint ends at its lower corner. The earlier superellipse kept the lower edge nearly vertical. The current aperture uses a quadratic lateral guide with a separate rounded transition at the wing. The side support now inclines from the upper door to the lamp on one guide. These are photo estimates.
+
+The `museum` inspection and `MuseumCorner` photo camera show the left corner from low down. The lens check samples the outer edge at six heights on both sides. The upper slope test ends at Y 730 mm because the new lamp narrows below the top of the former Y 780 mm test interval.
+
+### Painted sill and side repeater
+
+For `refs/museum3.jpg` scaled to 1000 pixels wide, the roof and ground are approximately at rows 330 and 574. Five estimated sill rows guide the intersection of the red upper door and greenhouse in `check_na1.py`. These include perspective and manual reading uncertainty. The middle of the sill rises about 25 mm relative to the preceding model. The wing and rear axle plateau remain unchanged. The black strip in the old door opening was a rectangular interior trim placeholder. The window retains its seal. The amber side repeater uses a 60 × 30 mm projected lens with a separate rubber surround, estimated from the museum profile.
+
+### Museum comparison and hatch perimeter
+
+Run `blender --background --factory-startup --python-exit-code 1 --python NSX/compare_museum.py -- museum-final` after the build. The output folder is `/tmp/blender-works/NSX/museum-final/`. Each row of `museum.png` has a native-size crop of the source at left and a Workbench render at right. The separate `sail.png` and `tail.png` crops put the original above the model. The four fixed perspective cameras approximate the museum photos. Camera height, lens, pose and body contours cannot be solved uniquely from these views.
+
+The marked references are `refs/museum_sail_marked.png` and `refs/museum_tail_marked.png`. The side view guides the downward sweep and end of the hatch. A slanted plane intersects the canopy to define the hatch joint. The rear glass stays a single continuous opening with a wider dark margin at the sides. The partition follows the roof with clearance measured in the canopy field. The rear view guides the lower lamp shelf, curved outer edge, upper returns, and thin wing. The six lens half-width measurements run from Z 651 to 836 mm. The slope samples are symmetric about the optical bend and lie inside the clear aperture.
+
+### Rear deck proportions
+
+The rear overhang is approximately 970 mm from the rear axle to the bumper. This dimension remains fixed. The museum side view places the end of the black canopy near the rear wheel centre in projection. The previous glass profile ended ahead of that centre on the outboard sections. The revised landing at Y ±600 mm is about 51 mm behind the axle. The centreline intersection is farther aft because the deck has a recess. These are model measurements. Camera perspective and the occlusion of the recessed area by the shoulder affect the visible position.
+
+`compare_museum.py` writes an additional `deck.png` with the museum profile above the model. The horizontal hub positions set the scale and the mean hub height sets the vertical translation. `check_na1.py` solves the intersection of the canopy and untrimmed hull in three sections. The upper trailing edge turns back towards vertical above the reflector fold while retaining the original bumper extremity.
+
+### Quarter taper and factory lamp plan
+
+The supplied `refs/na1_quarter_sweep.png` guides the gradual reduction of width behind the rear wheel. The plan taper starts near the rear axle. The shoulder rises over 630 mm. `check_na1.py` measures tangent rotation in sliding 100 mm intervals from X 2530 to 3250 mm, at four heights and along a rail 25 mm below the deck guide evaluated at Y 800 mm. These plan angles describe the model only. Use the `QuarterSweep` reflection views and the `Sweep` and `SweepClose` photo cameras for visual inspection.
+
+Run `blender --background --factory-startup --python-exit-code 1 --python NSX/compare_lids.py -- factory-fit` to inspect the saved model. In `refs/factory_top.png` the estimated envelope spans columns 27–966 and 382 pixels in width about row 236. The lid uses the outer closed loop around each headlight, approximately columns 75–164 and 96–153 pixels from the centreline. The apparent transverse line at the nose continues as the bumper joint outside the lid. The projected cover is approximately 420 mm long by 270 mm wide. These dimensions are inferred from raster lines. Both open and closed states use the same sampled contour. The diagnostic temporarily shows the raised collection without saving it.
+
+### Front combination lamps
+
+`refs/1991_Honda_NSX_NA1.jpg` shows a painted strip between the bonnet edge and the upper horizontal lamp opening. The front crown now has a cubic drop towards the nose. The return is taller and the opening shares its height and rise parameters with the recessed optics. The 423 mm centre height and 58 mm aperture height are photo-based estimates. The closed headlight plan remains calibrated to the factory drawing. The emblem projects onto the newly inclined bonnet.
+
+`check_na1.py` measures the tangent plane on both aperture rims using saved vertex positions and the analytical hull gradient. Zero degrees denotes a vertical face. A second sample line checks the painted material 15 mm above the openings. The test excludes the recessed decorative ribbing. Use `FrontCorner` for reflection checks and the `Honda91` and `Combination` cameras in the photo scene for the front quarter and detail.
