@@ -219,19 +219,20 @@ def downlight(y, z, length, power):
 
 
 def rounded_rect_pts(yc, zc, w, h, r, n_corner=5):
-    """CCW 2D points (y, z) around a rounded rectangle (for authentic 1970s Swiss windows)."""
+    """CCW 2D points (y, z) around a rounded rectangle with edge midpoints for watertight bays."""
     hw, hh = w / 2.0, h / 2.0
     r = min(r, hw * 0.45, hh * 0.45)
     corners = [
-        (yc + hw - r, zc - hh + r, -pi / 2, 0.0),
-        (yc + hw - r, zc + hh - r, 0.0, pi / 2),
-        (yc - hw + r, zc + hh - r, pi / 2, pi),
-        (yc - hw + r, zc - hh + r, pi, 1.5 * pi),
+        (yc + hw - r, zc - hh + r, -pi / 2, 0.0, (yc + hw, zc)),
+        (yc + hw - r, zc + hh - r, 0.0, pi / 2, (yc, zc + hh)),
+        (yc - hw + r, zc + hh - r, pi / 2, pi, (yc - hw, zc)),
+        (yc - hw + r, zc - hh + r, pi, 1.5 * pi, (yc, zc - hh)),
     ]
     pts = []
-    for cy, cz, a0, a1 in corners:
+    for cy, cz, a0, a1, mid in corners:
         for a in steps(a0, a1, n_corner):
             pts.append((cy + r * cos(a), cz + r * sin(a)))
+        pts.append(mid)
     return pts
 
 
@@ -266,35 +267,38 @@ def half_width_at(z, prof=PROFILE_HIGH):
 
 def nose_point(u, z, offset=0.0):
     """Parametric front cab skin for u in [-1, 1] (left to right), z in [0.74, 3.55].
-    Classic 1978 angular Swiss steel cab: nearly flat planar front face with crisp horizontal
-    beltline/brow creases and tight 4.5 cm chamfered vertical corners (no soft pillowy rounding).
+    Classic 1978 rectangular Swiss steel cab: flat rectangular front plan with crisp 1.5 cm
+    linear corner chamfers (zero bow, zero circular rounding) and a distinct horizontal bend
+    (crease) at the windshield sill (z = 1.70 m) between the vertical lower face and raked
+    upper windshield/header plane.
     """
     w = half_width_at(z, PROFILE_HIGH)
-    if z < 1.14:
+    if z <= 1.70:
+        # Upright vertical lower front face (skirt, bumper, headlights & smile)
         y_face = 0.360
-    elif z < 3.04:
-        # Straight, slightly raked planar front steel sheet from beltline to rain gutter
-        y_face = 0.360 + 0.095 * (z - 1.14) / 1.90
+    elif z <= 3.04:
+        # Distinct horizontal bend at z = 1.70 m: cleanly raked upper windshield/header plane
+        y_face = 0.360 + 0.125 * (z - 1.70) / 1.34
     else:
-        # Crisp angled roof brow cap transitioning back to roof crown
+        # Crisp angled orange roof brow transitioning back to roof crown
         t = (z - 3.04) / (ROOF_Z - 3.04)
-        y_face = 0.455 + 0.385 * (t ** 1.35)
+        y_face = 0.485 + 0.365 * (t ** 1.25)
 
     s = 1.0 if u >= 0 else -1.0
     au = abs(u)
-    corner_u = 0.94
-    corner_r = min(0.045, w * 0.20)
+    corner_u = 0.985
+    corner_r = min(0.015, w * 0.10)
     flat_w = max(0.0, w - corner_r)
     if au <= corner_u:
         f = au / corner_u
         x = s * flat_w * f
-        y = y_face + 0.008 * (f * f)
+        y = y_face
         nx, ny = 0.0, -1.0
     else:
-        ang = (au - corner_u) / (1.0 - corner_u) * (pi / 2.0)
-        x = s * (flat_w + corner_r * sin(ang))
-        y = (y_face + 0.008) + corner_r * (1.0 - cos(ang))
-        nx, ny = s * sin(ang), -cos(ang)
+        t = (au - corner_u) / (1.0 - corner_u)
+        x = s * (flat_w + corner_r * t)
+        y = y_face + corner_r * t
+        nx, ny = s * 0.70710678, -0.70710678
     return (x + offset * nx, y + offset * ny, z)
 
 
@@ -303,8 +307,8 @@ def build_recessed_headlight(name, center_pt, r_outer=0.118):
     bezel, concave parabolic silver reflector bowl, warm halogen bulb, and clear cover glass."""
     cx, cy, cz = center_pt
     angs = steps(0, 2 * pi, 36)
-    # Hollow outer black EPDM rubber bezel ring (proud of cab skin so reflector never clips)
-    rub_prof = [(r_outer, 0.015), (r_outer, -0.036), (r_outer * 0.86, -0.040), (r_outer * 0.86, -0.030)]
+    # Hollow outer black EPDM rubber bezel ring (embeds cleanly even on angled roof brow)
+    rub_prof = [(r_outer, 0.055), (r_outer, -0.036), (r_outer * 0.86, -0.040), (r_outer * 0.86, -0.030)]
     grid(name, [[(cx + r * cos(a), cy + dy, cz + r * sin(a)) for a in angs] for r, dy in rub_prof], seal)
     # Hollow inner polished chrome bezel trim ring
     chr_prof = [(r_outer * 0.86, -0.032), (r_outer * 0.86, -0.042), (r_outer * 0.78, -0.042), (r_outer * 0.78, -0.032)]
@@ -326,15 +330,15 @@ def build_recessed_headlight(name, center_pt, r_outer=0.118):
 
 
 def build_cab(car_num, dest_text):
-    """Build crisp, angular 1978 FLP Be 4/12 cab front (y = 0.36..0.98) + detailed GFV coupler."""
-    # Explicit corner breakpoints at u = ±0.94 so flat front & tight chamfered corners stay sharp
-    us = ([-1.0, -0.97, -0.94] + steps(-0.94, 0.94, 32)[1:-1] + [0.94, 0.97, 1.0])
+    """Build crisp, rectangular 1978 FLP Be 4/12 cab front (y = 0.36..0.98) + detailed GFV coupler."""
+    # Explicit corner breakpoints at u = ±0.985 so rectangular front & crisp 1.5 cm chamfers stay sharp
+    us = ([-1.0, -0.985] + steps(-0.985, 0.985, 32)[1:-1] + [0.985, 1.0])
 
     # 1. Lower orange bumper / apron (z = 0.74..1.14) — flat-shaded with crisp beltline fold
     z_bumper = [0.74, 0.84, 1.14]
     u_cut = 0.26  # Central coupler cutout spans u in [-0.26, +0.26]
     for s in (-1, 1):
-        u_side = ([s * u_cut] + steps(s * u_cut, s * 0.94, 10)[1:] + [s * 0.97, s * 1.0])
+        u_side = ([s * u_cut] + steps(s * u_cut, s * 0.985, 10)[1:] + [s * 1.0])
         if s < 0:
             u_side.reverse()
         grid('Cab bumper', [[nose_point(u, z) for u in u_side] for z in z_bumper], orange, smooth=False)
@@ -348,29 +352,29 @@ def build_cab(car_num, dest_text):
         box('Coupler recess wall', (p_edge[0] - s * 0.015, 0.46, 0.89), (0.03, 0.22, 0.32), dark)
     box('Coupler recess top', (0.0, 0.46, 1.045), (0.68, 0.22, 0.025), dark)
 
-    # 2. Warm stone-cream lower front face (z = 1.14..1.70) — flat-shaded planar steel sheet
+    # 2. Warm stone-cream lower front face (z = 1.14..1.70) — upright vertical planar steel sheet
     grid('Cab face', [[nose_point(u, z) for u in us] for z in [1.14, 1.70]], cream, smooth=False)
     # Crisp metallic beltline seam moulding at Z = 1.14
     grid('Front beltline trim', [[nose_point(u, z, d) for u in us]
                                  for z, d in [(1.135, 0.002), (1.140, 0.009), (1.146, 0.002)]],
          silver, smooth=False)
 
-    # 3. Wide panoramic twin front windshields (z = 1.70..2.62) with classic rounded glass corners
-    #    set into a crisp, flat-shaded planar steel front wall (u in [-0.94, 0.94]), plus watertight
-    #    chamfered corner bevel strips (|u| in [0.94, 1.0]) matching Cab face & Cab header!
+    # 3. Wide panoramic twin front windshields (z = 1.70..2.62) on the raked upper plane
+    #    set into a crisp, flat-shaded rectangular steel front wall (u in [-0.985, 0.985]), plus
+    #    watertight 1.5 cm chamfered corner strips (|u| in [0.985, 1.0]) matching Cab face & header
     for s in (-1, 1):
-        u_bevel = [s * 0.94, s * 0.97, s * 1.0]
+        u_bevel = [s * 0.985, s * 1.0]
         if s < 0:
             u_bevel.reverse()
         grid('Cab corner bevel', [[nose_point(u, z) for u in u_bevel] for z in [1.70, 2.62]],
              cream, smooth=False)
 
-        u_min, u_max = (0.0, 0.94) if s > 0 else (-0.94, 0.0)
-        uc, wu = s * 0.46, 0.78  # spans u in [0.07, 0.85] — slim centre mullion & crisp corner pillars
+        u_min, u_max = (0.0, 0.985) if s > 0 else (-0.985, 0.0)
+        uc, wu = s * 0.48, 0.82  # spans u in [0.07, 0.89] — slim centre mullion & crisp rectangular pillars
         zc, hz = 2.16, 0.84      # spans z in [1.74, 2.58]
-        ring_uz = rounded_rect_pts(uc, zc, wu, hz, 0.070, 5)
+        ring_uz = rounded_rect_pts(uc, zc, wu, hz, 0.065, 5)
         ring_uz.append(ring_uz[0])
-        in_uz = rounded_rect_pts(uc, zc, wu - 0.056, hz - 0.064, 0.048, 5)
+        in_uz = rounded_rect_pts(uc, zc, wu - 0.056, hz - 0.064, 0.045, 5)
         in_uz.append(in_uz[0])
 
         def proj_edge(pu, pz):
@@ -424,23 +428,25 @@ def build_cab(car_num, dest_text):
         b1 = Vector(nose_point(s * 0.53, 2.44, 0.015))
         rod('Wiper blade', b0, b1, 0.007, seal, 10)
 
-    # 4. Upper stone-cream header around destination box (z = 2.62..3.04) — flat-shaded
-    grid('Cab header', [[nose_point(u, z) for u in us] for z in [2.62, 3.04]], cream, smooth=False)
+    # 4. Upper stone-cream header around destination box (z = 2.62..3.04) — includes z = 2.86
+    #    cantrail bend vertex so it is 100% watertight with Cab side transition
+    grid('Cab header', [[nose_point(u, z) for u in us] for z in [2.62, 2.86, 3.04]], cream, smooth=False)
 
     # 5. Crisp signal-orange roof brow (z = 3.04..3.55) + sharp protruding rain gutter drip rail
-    z_brow = [3.04, 3.16, 3.28, 3.40, 3.50, 3.55]
+    #    Shared Z stops with Cab side transition so the brow-to-roof corner is 100% watertight
+    z_brow = [3.04, 3.14, 3.26, 3.37, 3.46, 3.52, 3.55]
     grid('Cab roof brow', [[nose_point(u, z) for u in us] for z in z_brow], orange, smooth=False)
     grid('Front rain gutter', [[nose_point(u, z, d) for u in us]
                                for z, d in [(3.030, 0.003), (3.040, 0.024), (3.052, 0.024), (3.060, 0.003)]],
          silver, smooth=False)
 
-    # Seamless transition from crisp nose corner back to straight side at y = 0.98 m
+    # Seamless watertight transition from crisp nose corner back to straight side at y = 0.98 m
     y_join = 0.980
     for s in (-1, 1):
         bands = [
-            ([0.74, 0.84, 1.14, 1.70], orange, False),
-            ([1.70, 2.86], cream, False),
-            ([2.86, 3.14], orange, False),
+            ([0.74, 0.84, 1.14, 1.70, 1.72], orange, False),
+            ([1.72, 2.62, 2.86], cream, False),
+            ([2.86, 3.04, 3.14], orange, False),
             ([3.14, 3.26, 3.37, 3.46, 3.52, 3.55], roof_grey, True),
         ]
         for zb, mat, sm in bands:
@@ -452,15 +458,18 @@ def build_cab(car_num, dest_text):
     floor_pts = [nose_point(u, 0.74) for u in us] + [(1.24, y_join, 0.74), (-1.24, y_join, 0.74)]
     mesh('Cab underfloor', floor_pts, [tuple(reversed(range(len(floor_pts))))], dark)
 
-    # 6. Recessed Destination Box (LUGANO / PONTE TRESA) + yellow route square behind cover glass
+    # 6. Recessed Destination Box (LUGANO / PONTE TRESA) tilted flush with raked upper face
+    tilt = atan2(0.125, 1.34)
     y_dest = nose_point(0.0, 2.84)[1]
-    box('Destination bezel', (0.0, y_dest + 0.006, 2.84), (1.38, 0.036, 0.25), seal, 0.008)
-    box('Destination glass', (0.0, y_dest - 0.016, 2.84), (1.30, 0.008, 0.19), sign_bg)
-    box('Route badge', (0.48, y_dest - 0.022, 2.84), (0.14, 0.004, 0.13), badge_yellow)
-    label(-0.08, y_dest - 0.025, 2.84, dest_text, 0.135, sign_ink, rot=(pi / 2, 0.0, 0.0))
-    # Clear cover glass over destination blind
-    v_dg = [(-0.65, y_dest - 0.028, 2.745), (0.65, y_dest - 0.028, 2.745),
-            (0.65, y_dest - 0.028, 2.935), (-0.65, y_dest - 0.028, 2.935)]
+    box('Destination bezel', (0.0, y_dest + 0.004, 2.84), (1.38, 0.044, 0.25), seal, 0.008).rotation_euler.x = -tilt
+    box('Destination glass', (0.0, y_dest - 0.018, 2.84), (1.30, 0.008, 0.19), sign_bg).rotation_euler.x = -tilt
+    box('Route badge', (0.48, y_dest - 0.024, 2.84), (0.14, 0.004, 0.13), badge_yellow).rotation_euler.x = -tilt
+    label(-0.08, y_dest - 0.027, 2.84, dest_text, 0.135, sign_ink, rot=(pi / 2 - tilt, 0.0, 0.0))
+    # Clear cover glass over destination blind (matching raked upper plane)
+    y_dg_lo = nose_point(0.0, 2.745, 0.030)[1]
+    y_dg_hi = nose_point(0.0, 2.935, 0.030)[1]
+    v_dg = [(-0.65, y_dg_lo, 2.745), (0.65, y_dg_lo, 2.745),
+            (0.65, y_dg_hi, 2.935), (-0.65, y_dg_hi, 2.935)]
     mesh('Destination cover', v_dg, [(0, 1, 2, 3)], lamp_glass)
 
     # 7. Recessed top centre circular headlight in orange roof brow
@@ -581,26 +590,51 @@ def window_band_rounded(s, openings, y_start, y_end, z_lo, z_hi, outer_mat=cream
         inner_pts = rounded_rect_pts(yc, zc, w - 0.060, h - 0.060, r_corner * 0.7, 5)
         inner_pts.append(inner_pts[0])
 
-        # Project each ring point radially out to the rectangular bay boundary [ya, yb] x [z_lo, z_hi]
-        outer_panel = []
-        for py, pz in ring_pts:
+        # Project each ring point radially out to [ya, yb] x [z_lo, z_hi] AND insert the 4 exact
+        # rectangular corner vertices whenever rays cross edges so adjacent bays are 100% watertight
+        def proj_bay(py, pz):
             dy, dz = py - yc, pz - zc
-            sc = min((yb - yc if dy > 0 else yc - ya) / max(abs(dy), 1e-9),
-                     (z_hi - zc if dz > 0 else zc - z_lo) / max(abs(dz), 1e-9))
-            outer_panel.append((yc + sc * dy, zc + sc * dz))
+            ty = (yb - yc if dy > 0 else yc - ya) / max(abs(dy), 1e-9)
+            tz = (z_hi - zc if dz > 0 else zc - z_lo) / max(abs(dz), 1e-9)
+            sc = min(ty, tz)
+            ep = (yc + sc * dy, zc + sc * dz)
+            side = (0 if dy > 0 else 2) if ty < tz else (1 if dz > 0 else 3)
+            return ep, side
 
-        # Exterior cream wall panel with smooth rounded cutout (flat-shaded to avoid vertical seam)
-        ob_sp = grid('Side panel',
-                     [[(x_out, py, pz) for py, pz in outer_panel],
-                      [(x_out, py, pz) for py, pz in ring_pts]],
-                     outer_mat, flip=(s < 0))
-        ob_sp.data.polygons.foreach_set('use_smooth', [False] * len(ob_sp.data.polygons))
+        outer_w, ring_w, inner_w = [], [], []
+        prev_ep, prev_side = proj_bay(*ring_pts[0])
+        outer_w.append(prev_ep)
+        ring_w.append(ring_pts[0])
+        inner_w.append(inner_pts[0])
+        corner_map = {
+            (3, 0): (yb, z_lo), (0, 1): (yb, z_hi),
+            (1, 2): (ya, z_hi), (2, 3): (ya, z_lo),
+        }
+        for (py, pz), (iy, iz) in zip(ring_pts[1:], inner_pts[1:]):
+            ep, side = proj_bay(py, pz)
+            cur = prev_side
+            while cur != side:
+                nxt = (cur + 1) % 4
+                outer_w.append(corner_map[(cur, nxt)])
+                ring_w.append((py, pz))
+                inner_w.append((iy, iz))
+                cur = nxt
+            outer_w.append(ep)
+            ring_w.append((py, pz))
+            inner_w.append((iy, iz))
+            prev_ep, prev_side = ep, side
+
+        # Exterior cream wall panel with watertight rectangular boundary & smooth rounded cutout
+        grid('Side panel',
+             [[(x_out, py, pz) for py, pz in outer_w],
+              [(x_out, py, pz) for py, pz in ring_w]],
+             outer_mat, flip=(s < 0), smooth=False)
         # Interior cream wall + depth reveal
         grid('Window reveal',
-             [[(x_in, py, pz) for py, pz in outer_panel],
-              [(x_in, py, pz) for py, pz in ring_pts],
-              [(x_out - s * 0.010, py, pz) for py, pz in inner_pts]],
-             wall_int, flip=(s > 0))
+             [[(x_in, py, pz) for py, pz in outer_w],
+              [(x_in, py, pz) for py, pz in ring_w],
+              [(x_out - s * 0.010, py, pz) for py, pz in inner_w]],
+             wall_int, flip=(s > 0), smooth=False)
         # Molded black EPDM rubber gasket wrapping around the rounded cutout
         grid('Window gasket',
              [[(x_out + s * 0.002, py, pz) for py, pz in ring_pts],
