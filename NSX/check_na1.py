@@ -267,8 +267,8 @@ shell=bpy.data.objects['01 Monocoque'].data
 xyz=np.empty(len(shell.vertices)*3,dtype='f')
 shell.vertices.foreach_get('co',xyz)
 xyz=xyz.astype(float).reshape(-1,3)*1000
-x,y,z=xyz.T
 for sign in (-1,1):
+    x,y,z=xyz.T
     rim=xyz[(x<-555)&(sign*y>0)&(abs(fascia(y,z)[2])<.25)]
     assert len(rim)>90 and np.ptp(rim[:,1])>294
     normals=gradient(hull,rim)
