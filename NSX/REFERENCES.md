@@ -7,11 +7,9 @@ from the four-view orthographic drawings saved in `NSX/refs/`.
 
 | File | Description | Source |
 | --- | --- | --- |
-| `nsx_na1_blueprints_vector_preview.jpg` | Clean 4-view (side, front, rear, top) with dimensions, 550x389 | the-blueprints.com vector drawing #5351 preview |
-| `nsx_na1_vector_fourview_wm.jpg` | Larger 4-view with dimensions (watermarked), 1280x905 | the-blueprints.com vector drawing #5351 watermarked preview |
 | `nsx_na1_blueprints_photos.gif` | Honda factory dimensioned 4-view incl. interior, 830x536 | the-blueprints.com / Honda Motors Co. |
 | `nsx_na1_getoutlines_4view.png` | Four elevation views (both sides, front, rear), 448x448 | getoutlines.com "1990 Honda NSX 1 Gen NA1 Coupe" |
-| `nsx_na1_cargeometry_body_dimensions.jpg` | Color reference photo (yellow NA1), 450x290 | cargeometry.org |
+| `clean_front.png`, `clean_rear.png`, `clean_side.png`, `clean_top.png` | Clean dimensioned four-view crops | factory four-view drawing |
 
 ## Official dimensions (millimetres → metres in Blender)
 
@@ -25,9 +23,9 @@ from the four-view orthographic drawings saved in `NSX/refs/`.
 - Interior width (factory top view): 1460 mm → **1.460 m**
 
 Notes on the drawings:
-- In the clean 4-view, the upper-right small elevation is the REAR (full-width tail lamps, slatted
-  engine cover grille, 1530 mm rear track) and the lower-right is the FRONT (pop-up headlights,
-  1510 mm front track). The Honda factory drawing confirms front = 1510, rear = 1530.
+- In the four-view drawings, the rear elevation has full-width tail lamps and the 1530 mm rear
+  track, and the front has pop-up headlights and the 1510 mm front track. The Honda factory
+  drawing confirms front = 1510, rear = 1530.
 - Key NA1 features visible in the views: low wedge nose with pop-up headlamp pods, black trim
   around the wraparound windshield, side intake/scoop ahead of each rear wheel, high raised rear
   deck spoiler, full-width red tail-lamp bar with central "NSX" badge, twin round exhausts,
@@ -223,7 +221,7 @@ The rear overhang is approximately 970 mm from the rear axle to the bumper. This
 
 ### Quarter taper and factory lamp plan
 
-The supplied `refs/na1_quarter_sweep.png` guides the gradual reduction of width behind the rear wheel. The plan taper starts near the rear axle. The shoulder rises over 630 mm. `check_na1.py` measures tangent rotation in sliding 100 mm intervals from X 2530 to 3250 mm, at four heights and along a rail 25 mm below the deck guide evaluated at Y 800 mm. These plan angles describe the model only. Use the `QuarterSweep` reflection views and the `Sweep` and `SweepClose` photo cameras for visual inspection.
+The plan width tapers gradually behind the rear wheel, starting near the rear axle. The shoulder rises over 630 mm. `check_na1.py` measures tangent rotation in sliding 100 mm intervals from X 2530 to 3250 mm, at four heights and along a rail 25 mm below the deck guide evaluated at Y 800 mm. These plan angles describe the model only. Use the `QuarterSweep` reflection views and the `Sweep` and `SweepClose` photo cameras for visual inspection.
 
 Run `blender --background --factory-startup --python-exit-code 1 --python NSX/compare_lids.py -- factory-fit` to inspect the saved model. In `refs/factory_top.png` the estimated envelope spans columns 27–966 and 382 pixels in width about row 236. The lid uses the outer closed loop around each headlight, approximately columns 75–164 and 96–153 pixels from the centreline. The apparent transverse line at the nose continues as the bumper joint outside the lid. The projected cover is approximately 420 mm long by 270 mm wide. These dimensions are inferred from raster lines. Both open and closed states use the same sampled contour. The diagnostic temporarily shows the raised collection without saving it.
 

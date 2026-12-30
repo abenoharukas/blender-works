@@ -73,10 +73,10 @@ def crop_render(name, axis, span, center, cross_span):
 
 cells = []
 for name, ref_name, ref_crop, axis, target in (
-    ("side", "crop_side.png", (8, 242, 18, 800), "length", 760),
-    ("front", "crop_front.png", None, "width", 610),
-    ("rear", "crop_rear.png", None, "width", 610),
-    ("top", "crop_top.png", (15, 370, 5, 800), "length", 760),
+    ("side", "clean_side.png", (45, 375, 10, 1110), "length", 760),
+    ("front", "clean_front.png", (80, 400, 25, 525), "width", 610),
+    ("rear", "clean_rear.png", (60, 400, 25, 525), "width", 610),
+    ("top", "clean_top.png", (10, 460, 10, 1110), "length", 760),
 ):
     ref = load(REF / ref_name)
     if ref_crop:
